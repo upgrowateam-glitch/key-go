@@ -7,7 +7,7 @@ import { useThemeColors, useThemedStyles } from '../../theme';
 import { readNotificationsStore } from '../../services/notifications';
 import type { NotificationItem, NotificationType } from '../../types';
 import { ListToolbar, Pager, useListControls, WithStore } from './listControls';
-import { makeStyles, TYPE_META, useSendTest } from './shared';
+import { knownType, makeStyles, TYPE_META, useSendTest } from './shared';
 
 const INBOX_FILTERS = ['All', 'Unread', 'Booking', 'Return', 'Insurance', 'PUC', 'Service', 'EMI', 'Alerts'] as const;
 type InboxFilter = (typeof INBOX_FILTERS)[number];
@@ -34,7 +34,7 @@ function Inbox({ readIds, setReadIds }: { readIds: string[]; setReadIds: (ids: s
 
   // Customer-facing notifications live in the customer portal, not the admin inbox
   const notifications = useMemo(
-    () => allNotifications.filter((n) => !n.customerId).map((n) => (readIds.includes(n.id) ? { ...n, unread: false } : n)),
+    () => allNotifications.filter((n) => !n.customerId).map((n) => ({ ...n, type: knownType(n.type), ...(readIds.includes(n.id) ? { unread: false } : {}) })),
     [allNotifications, readIds]
   );
   const rows = useMemo(() => {
@@ -102,7 +102,7 @@ function Inbox({ readIds, setReadIds }: { readIds: string[]; setReadIds: (ids: s
 function NotificationRow({ n, last, onRead }: { n: NotificationItem; last: boolean; onRead: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
-  const meta = TYPE_META[n.type];
+  const meta = TYPE_META[knownType(n.type)];
   const tc = toneColors(colors, meta.tone);
   return (
     <View

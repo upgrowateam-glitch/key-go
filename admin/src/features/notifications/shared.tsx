@@ -22,6 +22,9 @@ export const TYPE_META: Record<NotificationType, { label: string; tone: Tone; ic
   system: { label: 'System', tone: 'neutral', icon: (c, s = 16) => <Info size={s} color={c} /> },
 };
 
+/** A notification type the inbox knows; older or new server types (e.g. "reminder") are shown as the closest one. */
+export const knownType = (t: string): NotificationType => (t in TYPE_META ? (t as NotificationType) : t === 'reminder' ? 'booking' : 'system');
+
 export const CHANNEL_TYPES: ChannelType[] = ['booking', 'return', 'insurance', 'emission', 'service', 'emi'];
 export const CHANNEL_LABELS: Record<ChannelType, string> = {
   booking: 'Booking',

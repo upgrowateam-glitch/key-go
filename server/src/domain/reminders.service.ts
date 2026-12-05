@@ -94,7 +94,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     let whatsappError: string | undefined;
     if (row.customerId) {
       await this.store.notify({
-        type: 'reminder',
+        type: 'booking',
         customerId: row.customerId,
         title: 'Pickup reminder',
         message: `Your ${car} (${b.id}) pickup is on ${when}.`,
@@ -110,7 +110,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       }
     }
     await this.store.notify({
-      type: 'reminder',
+      type: 'booking',
       title: 'Pickup reminder sent',
       message: `${b.customerName} · ${b.id} · ${car} on ${when} (${channels.length ? channels.join(' + ') : 'not delivered'})${whatsappError ? ` · WhatsApp: ${whatsappError}` : ''}`,
     });
