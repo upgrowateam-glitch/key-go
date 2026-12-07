@@ -1,14 +1,15 @@
 import { useRouter } from '@/shims/expo-router';
-import { IdCard, RotateCcw, ScanFace, Search, ShieldCheck, TriangleAlert, UserPlus, Users } from 'lucide-react-native';
+import { IdCard, RotateCcw, ScanFace, ShieldCheck, TriangleAlert, UserPlus, Users } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, Column, DataTable, EmptyState, Field, Grid, PageHeader, Screen, Section, StatTile, StatusBadge } from '../../components/kit';
+import { Avatar, Badge, Button, Card, Column, DataTable, EmptyState, Grid, PageHeader, Screen, Section, StatTile, StatusBadge } from '../../components/kit';
 import { findSection } from '../../config/navigation';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import type { Booking, Customer } from '../../types';
+import { FilterBar, FilterOptions, type ActiveFilter } from '../fleet/FilterBar';
 import { ListPager, usePaged } from '../fleet/ListPager';
 import { CustomerForm } from './CustomerForm';
 import { KYC_FILTERS, KycFilter, kycState, licenceState, makeStyles, maskLicence, statusToneFor, TIER_TONE } from './shared';
@@ -155,7 +156,12 @@ export default function CustomersScreen({ openCreate }: { openCreate?: boolean }
     [rows]
   );
 
-  const filtersActive = !!query || kyc !== 'All' || tier !== 'All' || city !== 'All';
+  const activeFilters: ActiveFilter[] = [
+    ...(kyc !== 'All' ? [{ key: 'kyc', label: `KYC: ${kyc}`, onClear: () => setKyc('All') }] : []),
+    ...(tier !== 'All' ? [{ key: 'tier', label: `Tier: ${tier}`, onClear: () => setTier('All') }] : []),
+    ...(city !== 'All' ? [{ key: 'city', label: `City: ${city}`, onClear: () => setCity('All') }] : []),
+  ];
+  const filtersActive = !!query || activeFilters.length > 0;
   const reset = () => {
     setQuery('');
     setKyc('All');
@@ -225,42 +231,28 @@ export default function CustomersScreen({ openCreate }: { openCreate?: boolean }
         <StatTile label="Licence alerts" value={stats.licenceIssues} hint="Expired or expiring in 60 days" tone="danger" icon={(c) => <TriangleAlert size={16} color={c} />} />
       </Grid>
 
-      <Card style={{ marginTop: 8, gap: 12 }}>
-        <Field
-          label="Search"
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Name, phone, email, licence or customer code"
-          left={<Search size={16} color={colors.muted} />}
-          style={{ marginBottom: 0 }}
+      <View style={{ marginTop: 14, zIndex: 20 }}>
+        <FilterBar
+          query={query}
+          onQuery={setQuery}
+          placeholder="Search name, phone, email, licence or customer code..."
+          active={activeFilters}
+          onClearAll={reset}
+          sortOptions={SORT_KEYS}
+          sort={sort}
+          onSort={setSort}
+          panel={
+            <>
+              <FilterOptions label="KYC status" options={KYC_FILTERS} value={kyc} onChange={setKyc} />
+              <FilterOptions label="Loyalty tier" options={TIER_FILTERS} value={tier} onChange={setTier} />
+              {cities.length > 1 ? <FilterOptions label="City" options={cities} value={city} onChange={setCity} /> : null}
+            </>
+          }
         />
-        <View style={{ flexDirection: isDesktop ? 'row' : 'column', gap: 12 }}>
-          <View style={isDesktop ? { flex: 1 } : undefined}>
-            <Text style={styles.filterLabel}>KYC status</Text>
-            <ChipGroup options={KYC_FILTERS} value={kyc} onChange={setKyc} scroll />
-          </View>
-          <View style={isDesktop ? { flex: 0.8 } : undefined}>
-            <Text style={styles.filterLabel}>Loyalty tier</Text>
-            <ChipGroup options={TIER_FILTERS} value={tier} onChange={setTier} scroll />
-          </View>
-        </View>
-        <View style={{ flexDirection: isDesktop ? 'row' : 'column', gap: 12 }}>
-          <View style={isDesktop ? { flex: 1 } : undefined}>
-            <Text style={styles.filterLabel}>City</Text>
-            <ChipGroup options={cities} value={city} onChange={setCity} scroll />
-          </View>
-          <View style={isDesktop ? { flex: 0.8 } : undefined}>
-            <Text style={styles.filterLabel}>Sort by</Text>
-            <ChipGroup options={SORT_KEYS} value={sort} onChange={setSort} scroll />
-          </View>
-        </View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text style={styles.cellSub}>
-            Showing {filtered.length} of {customers.length} customers · lifetime spend {formatINRCompact(stats.spend)}
-          </Text>
-          {filtersActive ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
-        </View>
-      </Card>
+        <Text style={[styles.cellSub, { marginTop: 10 }]}>
+          Showing {filtered.length} of {customers.length} customers · lifetime spend {formatINRCompact(stats.spend)}
+        </Text>
+      </View>
 
       <Section title="Customer directory" subtitle="Open a profile to edit details, verify KYC and view history">
         {isDesktop ? (

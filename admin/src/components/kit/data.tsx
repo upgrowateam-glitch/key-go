@@ -83,9 +83,7 @@ interface DataTableProps<T> {
 
 /** Table on wide screens; scrolls horizontally on phones so columns stay readable. */
 export function DataTable<T>({ columns, rows, rowKey, onRowPress, empty, footer }: DataTableProps<T>) {
-  const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
-  const { isPhone } = useResponsive();
   const minTableWidth = columns.reduce((s, c) => s + (c.minWidth ?? 110), 0);
   const cellStyle = (c: Column<T>) => ({
     flex: c.flex ?? 1,
@@ -94,7 +92,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, empty, footer 
   });
 
   const table = (
-    <View style={{ minWidth: isPhone ? minTableWidth : undefined, flex: 1 }}>
+    <View style={{ minWidth: minTableWidth, flex: 1 }}>
       <View style={styles.thead}>
         {columns.map((c) => (
           <View key={c.key} style={[styles.cell, cellStyle(c)]}>
@@ -135,13 +133,9 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, empty, footer 
 
   return (
     <View style={styles.tableWrap}>
-      {isPhone ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator>
-          {table}
-        </ScrollView>
-      ) : (
-        table
-      )}
+      <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ minWidth: '100%' }}>
+        {table}
+      </ScrollView>
     </View>
   );
 }
@@ -398,6 +392,7 @@ const makeStyles = (colors: ThemeColors) =>
       paddingHorizontal: 14,
       paddingVertical: 12,
       justifyContent: 'center',
+      overflow: 'hidden',
     },
     td: {
       color: colors.txt,

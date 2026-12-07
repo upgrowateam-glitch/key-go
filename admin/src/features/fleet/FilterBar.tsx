@@ -36,8 +36,8 @@ export function FilterBar<S extends string>({
   return (
     <View style={styles.wrap}>
       <View style={styles.row}>
-        <View style={styles.search}>
-          <Search size={17} color={colors.muted} />
+        <View style={[styles.search, (panelOpen || active.length > 0) && { borderColor: colors.primaryBorder }]}>
+          <Search size={16} color={colors.muted} />
           <TextInput
             value={query}
             onChangeText={onQuery}
@@ -48,28 +48,27 @@ export function FilterBar<S extends string>({
             returnKeyType="search"
           />
           {query ? (
-            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onQuery('')}>
-              <X size={16} color={colors.muted} />
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onQuery('')} hitSlop={6}>
+              <X size={15} color={colors.muted} />
             </TouchableOpacity>
           ) : null}
+          <View style={styles.searchDivider} />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Filters, ${active.length} active`}
+            style={[styles.inlineFilterBtn, (panelOpen || active.length > 0) && { backgroundColor: colors.primarySoft }]}
+            onPress={() => {
+              setSortOpen(false);
+              setPanelOpen((o) => !o);
+            }}>
+            <SlidersHorizontal size={16} color={panelOpen || active.length > 0 ? colors.primaryText : colors.txt} />
+            {active.length ? (
+              <View style={styles.countBadge}>
+                <Text style={styles.countText}>{active.length}</Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
         </View>
-
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={`Filters, ${active.length} active`}
-          style={styles.filterBtn}
-          onPress={() => {
-            setSortOpen(false);
-            setPanelOpen((o) => !o);
-          }}>
-          <SlidersHorizontal size={17} color="#FFFFFF" />
-          <Text style={styles.filterText}>Filters</Text>
-          {active.length ? (
-            <View style={styles.countBadge}>
-              <Text style={styles.countText}>{active.length}</Text>
-            </View>
-          ) : null}
-        </TouchableOpacity>
 
         <View style={{ zIndex: 30 }}>
           <TouchableOpacity
@@ -80,11 +79,11 @@ export function FilterBar<S extends string>({
               setPanelOpen(false);
               setSortOpen((o) => !o);
             }}>
-            <ArrowUpDown size={16} color={colors.txt} />
+            <ArrowUpDown size={15} color={colors.muted} />
             <Text style={styles.sortText} numberOfLines={1}>
-              Sort: {sort}
+              {sort}
             </Text>
-            <ChevronDown size={16} color={colors.txt} />
+            <ChevronDown size={15} color={colors.muted} />
           </TouchableOpacity>
           {sortOpen ? (
             <View style={styles.sortMenu}>
@@ -148,8 +147,8 @@ export function FilterOptions<T extends string>({ label, options, value, onChang
         {options.map((o) => {
           const on = o === value;
           return (
-            <TouchableOpacity key={o} accessibilityRole="button" style={[styles.opt, on && { backgroundColor: colors.primary, borderColor: colors.primary }]} onPress={() => onChange(o)}>
-              <Text style={[styles.optText, on && { color: '#FFFFFF' }]}>{o}</Text>
+            <TouchableOpacity key={o} accessibilityRole="button" style={[styles.opt, on && { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]} onPress={() => onChange(o)}>
+              <Text style={[styles.optText, on && { color: colors.primaryText, fontWeight: '700' }]}>{o}</Text>
             </TouchableOpacity>
           );
         })}
@@ -165,47 +164,57 @@ const makeStyles = (colors: ThemeColors) =>
     search: {
       flexGrow: 1,
       flexBasis: 260,
-      height: 48,
+      height: 44,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      paddingHorizontal: 16,
-      borderRadius: 12,
-      backgroundColor: withAlpha(colors.muted, 0.08),
+      paddingLeft: 14,
+      paddingRight: 6,
+      borderRadius: 11,
+      backgroundColor: colors.card,
       borderWidth: 1,
-      borderColor: colors.line,
+      borderColor: colors.lineStrong,
     },
-    searchInput: { flex: 1, minWidth: 0, height: '100%', color: colors.txt, fontSize: 15 },
-    filterBtn: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, borderRadius: 12, backgroundColor: colors.primary },
-    filterText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
-    countBadge: { minWidth: 24, height: 24, paddingHorizontal: 6, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-    countText: { color: colors.primary, fontSize: 13, fontWeight: '800' },
-    sortBtn: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, borderRadius: 12, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line },
-    sortText: { color: colors.txt, fontSize: 15, fontWeight: '600' },
+    searchInput: { flex: 1, minWidth: 0, height: '100%', color: colors.txt, fontSize: 14 },
+    searchDivider: { width: 1, height: 22, backgroundColor: colors.line },
+    inlineFilterBtn: {
+      height: 32,
+      minWidth: 34,
+      paddingHorizontal: 9,
+      borderRadius: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+    },
+    countBadge: { minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+    countText: { color: colors.onPrimary, fontSize: 11, fontWeight: '700' },
+    sortBtn: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, borderRadius: 11, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.lineStrong },
+    sortText: { color: colors.txt, fontSize: 13.5, fontWeight: '600' },
     sortMenu: {
       position: 'absolute',
-      top: 54,
+      top: 50,
       right: 0,
-      minWidth: 210,
+      minWidth: 196,
       padding: 6,
       borderRadius: 12,
       backgroundColor: colors.card,
       borderWidth: 1,
       borderColor: colors.line,
-      boxShadow: `0px 14px 30px ${withAlpha(colors.shadow, 0.16)}`,
+      boxShadow: `0px 14px 30px ${withAlpha(colors.shadow, 0.14)}`,
     } as never,
-    sortItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 9, paddingHorizontal: 10, borderRadius: 8 },
-    sortItemText: { color: colors.txt, fontSize: 14 },
+    sortItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8.5, paddingHorizontal: 10, borderRadius: 8 },
+    sortItemText: { color: colors.txt, fontSize: 13.5 },
     panel: { marginTop: 10, padding: 16, borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line },
     panelFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.line },
-    doneBtn: { paddingHorizontal: 18, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.primary },
-    doneText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+    doneBtn: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 9, backgroundColor: colors.primary },
+    doneText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
     groupLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 },
     optRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    opt: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card },
-    optText: { color: colors.txt, fontSize: 13, fontWeight: '600' },
-    pills: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 12 },
-    pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 22, backgroundColor: colors.primarySoft },
-    pillText: { color: colors.primaryText, fontSize: 14, fontWeight: '700' },
-    clearAll: { color: colors.muted, fontSize: 14, fontWeight: '500' },
+    opt: { paddingHorizontal: 12, paddingVertical: 6.5, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card },
+    optText: { color: colors.muted, fontSize: 12.5, fontWeight: '600' },
+    pills: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 },
+    pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryBorder },
+    pillText: { color: colors.primaryText, fontSize: 12.5, fontWeight: '600' },
+    clearAll: { color: colors.muted, fontSize: 13, fontWeight: '600' },
   });

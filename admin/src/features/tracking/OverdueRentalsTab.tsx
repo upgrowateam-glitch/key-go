@@ -32,6 +32,7 @@ export default function OverdueRentalsTab() {
   const [note, setNote] = useState('');
   const [by, setBy] = useState('');
   const [errors, setErrors] = useState<{ note?: string; by?: string }>({});
+  const [extendSheet, setExtendSheet] = useState<Booking | null>(null);
 
   const lateDays = (b: Booking) => daysBetween(b.returnDate, today);
   const lateCharge = (b: Booking) => lateDays(b) * b.baseRatePerDay;
@@ -76,7 +77,6 @@ export default function OverdueRentalsTab() {
       (err: Error) => showToast(err.message)
     );
   };
-  const [extendSheet, setExtendSheet] = useState<Booking | null>(null);
   const openExtend = (b: Booking) => setExtendSheet(b);
 
   return (

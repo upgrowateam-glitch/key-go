@@ -1,13 +1,14 @@
 import { useRouter } from '@/shims/expo-router';
-import { Bell, CalendarCheck, Car, CheckCircle2, Download, FileText, IndianRupee, Plus, RotateCcw, Search, Send } from 'lucide-react-native';
+import { Bell, CalendarCheck, Car, CheckCircle2, Download, FileText, IndianRupee, Plus, RotateCcw, Send } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { Badge, Button, Card, ChipGroup, Column, DataTable, EmptyState, Field, Grid, ListRow, Section, SimulatedNote, StatTile, StatusBadge } from '../../components/kit';
+import { Badge, Button, Card, Column, DataTable, EmptyState, Grid, ListRow, Section, SimulatedNote, StatTile, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { daysBetween, formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import type { Booking } from '../../types';
+import { FilterBar, FilterOptions, type ActiveFilter } from '../fleet/FilterBar';
 import { ListPager, usePaged } from '../fleet/ListPager';
 import {
     BookingCard,
@@ -101,7 +102,13 @@ export function BookingListTab() {
   );
   const wasReminded = (b: Booking) => b.reminderSent || messageLog.some((m) => m.preview.includes(b.id));
 
-  const filtersActive = !!query || status !== 'All' || term !== 'All' || classification !== 'All' || category !== 'All';
+  const activeFilters: ActiveFilter[] = [
+    ...(status !== 'All' ? [{ key: 'status', label: `Status: ${status}`, onClear: () => setStatus('All') }] : []),
+    ...(term !== 'All' ? [{ key: 'term', label: `Term: ${term}`, onClear: () => setTerm('All') }] : []),
+    ...(category !== 'All' ? [{ key: 'category', label: `Category: ${category}`, onClear: () => setCategory('All') }] : []),
+    ...(classification !== 'All' ? [{ key: 'class', label: `Type: ${classification}`, onClear: () => setClassification('All') }] : []),
+  ];
+  const filtersActive = !!query || activeFilters.length > 0;
   const resetFilters = () => {
     setQuery('');
     setStatus('All');
@@ -122,17 +129,21 @@ export function BookingListTab() {
     {
       key: 'id',
       label: 'Booking',
-      flex: 0.8,
-      minWidth: 70,
-      render: (b) => <Text style={styles.cellStrong}>{b.id}</Text>,
+      flex: 1,
+      minWidth: 124,
+      render: (b) => (
+        <Text style={styles.cellStrong} numberOfLines={1}>
+          {b.id}
+        </Text>
+      ),
     },
     {
       key: 'customer',
       label: 'Customer',
       flex: 1.3,
-      minWidth: 100,
+      minWidth: 145,
       render: (b) => (
-        <View>
+        <View style={{ width: '100%', minWidth: 0 }}>
           <Text style={styles.cellStrong} numberOfLines={1}>
             {b.customerName}
           </Text>
@@ -145,10 +156,10 @@ export function BookingListTab() {
     {
       key: 'vehicle',
       label: 'Vehicle',
-      flex: 1.4,
-      minWidth: 110,
+      flex: 1.5,
+      minWidth: 168,
       render: (b) => (
-        <View>
+        <View style={{ width: '100%', minWidth: 0 }}>
           <Text style={styles.cellStrong} numberOfLines={1}>
             {b.vehicleName}
           </Text>
@@ -158,16 +169,16 @@ export function BookingListTab() {
         </View>
       ),
     },
-    { key: 'createdAt', label: 'Reserved', flex: 0.8, minWidth: 70, value: (b) => formatDate(b.createdAt, false) },
+    { key: 'createdAt', label: 'Reserved', flex: 0.8, minWidth: 84, value: (b) => formatDate(b.createdAt, false) },
     {
       key: 'pickup',
       label: 'Pickup',
       flex: 0.9,
-      minWidth: 80,
+      minWidth: 96,
       render: (b) => (
-        <View>
-          <Text style={styles.cell}>{formatDate(b.pickupDate, false)}</Text>
-          <Text style={styles.cellSub}>{b.pickupTime}</Text>
+        <View style={{ minWidth: 0 }}>
+          <Text style={styles.cell} numberOfLines={1}>{formatDate(b.pickupDate, false)}</Text>
+          <Text style={styles.cellSub} numberOfLines={1}>{b.pickupTime}</Text>
         </View>
       ),
     },
@@ -175,11 +186,11 @@ export function BookingListTab() {
       key: 'return',
       label: 'Return',
       flex: 0.9,
-      minWidth: 80,
+      minWidth: 96,
       render: (b) => (
-        <View>
-          <Text style={styles.cell}>{formatDate(b.returnDate, false)}</Text>
-          <Text style={styles.cellSub}>{b.returnTime}</Text>
+        <View style={{ minWidth: 0 }}>
+          <Text style={styles.cell} numberOfLines={1}>{formatDate(b.returnDate, false)}</Text>
+          <Text style={styles.cellSub} numberOfLines={1}>{b.returnTime}</Text>
         </View>
       ),
     },
@@ -187,36 +198,36 @@ export function BookingListTab() {
       key: 'term',
       label: 'Term',
       flex: 0.7,
-      minWidth: 62,
+      minWidth: 74,
       render: (b) => (
-        <View>
-          <Text style={styles.cell}>{b.term}</Text>
-          <Text style={styles.cellSub}>{b.days}d</Text>
+        <View style={{ minWidth: 0 }}>
+          <Text style={styles.cell} numberOfLines={1}>{b.term}</Text>
+          <Text style={styles.cellSub} numberOfLines={1}>{b.days}d</Text>
         </View>
       ),
     },
-    { key: 'purpose', label: 'Purpose', flex: 0.8, minWidth: 72, value: (b) => b.purpose },
+    { key: 'purpose', label: 'Purpose', flex: 0.8, minWidth: 86, value: (b) => b.purpose },
     {
       key: 'class',
       label: 'Type',
       flex: 1,
-      minWidth: 90,
+      minWidth: 112,
       render: (b) => <Badge label={b.classification} tone={CLASS_TONE[b.classification]} />,
     },
     {
       key: 'amount',
       label: 'Amount',
       flex: 0.9,
-      minWidth: 76,
+      minWidth: 90,
       align: 'right',
       render: (b) => <Text style={styles.cellStrong}>{formatINR(b.totalAmount)}</Text>,
     },
-    { key: 'status', label: 'Status', flex: 0.9, minWidth: 84, render: (b) => <StatusBadge status={b.status} /> },
+    { key: 'status', label: 'Status', flex: 0.9, minWidth: 105, render: (b) => <StatusBadge status={b.status} /> },
     {
       key: 'reminder',
       label: 'Reminder',
-      flex: 1.3,
-      minWidth: 120,
+      flex: 1.2,
+      minWidth: 138,
       render: (b) => (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <ReminderIndicator booking={b} compact />
@@ -236,8 +247,8 @@ export function BookingListTab() {
     {
       key: 'open',
       label: '',
-      flex: 0.9,
-      minWidth: 148,
+      flex: 1,
+      minWidth: 150,
       render: (b) => (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Button label="Open" variant="outline" size="sm" onPress={() => open(b)} />
@@ -272,12 +283,10 @@ export function BookingListTab() {
         <StatTile label="Revenue this month" value={formatINRCompact(kpis.revenue)} hint="Confirmed, active & completed pickups" emphasis icon={(c) => <IndianRupee size={16} color={c} />} />
       </Grid>
 
-      <Section title="Two-day pickup reminders" subtitle="Pickups within the next two days" style={{ marginTop: 8 }}>
-        <Card style={{ paddingVertical: 4 }}>
-          {dueReminders.length === 0 ? (
-            <EmptyState compact title="No reminders due" message="Pickups show here two days before their date." icon={(c) => <Bell size={22} color={c} />} />
-          ) : (
-            dueReminders.map((b, i) => (
+      {dueReminders.length > 0 ? (
+        <Section title="Two-day pickup reminders" subtitle="Pickups within the next two days" style={{ marginTop: 8 }}>
+          <Card style={{ paddingVertical: 4 }}>
+            {dueReminders.map((b, i) => (
               <ListRow
                 key={b.id}
                 title={`${b.id} · ${b.customerName}`}
@@ -291,51 +300,39 @@ export function BookingListTab() {
                 }
                 style={i === dueReminders.length - 1 ? { borderBottomWidth: 0 } : undefined}
               />
-            ))
-          )}
-        </Card>
-      </Section>
+            ))}
+          </Card>
+        </Section>
+      ) : (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line }}>
+          <Bell size={14} color={colors.muted} />
+          <Text style={styles.cardSub}>No two-day pickup reminders due</Text>
+        </View>
+      )}
 
-      <Card style={{ marginTop: 16, gap: 12 }}>
-        <Field
-          label="Search"
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Booking ID, customer, phone, vehicle or plate"
-          left={<Search size={16} color={colors.muted} />}
-          style={{ marginBottom: 0 }}
+      <View style={{ marginTop: 14, zIndex: 20 }}>
+        <FilterBar
+          query={query}
+          onQuery={setQuery}
+          placeholder="Search booking ID, customer, phone, vehicle or plate..."
+          active={activeFilters}
+          onClearAll={resetFilters}
+          sortOptions={SORT_KEYS}
+          sort={sort}
+          onSort={setSort}
+          panel={
+            <>
+              <FilterOptions label="Status" options={STATUS_FILTERS} value={status} onChange={setStatus} />
+              <FilterOptions label="Term" options={TERM_FILTERS} value={term} onChange={setTerm} />
+              <FilterOptions label="Vehicle category" options={categoryFilters()} value={category} onChange={setCategory} />
+              <FilterOptions label="Classification" options={CLASS_FILTERS} value={classification} onChange={setClassification} />
+            </>
+          }
         />
-        <View>
-          <Text style={styles.filterLabel}>Status</Text>
-          <ChipGroup options={STATUS_FILTERS} value={status} onChange={setStatus} scroll />
-        </View>
-        <View style={{ flexDirection: isDesktop ? 'row' : 'column', gap: 12 }}>
-          <View style={isDesktop ? { flex: 0.8 } : undefined}>
-            <Text style={styles.filterLabel}>Term</Text>
-            <ChipGroup options={TERM_FILTERS} value={term} onChange={setTerm} scroll />
-          </View>
-          <View style={isDesktop ? { flex: 1 } : undefined}>
-            <Text style={styles.filterLabel}>Vehicle category</Text>
-            <ChipGroup options={categoryFilters()} value={category} onChange={setCategory} scroll />
-          </View>
-        </View>
-        <View>
-          <Text style={styles.filterLabel}>Classification</Text>
-          <ChipGroup options={CLASS_FILTERS} value={classification} onChange={setClassification} scroll />
-        </View>
-        <View>
-          <Text style={styles.filterLabel}>Sort by</Text>
-          <ChipGroup options={SORT_KEYS} value={sort} onChange={setSort} scroll />
-        </View>
-        <View style={[styles.rowBetween, { alignItems: 'center' }]}>
-          <Text style={styles.cardSub}>
-            Showing {filtered.length} of {bookings.length} bookings
-          </Text>
-          {filtersActive ? (
-            <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={resetFilters} />
-          ) : null}
-        </View>
-      </Card>
+        <Text style={[styles.cardSub, { marginTop: 10 }]}>
+          Showing {filtered.length} of {bookings.length} bookings
+        </Text>
+      </View>
 
       <Section
         title="Booking registry"
