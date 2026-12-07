@@ -64,7 +64,6 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: Car,
     items: [
       item('Vehicles', Car, '/fleet'),
-      item('Vehicle Categories', Shapes, '/fleet', { view: 'categories' }),
       item('Vehicle Sales', BadgeIndianRupee, '/fleet', { status: 'Sold' }),
       item('GPS Tracking', MapPinned, '/tracking', { tab: 'gps-map' }),
       item('FASTag Management', CreditCard, '/fastag'),

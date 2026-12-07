@@ -59,11 +59,14 @@ export default function FleetScreen() {
   const section = findSection('fleet')!;
   const extras = useResource(loadFleetExtras);
 
-  // The sidebar opens this list as "Vehicle Sales" (?status=Sold) or "Vehicle Categories" (?view=categories)
+  // Supports deep-linking to "Vehicle Sales" (?status=Sold) or Categories breakdown (?view=categories)
   const search = useSearchParams();
   const statusParam = search.get('status');
-  const categoriesView = search.get('view') === 'categories';
+  const categoriesParam = search.get('view') === 'categories';
   const statusFromLink = (STATUS_FILTERS as readonly string[]).includes(statusParam ?? '') ? (statusParam as StatusFilter) : 'All';
+
+  const [showCategories, setShowCategories] = useState(categoriesParam);
+  useEffect(() => setShowCategories(categoriesParam), [categoriesParam]);
 
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>(statusFromLink);
@@ -240,7 +243,7 @@ export default function FleetScreen() {
         ))}
       </Grid>
 
-      {categoriesView && extras.data ? (
+      {showCategories && extras.data ? (
         <View style={{ marginTop: 4, marginBottom: 12 }}>
           <Text style={styles.filterLabel}>Vehicle categories</Text>
           <Grid cols={cols(2, 4, 4)}>
@@ -286,7 +289,16 @@ export default function FleetScreen() {
           <Text style={styles.resultText}>
             Showing {filtered.length} of {vehicles.length} vehicles
           </Text>
-          {!isPhone ? <SegmentedControl options={VIEW_MODES} value={view} onChange={setView} /> : null}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Button
+              label="Categories"
+              size="sm"
+              variant={showCategories ? 'primary' : 'outline'}
+              icon={(c) => <Shapes size={14} color={c} />}
+              onPress={() => setShowCategories((v) => !v)}
+            />
+            {!isPhone ? <SegmentedControl options={VIEW_MODES} value={view} onChange={setView} /> : null}
+          </View>
         </View>
       </View>
 
