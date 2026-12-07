@@ -10,6 +10,7 @@ import {
   FASTagLog,
   NotificationItem,
   LoyaltyRewardTier,
+  PromoOffer,
   PaymentGatewayConfig,
   RentalTerm,
   RentalPurpose,
@@ -103,6 +104,7 @@ interface AppContextType {
   refreshMe: () => Promise<void>;
   addCustomer: (customer: Customer) => void;
   loyaltyTiers: LoyaltyRewardTier[];
+  promoOffers: PromoOffer[];
 
   // Rental records
   agreements: Agreement[];
@@ -168,6 +170,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const [payments, setPayments] = useServerList<CustomerPayment>(seed.payments ?? []);
   const [paymentGateway, setPaymentGateway] = useState<PaymentGatewayConfig>(seed.paymentGateway ?? { gateway: 'Razorpay', mode: 'test', keyId: null });
   const [loyaltyTiers, setLoyaltyTiers] = useServerList<LoyaltyRewardTier>(seed.loyaltyTiers);
+  const [promoOffers, setPromoOffers] = useServerList<PromoOffer>(seed.promoOffers ?? []);
   const [standardFines, setStandardFines] = useServerList<AgreementFine>(seed.standardFines);
   const [refreshing, setRefreshing] = useState(false);
   const refreshPromise = useRef<Promise<void> | null>(null);
@@ -427,6 +430,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
           if (ws.payments) setPayments(ws.payments);
           if (ws.paymentGateway) setPaymentGateway(ws.paymentGateway);
           setLoyaltyTiers(ws.loyaltyTiers);
+          if (ws.promoOffers) setPromoOffers(ws.promoOffers);
           setStandardFines(ws.standardFines);
           if (opts?.notify) showToast('Updated');
         } catch (e) {
@@ -449,6 +453,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       setLoyaltyTiers,
       setNotifications,
       setPayments,
+      setPromoOffers,
       setStandardFines,
       setVehicles,
       showToast,
@@ -506,6 +511,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         updateCustomer,
         addCustomer,
         loyaltyTiers,
+        promoOffers,
         agreements,
         standardFines,
         inspections,
@@ -533,6 +539,7 @@ export const SignedOutProvider: React.FC<{ children: ReactNode }> = ({ children 
       payments: [],
       paymentGateway: { gateway: 'Razorpay', mode: 'test', keyId: null },
       loyaltyTiers: [],
+      promoOffers: [],
       standardFines: [],
     }}>
     {children}

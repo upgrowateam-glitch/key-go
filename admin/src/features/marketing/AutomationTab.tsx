@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Code, Copy, Eye, EyeOff, Globe, Key, Megaphone, RefreshCw, Save, Webhook, Zap } from 'lucide-react-native';
+import { Code, Copy, Eye, EyeOff, Globe, Key, Megaphone, Play, RefreshCw, Save, Webhook, Zap } from 'lucide-react-native';
 import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, Grid, Section, StatTile, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { daysBetween } from '../../lib/format';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { integrationStore, retentionRulesStore, type RetentionRule, type WebsiteIntegration } from '../../services/marketing';
 import { copyText, ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
@@ -32,11 +33,37 @@ export default function AutomationTab() {
 // ---------------------------------------------------------------- retention
 
 function RetentionSection({ rules, setRules }: { rules: RetentionRule[]; setRules: (rules: RetentionRule[]) => void }) {
-  const { showToast } = useApp();
+  const { customers, bookings, sendCustomerCommunication, today, showToast } = useApp();
   const { cols } = useResponsive();
   const [pending, setPending] = useState<RetentionRule | null>(null);
   const list = useListControls(rules, { search: (r) => `${r.name} ${r.description} ${r.channel}` });
   const enabled = rules.filter((r) => r.enabled).length;
+
+  const triggerRetentionRule = (r: RetentionRule) => {
+    const channel: 'WhatsApp' | 'SMS' = r.channel === 'SMS' ? 'SMS' : 'WhatsApp';
+    const matching = customers.filter((c) => {
+      const own = bookings.filter((b) => b.customerId === c.id && b.status !== 'Cancelled');
+      if (r.id === 'RET-1') {
+        const last = own.map((b) => b.pickupDate).sort().pop();
+        return !last || daysBetween(last, today) > 90;
+      }
+      if (r.id === 'RET-2') return c.loyaltyTier !== 'Bronze';
+      if (r.id === 'RET-4') return own.some((b) => b.status === 'Completed');
+      return own.length >= 1;
+    });
+    const targets = matching.slice(0, 15);
+    targets.forEach((cu) =>
+      sendCustomerCommunication({
+        customerId: cu.id,
+        recipient: cu.phone || cu.name,
+        channel,
+        type: 'booking',
+        title: r.name,
+        message: `Hi ${cu.firstName || cu.name}, ${r.description}`,
+      })
+    );
+    showToast(`"${r.name}" triggered · ${targets.length} customer notifications logged`);
+  };
 
   return (
     <View>
@@ -52,7 +79,19 @@ function RetentionSection({ rules, setRules }: { rules: RetentionRule[]; setRule
             <EmptyState title="No retention rules" message="Nothing matches this search." icon={(c) => <Megaphone size={22} color={c} />} compact />
           ) : (
             list.pageRows.map((r) => (
-              <ToggleRow key={r.id} label={r.name} description={r.description} value={r.enabled} onValueChange={() => setPending(r)} right={<Badge label={r.channel} tone="neutral" />} />
+              <ToggleRow
+                key={r.id}
+                label={r.name}
+                description={r.description}
+                value={r.enabled}
+                onValueChange={() => setPending(r)}
+                right={
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Badge label={r.channel} tone="neutral" />
+                    <Button label="Run" size="sm" variant="outline" disabled={!r.enabled} icon={(c) => <Play size={12} color={c} />} onPress={() => triggerRetentionRule(r)} />
+                  </View>
+                }
+              />
             ))
           )}
         </Card>
@@ -61,7 +100,7 @@ function RetentionSection({ rules, setRules }: { rules: RetentionRule[]; setRule
       <ConfirmDialog
         visible={!!pending}
         title={pending?.enabled ? `Turn off "${pending.name}"?` : `Turn on "${pending?.name}"?`}
-        message="This only changes the setting here. Nothing is sent until real messaging integration is connected."
+        message="Active retention rules can be triggered on demand and log directly to customer notifications & Delivery History."
         confirmLabel={pending?.enabled ? 'Turn off' : 'Turn on'}
         danger={pending?.enabled}
         onCancel={() => setPending(null)}

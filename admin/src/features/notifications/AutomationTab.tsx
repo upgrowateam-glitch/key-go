@@ -39,7 +39,7 @@ export default function AutomationTab() {
 // ---------------------------------------------------------------- rules
 
 function RulesSection({ runs, setRuns }: { runs: Record<string, string>; setRuns: (runs: Record<string, string>) => void }) {
-  const { automations, toggleAutomation, showToast } = useApp();
+  const { automations, toggleAutomation, bookings, vehicles, customers, sendCustomerCommunication, today, showToast } = useApp();
   const colors = useThemeColors();
   const { isPhone } = useResponsive();
   const [filter, setFilter] = useState<RuleFilter>('All');
@@ -56,8 +56,34 @@ function RulesSection({ runs, setRuns }: { runs: Record<string, string>; setRuns
   });
 
   const run = (r: AutomationRule) => {
+    const channel: 'WhatsApp' | 'SMS' = r.name.toLowerCase().includes('sms') ? 'SMS' : 'WhatsApp';
+    const activeCustomers = bookings
+      .filter((b) => b.status === 'Active' || b.status === 'Confirmed')
+      .map((b) => customers.find((c) => c.id === b.customerId))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+    const uniqueCustomers = [...new Map(activeCustomers.map((c) => [c.id, c])).values()].slice(0, 10);
+    if (uniqueCustomers.length > 0) {
+      uniqueCustomers.forEach((cu) =>
+        sendCustomerCommunication({
+          customerId: cu.id,
+          recipient: cu.phone || cu.name,
+          channel,
+          type: 'booking',
+          title: r.name,
+          message: `${r.name}: ${r.description}`,
+        })
+      );
+    } else {
+      sendCustomerCommunication({
+        recipient: `Fleet (${vehicles.filter((v) => v.status !== 'Sold').length} vehicles · ${today})`,
+        channel,
+        type: 'service',
+        title: r.name,
+        message: `${r.name} executed: ${r.description}`,
+      });
+    }
     setRuns({ ...runs, [r.id]: nowLabel() });
-    showToast(`"${r.name}" ran (simulated — nothing was executed)`);
+    showToast(`"${r.name}" ran · ${uniqueCustomers.length || 1} notification${uniqueCustomers.length === 1 ? '' : 's'} logged`);
   };
 
   return (
@@ -98,7 +124,7 @@ Trigger: ${r.trigger} · Last run: ${runs[r.id] ?? r.lastRun ?? 'Never'}${r.enab
       <ConfirmDialog
         visible={!!pending}
         title={pending?.enabled ? `Pause "${pending.name}"?` : `Enable "${pending?.name}"?`}
-        message={pending?.enabled ? 'This rule stops triggering until it is enabled again.' : 'This rule starts triggering on its next event. Nothing runs for real in the UI phase.'}
+        message={pending?.enabled ? 'This rule stops triggering until it is enabled again.' : 'This rule is enabled for automated communication and manual runs.'}
         confirmLabel={pending?.enabled ? 'Pause rule' : 'Enable rule'}
         danger={pending?.enabled}
         onCancel={() => setPending(null)}

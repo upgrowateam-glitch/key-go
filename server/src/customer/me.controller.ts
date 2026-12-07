@@ -90,14 +90,18 @@ export class MeController {
     ]);
     const ids = new Set(bookings.map((b) => b.id as string));
     const mine = (r: Json) => ids.has(r.bookingId as string);
-    const [agreements, inspections, fastagLogs, notifications, payments, paymentGateway] = await Promise.all([
+    const [agreements, inspections, fastagLogs, notifications, payments, paymentGateway, promoOffersRaw] = await Promise.all([
       this.store.listWhere('agreements', mine),
       this.store.listWhere('inspections', mine),
       this.store.listWhere('fastagLogs', mine),
       this.store.listWhere('notifications', (n) => n.customerId === me.sub),
       this.payments.listForCustomer(me.sub, ids),
       this.payments.publicConfig(),
+      this.store.setting('marketing.offers', [] as Json[]),
     ]);
+    const promoOffers = Array.isArray(promoOffersRaw)
+      ? promoOffersRaw.filter((o) => o && typeof o === 'object' && (o as Json).active !== false)
+      : [];
     return {
       customer: customerToApi(customer, await this.docs(me), { forCustomer: true }),
       vehicles,
@@ -109,6 +113,7 @@ export class MeController {
       payments,
       paymentGateway,
       loyaltyTiers,
+      promoOffers,
       // Rules and lists the app needs to price trips the same way as the server
       pricing: await this.bookings.pricing(),
       standardFines: (penalties as Json[]).filter((p) => p.active !== false).map((p) => ({ id: p.id, label: p.label, amount: p.amount })),

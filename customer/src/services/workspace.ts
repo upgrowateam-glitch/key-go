@@ -12,6 +12,7 @@ import type {
   LoyaltyRewardTier,
   NotificationItem,
   PaymentGatewayConfig,
+  PromoOffer,
   Vehicle,
 } from '../types';
 
@@ -26,6 +27,7 @@ export interface Workspace {
   payments?: CustomerPayment[];
   paymentGateway?: PaymentGatewayConfig;
   loyaltyTiers: LoyaltyRewardTier[];
+  promoOffers?: PromoOffer[];
   /** Charges listed on every agreement, as set by KeyGo. */
   standardFines: AgreementFine[];
   /** Pricing rules from Settings → Rental pricing (GST, term discounts, minimum days). */

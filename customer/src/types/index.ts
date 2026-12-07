@@ -483,6 +483,17 @@ export interface LoyaltyRewardTier {
   reward: string;
 }
 
+export interface PromoOffer {
+  id: string;
+  code: string;
+  title: string;
+  discountPercent: number;
+  minDays: number;
+  validUntil: string;
+  audience: 'All customers' | 'Repeat customers' | 'New customers' | 'VIP';
+  active: boolean;
+}
+
 export interface CustomerPayment {
   id: string;
   receiptNo?: string;

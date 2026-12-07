@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { KeyRound, Pencil, Plus, RotateCcw, Trash2, UserCheck, Users } from 'lucide-react-native';
+import { Download, KeyRound, Pencil, Plus, RotateCcw, Trash2, UserCheck, Users } from 'lucide-react-native';
 import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, Divider, DocumentSlot, EmptyState, FormSheet, Grid, KeyValueGrid, Section, SegmentedControl, StatTile, StatusBadge, type Column } from '../../components/kit';
 import { StaffForm } from './StaffForm';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR } from '../../lib/format';
 import { useResource } from '../../services/mockClient';
 import { fetchStaffProfiles, removeStaffProfile, uploadStaffDocument, type StaffProfile } from '../../services/people';
@@ -132,6 +133,32 @@ export default function StaffDirectoryTab() {
               headers: ['Code', 'Name', 'Role', 'Branch', 'Phone', 'Email', 'Shift', 'Joined'],
               rows: rows.map((r) => [r.profile?.employeeCode ?? r.staff.id, r.staff.staffName, r.staff.role, r.profile?.branch ?? '', r.staff.phone, r.profile?.email ?? '', r.staff.shift, r.profile?.joinedOn ?? '']),
             })}
+          />
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            disabled={!rows.length}
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() => {
+              downloadTablePdf({
+                filename: 'keygo-staff-directory.pdf',
+                title: 'Staff directory',
+                subtitle: `${rows.length} staff members`,
+                headers: ['Code', 'Name', 'Role', 'Branch', 'Phone', 'Shift', 'Status'],
+                rows: rows.map((r) => [
+                  r.profile?.employeeCode ?? r.staff.id,
+                  r.staff.staffName,
+                  r.staff.role,
+                  r.profile?.branch ?? '—',
+                  r.staff.phone,
+                  r.staff.shift,
+                  r.staff.status,
+                ]),
+                weights: [0.9, 1.3, 1.1, 1, 1.1, 0.9, 0.9],
+              });
+              showToast('Staff directory PDF downloaded');
+            }}
           />
           {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
         </ListToolbar>

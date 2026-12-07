@@ -873,7 +873,7 @@ function RewardsBody() {
 }
 
 function OffersBody() {
-  const { vehicles, me, loyaltyTiers } = useMe();
+  const { vehicles, me, loyaltyTiers, promoOffers, bookings, today, showToast } = useMe();
   const router = useRouter();
   const styles = useThemedStyles(makeStyles);
   const rentable = vehicles.filter((v) => v.status !== 'Sold');
@@ -889,16 +889,29 @@ function OffersBody() {
   const weekly = best('weekly');
   const monthly = best('monthly');
   const perk = loyaltyTiers.find((t) => t.tier === me.loyaltyTier)?.reward;
+  const myTrips = bookings.filter((b) => b.customerId === me.id && b.status !== 'Cancelled').length;
+  const livePromos = promoOffers.filter((p) => {
+    if (!p.active || (p.validUntil && p.validUntil < today)) return false;
+    if (p.audience === 'Repeat customers') return myTrips >= 2 || me.loyaltyTier !== 'Bronze';
+    if (p.audience === 'New customers') return myTrips === 0;
+    if (p.audience === 'VIP') return me.loyaltyTier === 'VIP' || me.loyaltyTier === 'Gold';
+    return true;
+  });
   const offers = [
+    ...livePromos.map((p) => ({
+      t: `${p.discountPercent}% off · ${p.title}`,
+      s: `${p.minDays > 1 ? `Min ${p.minDays} days · ` : ''}Valid until ${formatDate(p.validUntil)}`,
+      code: p.code,
+    })),
     weekly > 0 ? { t: `Save up to ${weekly}% on weekly rentals`, s: 'Book 7 days or more and the weekly rate applies automatically.' } : null,
     monthly > 0 ? { t: `Save up to ${monthly}% on monthly rentals`, s: 'Book 30 days or more for the lowest daily price.' } : null,
     perk ? { t: `${me.loyaltyTier} member perk`, s: perk } : null,
-  ].filter(Boolean) as { t: string; s: string }[];
+  ].filter(Boolean) as { t: string; s: string; code?: string }[];
   if (!offers.length) return <Empty title="No offers right now" message="New offers will appear here." icon={(c) => <TicketPercent size={22} color={c} />} />;
   return (
     <View style={{ gap: 12 }}>
       {offers.map((o) => (
-        <Card key={o.t}>
+        <Card key={o.code ?? o.t}>
           <View style={styles.cardHead}>
             <View style={styles.offerIcon}>
               <TicketPercent size={20} color="#FFFFFF" />
@@ -907,6 +920,15 @@ function OffersBody() {
               <Text style={styles.itemTitle}>{o.t}</Text>
               <Text style={styles.itemSub}>{o.s}</Text>
             </View>
+            {o.code ? (
+              <Button
+                label={o.code}
+                size="sm"
+                variant="outline"
+                icon={(c) => <Copy size={12} color={c} />}
+                onPress={() => shareText(o.code!, () => showToast(`Offer code ${o.code} copied`))}
+              />
+            ) : null}
           </View>
         </Card>
       ))}

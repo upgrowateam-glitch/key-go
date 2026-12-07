@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { IndianRupee, Info, Pencil, Percent, Plus, Tag, Trash2, Users } from 'lucide-react-native';
+import { CheckCircle2, Download, IndianRupee, Pencil, Percent, Plus, Settings2, Tag, Trash2, Users } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import {
@@ -16,17 +16,31 @@ import {
     FormSheet,
     Grid,
     Section,
-    SimulatedNote,
+    SegmentedControl,
     StatTile,
     VehiclePhoto,
     type Column,
 } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR, formatINRCompact } from '../../lib/format';
-import { vehicleRatesStore, type CustomerVehicleRate } from '../../services/marketing';
+import { addLedgerEntry } from '../../services/finance';
+import {
+    BASIS_LABELS,
+    calculateCommission,
+    commissionRulesStore,
+    EARN_LABELS,
+    eligibleRentalAmount,
+    vehicleRatesStore,
+    type CommissionBasis,
+    type CommissionEarnTrigger,
+    type CommissionRuleConfig,
+    type CustomerVehicleRate,
+} from '../../services/marketing';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { CustomerCodeCommission } from '../../types';
+import { downloadCsv } from '../agreements/listTools';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
 
 const STATUS_FILTERS = ['All', 'Active', 'Inactive'] as const;
@@ -42,49 +56,103 @@ function parsePercent(raw: string): { value?: number; error?: string } {
   return { value: n };
 }
 
-const estimate = (revenue: number, pct: number) => Math.round((revenue * pct) / 100);
+const calculate = calculateCommission;
 
 export default function CustomerCommissionTab() {
-  const { commissions, customers, bookings } = useApp();
+  return (
+    <WithStore store={commissionRulesStore}>
+      {(rules, setRules) => <CustomerCommissionInner rules={rules} setRules={setRules} />}
+    </WithStore>
+  );
+}
+
+function CustomerCommissionInner({ rules, setRules }: { rules: CommissionRuleConfig; setRules: (r: CommissionRuleConfig) => void }) {
+  const { commissions, customers, bookings, showToast, today } = useApp();
   const { cols } = useResponsive();
   const [filter, setFilter] = useState<StatusFilter>('All');
   const [createOpen, setCreateOpen] = useState(false);
+
+  const metricsFor = (c: CustomerCodeCommission) => {
+    const codeCustIds = new Set(customers.filter((cu) => cu.customerCode === c.code).map((cu) => cu.id));
+    const matched = bookings.filter((b) => {
+      if (!b.customerId || !codeCustIds.has(b.customerId)) return false;
+      if (rules.earnOn === 'completed' ? b.status !== 'Completed' : b.status === 'Cancelled' || b.status === 'Quoted' || b.status === 'Pending') return false;
+      if (c.vehicleIds.length > 0 && !c.vehicleIds.includes(b.vehicleId)) return false;
+      return true;
+    });
+    const liveRevenue = matched.reduce((s, b) => s + eligibleRentalAmount(b, rules.basis), 0);
+    const revenue = matched.length > 0 ? liveRevenue : c.totalRevenueGenerated;
+    const count = matched.length > 0 ? matched.length : c.totalBookings;
+    return { count, revenue, commission: calculate(revenue, c.commissionPercent), isLive: matched.length > 0 };
+  };
 
   const filtered = useMemo(() => commissions.filter((c) => (filter === 'All' ? true : filter === 'Active' ? c.active : !c.active)), [commissions, filter]);
   const list = useListControls(filtered, {
     search: (c) => `${c.code} ${c.ownerName}`,
     sorts: {
       Code: (a, b) => a.code.localeCompare(b.code),
-      'Highest revenue': (a, b) => b.totalRevenueGenerated - a.totalRevenueGenerated,
+      'Highest revenue': (a, b) => metricsFor(b).revenue - metricsFor(a).revenue,
       'Highest %': (a, b) => b.commissionPercent - a.commissionPercent,
     },
     pageSize: 6,
   });
   const rows = list.pageRows;
   const active = commissions.filter((c) => c.active);
-  const totalBookings = active.reduce((s, c) => s + c.totalBookings, 0);
-  const totalRevenue = active.reduce((s, c) => s + c.totalRevenueGenerated, 0);
-  const totalEstimate = active.reduce((s, c) => s + estimate(c.totalRevenueGenerated, c.commissionPercent), 0);
+  const totalBookings = active.reduce((s, c) => s + metricsFor(c).count, 0);
+  const totalRevenue = active.reduce((s, c) => s + metricsFor(c).revenue, 0);
+  const totalCommission = active.reduce((s, c) => s + metricsFor(c).commission, 0);
   const linkedCustomers = customers.filter((cu) => cu.customerCode && commissions.some((c) => c.code === cu.customerCode)).length;
+
+  const exportPdf = () => {
+    downloadTablePdf({
+      filename: 'keygo-customer-commissions.pdf',
+      title: 'Customer code commissions',
+      subtitle: `${BASIS_LABELS[rules.basis]} · ${EARN_LABELS[rules.earnOn]}`,
+      stats: [
+        { label: 'Active codes', value: `${active.length}/${commissions.length}` },
+        { label: 'Eligible rental', value: formatINR(totalRevenue) },
+        { label: 'Total commission', value: formatINR(totalCommission) },
+      ],
+      headers: ['Code', 'Owner', 'Rate %', 'Bookings', 'Eligible rental', 'Commission', 'Status'],
+      rows: filtered.map((c) => {
+        const m = metricsFor(c);
+        return [c.code, c.ownerName, `${c.commissionPercent}%`, m.count, formatINR(m.revenue), formatINR(m.commission), c.active ? 'Active' : 'Inactive'];
+      }),
+      weights: [1, 1.4, 0.7, 0.8, 1.1, 1, 0.8],
+    });
+    showToast('Commission report PDF downloaded');
+  };
+
+  const exportCsv = () => {
+    downloadCsv('keygo-customer-commissions.csv', [
+      ['Code', 'Owner', 'Rule basis', 'Earn trigger', 'Rate (%)', 'Bookings', 'Eligible rental (INR)', 'Calculated commission (INR)', 'Status'],
+      ...filtered.map((c) => {
+        const m = metricsFor(c);
+        return [c.code, c.ownerName, BASIS_LABELS[rules.basis], EARN_LABELS[rules.earnOn], c.commissionPercent, m.count, m.revenue, m.commission, c.active ? 'Active' : 'Inactive'];
+      }),
+    ]);
+    showToast(`Exported ${filtered.length} customer codes`);
+  };
 
   return (
     <View>
-      <PendingRulesCard />
-      <SimulatedNote>Payouts are not processed automatically yet; record them in Finance.</SimulatedNote>
+      <CommissionRulesCard rules={rules} setRules={setRules} />
 
-      <Grid cols={cols(2, 2, 4)} style={{ marginTop: 8 }}>
+      <Grid cols={cols(2, 2, 4)} style={{ marginTop: 10 }}>
         <StatTile label="Active codes" value={`${active.length}/${commissions.length}`} hint={`${linkedCustomers} customers linked`} tone="primary" icon={(c) => <Tag size={16} color={c} />} />
-        <StatTile label="Bookings via codes" value={totalBookings} hint="Active codes" tone="info" icon={(c) => <Users size={16} color={c} />} />
-        <StatTile label="Revenue via codes" value={formatINRCompact(totalRevenue)} hint="Active codes" tone="success" icon={(c) => <IndianRupee size={16} color={c} />} />
-        <StatTile label="Estimated amount" value={formatINRCompact(totalEstimate)} hint="Estimate at configured %" emphasis icon={(c) => <Percent size={16} color={c} />} />
+        <StatTile label="Eligible bookings" value={totalBookings} hint={EARN_LABELS[rules.earnOn]} tone="info" icon={(c) => <Users size={16} color={c} />} />
+        <StatTile label="Eligible rental" value={formatINRCompact(totalRevenue)} hint={BASIS_LABELS[rules.basis]} tone="success" icon={(c) => <IndianRupee size={16} color={c} />} />
+        <StatTile label="Calculated commission" value={formatINRCompact(totalCommission)} hint="At configured % & rules" emphasis icon={(c) => <Percent size={16} color={c} />} />
       </Grid>
 
       <Section
-        title="Codes"
+        title="Customer codes"
         subtitle={`${list.total} of ${commissions.length} shown`}
         action={
-          <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             {filter !== 'All' ? <Button label="Reset" size="sm" variant="ghost" onPress={() => setFilter('All')} /> : null}
+            <Button label="Export CSV" size="sm" variant="outline" disabled={!filtered.length} icon={(c) => <Download size={14} color={c} />} onPress={exportCsv} />
+            <Button label="Download PDF" size="sm" variant="outline" disabled={!filtered.length} icon={(c) => <Download size={14} color={c} />} onPress={exportPdf} />
             <Button label="New customer code" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setCreateOpen(true)} />
           </View>
         }>
@@ -105,58 +173,147 @@ export default function CustomerCommissionTab() {
           </Card>
         ) : (
           <Grid cols={cols(1, 1, 2)} gap={16}>
-            {rows.map((c) => (
-              <CommissionCard key={c.code} c={c} trackedBookings={bookings.filter((b) => b.status !== 'Cancelled' && customers.some((cu) => cu.id === b.customerId && cu.customerCode === c.code)).length} />
-            ))}
+            {rows.map((c) => {
+              const m = metricsFor(c);
+              return <CommissionCard key={c.code} c={c} metrics={m} rules={rules} today={today} />;
+            })}
           </Grid>
         )}
         <Pager controls={list} />
       </Section>
 
-      <WithStore store={vehicleRatesStore}>{(rates, setRates) => <VehicleRatesSection rates={rates} setRates={setRates} />}</WithStore>
+      <WithStore store={vehicleRatesStore}>{(rates, setRates) => <VehicleRatesSection rates={rates} setRates={setRates} rules={rules} />}</WithStore>
 
-      <CreateCodeSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
+      <CreateCodeSheet visible={createOpen} defaultPct={rules.defaultPercent} onClose={() => setCreateOpen(false)} />
     </View>
   );
 }
 
-function PendingRulesCard() {
+function CommissionRulesCard({ rules, setRules }: { rules: CommissionRuleConfig; setRules: (r: CommissionRuleConfig) => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
+  const { showToast } = useApp();
+  const [editing, setEditing] = useState(false);
+  const [basis, setBasis] = useState<CommissionBasis>(rules.basis);
+  const [earnOn, setEarnOn] = useState<CommissionEarnTrigger>(rules.earnOn);
+  const [defaultPct, setDefaultPct] = useState(String(rules.defaultPercent));
+  const parsed = parsePercent(defaultPct);
+  const sampleAmount = 5000;
+  const sampleCommission = calculate(sampleAmount, rules.defaultPercent);
+
+  const openEdit = () => {
+    setBasis(rules.basis);
+    setEarnOn(rules.earnOn);
+    setDefaultPct(String(rules.defaultPercent));
+    setEditing(true);
+  };
+  const save = () => {
+    if (parsed.value === undefined) return;
+    setRules({ basis, earnOn, defaultPercent: parsed.value });
+    showToast('Commission calculation rules saved');
+    setEditing(false);
+  };
+
   return (
-    <Card tone="highlight" style={{ marginTop: 8 }}>
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
-        <Info size={18} color={colors.onHighlight} />
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.cardTitle, { color: colors.onHighlight }]}>Pending business clarification</Text>
-          <Text style={[styles.body, { color: colors.onHighlight }]}>
-            The percentage is configurable. How it is applied (on rental subtotal vs total, per vehicle, payout timing) is pending business
-            clarification — figures shown are estimates at the configured %.
+    <Card tone="primary" style={{ marginTop: 8 }}>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 240 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Settings2 size={16} color={colors.highlight} />
+            <Text style={[styles.cardTitle, { color: colors.onPrimary }]}>Commission calculation rules</Text>
+          </View>
+          <Text style={[styles.body, { color: colors.onPrimary, marginTop: 6 }]}>
+            Basis: <Text style={{ fontWeight: '800' }}>{BASIS_LABELS[rules.basis]}</Text> · Trigger: <Text style={{ fontWeight: '800' }}>{EARN_LABELS[rules.earnOn]}</Text>
+          </Text>
+          <Text style={[styles.meta, { color: colors.onPrimary, opacity: 0.9, marginTop: 4 }]}>
+            Example at {rules.defaultPercent}%: {formatINR(sampleAmount)} rental → {formatINR(sampleCommission)} calculated commission
           </Text>
         </View>
+        <Button label="Configure rules" size="sm" variant="highlight" icon={(c) => <Pencil size={12} color={c} />} onPress={openEdit} />
       </View>
+
+      <FormSheet
+        visible={editing}
+        title="Configure commission rules"
+        onClose={() => setEditing(false)}
+        onSubmit={save}
+        footer={
+          <>
+            <Button label="Cancel" variant="ghost" onPress={() => setEditing(false)} />
+            <Button label="Save rules" onPress={save} />
+          </>
+        }>
+        <Text style={styles.subhead}>Percentage calculated on</Text>
+        <View style={{ gap: 8 }}>
+          {(['net', 'discounted_net', 'gross'] as CommissionBasis[]).map((opt) => (
+            <Button
+              key={opt}
+              label={BASIS_LABELS[opt]}
+              size="sm"
+              variant={basis === opt ? 'primary' : 'outline'}
+              icon={basis === opt ? (c) => <CheckCircle2 size={14} color={c} /> : undefined}
+              onPress={() => setBasis(opt)}
+            />
+          ))}
+        </View>
+        <Text style={styles.subhead}>When commission is earned</Text>
+        <SegmentedControl
+          options={[EARN_LABELS.completed, EARN_LABELS.confirmed_and_completed] as const}
+          value={EARN_LABELS[earnOn]}
+          onChange={(label) => setEarnOn(label === EARN_LABELS.completed ? 'completed' : 'confirmed_and_completed')}
+        />
+        <View style={{ height: 14 }} />
+        <Field label="Default commission %" required value={defaultPct} onChangeText={setDefaultPct} keyboardType="decimal-pad" error={parsed.error} right={<Text style={styles.meta}>%</Text>} hint="Pre-fills new customer codes; each code can set its own %." />
+      </FormSheet>
     </Card>
   );
 }
 
-function CommissionCard({ c, trackedBookings }: { c: CustomerCodeCommission; trackedBookings: number }) {
+function CommissionCard({
+  c,
+  metrics,
+  rules,
+  today,
+}: {
+  c: CustomerCodeCommission;
+  metrics: { count: number; revenue: number; commission: number; isLive: boolean };
+  rules: CommissionRuleConfig;
+  today: string;
+}) {
   const { vehicles, customers, updateCommission, showToast } = useApp();
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const [draft, setDraft] = useState(String(c.commissionPercent));
   const [confirmOff, setConfirmOff] = useState(false);
+  const [paying, setPaying] = useState(false);
 
   const parsed = parsePercent(draft);
   const dirty = parsed.value !== undefined && parsed.value !== c.commissionPercent;
   const pct = parsed.value ?? c.commissionPercent;
+  const calculated = calculate(metrics.revenue, pct);
   const linkedVehicles = vehicles.filter((v) => c.vehicleIds.includes(v.id));
   const codeCustomers = customers.filter((cu) => cu.customerCode === c.code);
 
   const save = () => {
     if (parsed.value === undefined) return;
-    updateCommission(c.code, { commissionPercent: parsed.value });
+    updateCommission(c.code, { commissionPercent: parsed.value, commissionEarned: calculate(metrics.revenue, parsed.value) });
     showToast(`${c.code} set to ${parsed.value}%`);
+  };
+
+  const recordPayout = () => {
+    setPaying(false);
+    if (calculated <= 0) return;
+    void addLedgerEntry({
+      date: today,
+      category: 'Commission',
+      direction: 'out',
+      amount: calculated,
+      reference: `${c.code} · ${c.ownerName} (${pct}% on ${BASIS_LABELS[rules.basis]})`,
+    }).then(
+      () => showToast(`${formatINR(calculated)} commission recorded in Billing`),
+      (e: Error) => showToast(e.message)
+    );
   };
 
   const setActive = (next: boolean) => {
@@ -188,9 +345,9 @@ function CommissionCard({ c, trackedBookings }: { c: CustomerCodeCommission; tra
       </View>
 
       <View style={styles.statsRow}>
-        <MiniStat label="Bookings" value={String(c.totalBookings)} hint={`${trackedBookings} in current list`} />
-        <MiniStat label="Revenue generated" value={formatINR(c.totalRevenueGenerated)} />
-        <MiniStat label={`Estimate at ${pct}%`} value={formatINR(estimate(c.totalRevenueGenerated, pct))} hint="Estimate" strong />
+        <MiniStat label="Eligible bookings" value={String(metrics.count)} hint={metrics.isLive ? 'From matching rentals' : 'Baseline count'} />
+        <MiniStat label="Eligible rental" value={formatINR(metrics.revenue)} hint={rules.basis === 'net' ? 'Before GST' : rules.basis === 'discounted_net' ? 'After discount' : 'Incl. GST'} />
+        <MiniStat label={`Commission at ${pct}%`} value={formatINR(calculated)} hint={`${pct}% of eligible`} strong />
       </View>
 
       <View style={styles.pctRow}>
@@ -200,13 +357,14 @@ function CommissionCard({ c, trackedBookings }: { c: CustomerCodeCommission; tra
           onChangeText={setDraft}
           keyboardType="decimal-pad"
           error={parsed.error}
-          hint="0–100 · how it applies is pending business rules"
+          hint={`Applied on ${BASIS_LABELS[rules.basis].toLowerCase()}`}
           right={<Text style={styles.meta}>%</Text>}
           style={{ flex: 1, marginBottom: 0 }}
         />
-        <View style={{ paddingTop: 22, flexDirection: 'row', gap: 6 }}>
+        <View style={{ paddingTop: 22, flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           <Button label="Save" size="sm" disabled={!dirty} onPress={save} />
           {dirty || parsed.error ? <Button label="Undo" size="sm" variant="ghost" onPress={() => setDraft(String(c.commissionPercent))} /> : null}
+          {calculated > 0 ? <Button label="Record payout" size="sm" variant="outline" onPress={() => setPaying(true)} /> : null}
         </View>
       </View>
 
@@ -269,6 +427,14 @@ function CommissionCard({ c, trackedBookings }: { c: CustomerCodeCommission; tra
           setConfirmOff(false);
         }}
       />
+      <ConfirmDialog
+        visible={paying}
+        title={`Record commission payout for ${c.code}?`}
+        message={`Posts ${formatINR(calculated)} (${pct}% of ${formatINR(metrics.revenue)}) as a Commission expense in Billing for ${c.ownerName}.`}
+        confirmLabel="Record payout"
+        onCancel={() => setPaying(false)}
+        onConfirm={recordPayout}
+      />
     </Card>
   );
 }
@@ -294,7 +460,7 @@ function MiniStat({ label, value, hint, strong }: { label: string; value: string
 
 // ---------------------------------------------------------------- create sheet
 
-function VehicleRatesSection({ rates, setRates }: { rates: CustomerVehicleRate[]; setRates: (rates: CustomerVehicleRate[]) => void }) {
+function VehicleRatesSection({ rates, setRates, rules }: { rates: CustomerVehicleRate[]; setRates: (rates: CustomerVehicleRate[]) => void; rules: CommissionRuleConfig }) {
   const { customers, vehicles, showToast } = useApp();
   const [editing, setEditing] = useState<CustomerVehicleRate | 'new' | null>(null);
   const [removing, setRemoving] = useState<CustomerVehicleRate | null>(null);
@@ -348,6 +514,7 @@ function VehicleRatesSection({ rates, setRates }: { rates: CustomerVehicleRate[]
         <VehicleRateSheet
           rate={editing === 'new' ? null : editing}
           rates={rates}
+          rules={rules}
           onClose={() => setEditing(null)}
           onSave={(rate) => {
             setRates(rates.some((r) => r.id === rate.id) ? rates.map((r) => (r.id === rate.id ? rate : r)) : [rate, ...rates]);
@@ -375,11 +542,13 @@ function VehicleRatesSection({ rates, setRates }: { rates: CustomerVehicleRate[]
 function VehicleRateSheet({
   rate,
   rates,
+  rules,
   onClose,
   onSave,
 }: {
   rate: CustomerVehicleRate | null;
   rates: CustomerVehicleRate[];
+  rules: CommissionRuleConfig;
   onClose: () => void;
   onSave: (r: CustomerVehicleRate) => void;
 }) {
@@ -432,7 +601,7 @@ function VehicleRateSheet({
         onChangeText={setPct}
         keyboardType="decimal-pad"
         error={touched ? parsed.error : undefined}
-        hint="0–100 · how it applies is pending business rules"
+        hint={`Applied per ${BASIS_LABELS[rules.basis].toLowerCase()}`}
         right={<Text style={styles.meta}>%</Text>}
       />
       <Field label="Note" value={note} onChangeText={setNote} placeholder="Why this rate was agreed" />
@@ -440,12 +609,12 @@ function VehicleRateSheet({
   );
 }
 
-function CreateCodeSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+function CreateCodeSheet({ visible, defaultPct, onClose }: { visible: boolean; defaultPct: number; onClose: () => void }) {
   const { commissions, vehicles, addCommission } = useApp();
   const styles = useThemedStyles(makeStyles);
   const [code, setCode] = useState('');
   const [owner, setOwner] = useState('');
-  const [pct, setPct] = useState('10');
+  const [pct, setPct] = useState(String(defaultPct));
   const [vehicleIds, setVehicleIds] = useState<string[]>([]);
   const [touched, setTouched] = useState(false);
 
@@ -466,7 +635,7 @@ function CreateCodeSheet({ visible, onClose }: { visible: boolean; onClose: () =
   const reset = () => {
     setCode('');
     setOwner('');
-    setPct('10');
+    setPct(String(defaultPct));
     setVehicleIds([]);
     setTouched(false);
   };
@@ -539,7 +708,7 @@ function CreateCodeSheet({ visible, onClose }: { visible: boolean; onClose: () =
         />
       )}
       <View style={{ height: 12 }} />
-      <SimulatedNote>How the percentage is applied is pending business clarification. Figures are estimates.</SimulatedNote>
+      <Text style={styles.meta}>All linked completed/matching bookings automatically calculate commission under your configured rule.</Text>
     </FormSheet>
   );
 }

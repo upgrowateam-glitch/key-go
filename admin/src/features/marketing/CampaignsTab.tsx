@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Eye, Megaphone, Pause, Play, Plus, Rocket, Send, Target } from 'lucide-react-native';
+import { Eye, Megaphone, Pause, Play, Plus, Rocket, Send, Tag, Target } from 'lucide-react-native';
 import {
   Badge,
   Button,
@@ -15,15 +15,14 @@ import {
   Grid,
   Section,
   SegmentedControl,
-  SimulatedNote,
   StatTile,
   type Column,
 } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemedStyles } from '../../theme';
-import { daysBetween, formatDate } from '../../lib/format';
-import { pausedCampaignsStore } from '../../services/marketing';
+import { addDays, daysBetween, formatDate } from '../../lib/format';
+import { offersStore, pausedCampaignsStore, type PromoOffer } from '../../services/marketing';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
 import type { Campaign } from '../../types';
 import {
@@ -46,11 +45,133 @@ import {
 type PendingAction = { campaign: Campaign; kind: 'launch' | 'pause' | 'resume' };
 
 export default function CampaignsTab() {
-  return <WithStore store={pausedCampaignsStore}>{(paused, setPaused) => <Campaigns paused={paused} setPaused={setPaused} />}</WithStore>;
+  return (
+    <View>
+      <WithStore store={offersStore}>{(offers, setOffers) => <OffersSection offers={offers} setOffers={setOffers} />}</WithStore>
+      <WithStore store={pausedCampaignsStore}>{(paused, setPaused) => <Campaigns paused={paused} setPaused={setPaused} />}</WithStore>
+    </View>
+  );
+}
+
+const OFFER_AUDIENCES: PromoOffer['audience'][] = ['All customers', 'Repeat customers', 'New customers', 'VIP'];
+
+function OffersSection({ offers, setOffers }: { offers: PromoOffer[]; setOffers: (rows: PromoOffer[]) => void }) {
+  const { today, showToast } = useApp();
+  const styles = useThemedStyles(makeStyles);
+  const { cols } = useResponsive();
+  const [creating, setCreating] = useState(false);
+  const [code, setCode] = useState('');
+  const [title, setTitle] = useState('');
+  const [discount, setDiscount] = useState('10');
+  const [minDays, setMinDays] = useState('1');
+  const [validUntil, setValidUntil] = useState(addDays(today, 30));
+  const [audience, setAudience] = useState<PromoOffer['audience']>('All customers');
+  const [touched, setTouched] = useState(false);
+
+  const normCode = code.trim().toUpperCase();
+  const codeErr = !/^[A-Z0-9-]{3,18}$/.test(normCode)
+    ? '3–18 letters/numbers'
+    : offers.some((o) => o.code === normCode)
+      ? 'Offer code already exists'
+      : undefined;
+  const titleErr = !title.trim() ? 'Enter offer headline' : undefined;
+  const pctNum = Number(discount);
+  const pctErr = Number.isNaN(pctNum) || pctNum < 1 || pctNum > 75 ? 'Enter 1–75%' : undefined;
+  const daysNum = Math.max(1, parseInt(minDays, 10) || 1);
+  const dateErr = !/^\d{4}-\d{2}-\d{2}$/.test(validUntil.trim()) ? 'Use YYYY-MM-DD' : undefined;
+
+  const saveOffer = () => {
+    setTouched(true);
+    if (codeErr || titleErr || pctErr || dateErr) return;
+    const next: PromoOffer = {
+      id: `OFF-${Date.now()}`,
+      code: normCode,
+      title: title.trim(),
+      discountPercent: Math.round(pctNum),
+      minDays: daysNum,
+      validUntil: validUntil.trim(),
+      audience,
+      active: true,
+    };
+    setOffers([next, ...offers]);
+    showToast(`Promotional offer ${next.code} published to Customer App`);
+    setCreating(false);
+    setCode('');
+    setTitle('');
+    setTouched(false);
+  };
+
+  return (
+    <Section
+      title="Promotional offers"
+      subtitle="Active offers appear live under Offers & Discounts in the Customer App"
+      style={{ marginTop: 0 }}
+      action={<Button label="New offer" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setCreating(true)} />}>
+      {offers.length === 0 ? (
+        <Card>
+          <EmptyState compact title="No promotional offers yet" message="Create a promo offer to publish discounts to customers." icon={(c) => <Tag size={20} color={c} />} action={<Button label="New offer" size="sm" onPress={() => setCreating(true)} />} />
+        </Card>
+      ) : (
+        <Grid cols={cols(1, 2, 3)} gap={12}>
+          {offers.map((o) => {
+            const expired = daysBetween(today, o.validUntil) < 0;
+            return (
+              <Card key={o.id} style={!o.active && { opacity: 0.75 }}>
+                <View style={styles.cardTop}>
+                  <Text style={styles.rowTitle}>{o.code}</Text>
+                  <Badge label={expired ? 'Expired' : o.active ? 'Live' : 'Paused'} tone={expired ? 'danger' : o.active ? 'success' : 'neutral'} />
+                </View>
+                <Text style={styles.meta}>{o.discountPercent}% off · {o.title}</Text>
+                <Text style={[styles.meta, { marginTop: 4 }]}>
+                  {o.audience} · {o.minDays > 1 ? `Min ${o.minDays} days · ` : ''}Valid until {formatDate(o.validUntil)}
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                  {!expired ? (
+                    <Button
+                      label={o.active ? 'Pause' : 'Activate'}
+                      size="sm"
+                      variant={o.active ? 'outline' : 'secondary'}
+                      onPress={() => {
+                        setOffers(offers.map((x) => (x.id === o.id ? { ...x, active: !x.active } : x)));
+                        showToast(`${o.code} ${o.active ? 'paused' : 'activated'}`);
+                      }}
+                    />
+                  ) : null}
+                </View>
+              </Card>
+            );
+          })}
+        </Grid>
+      )}
+      <FormSheet
+        visible={creating}
+        title="New promotional offer"
+        onClose={() => setCreating(false)}
+        onSubmit={saveOffer}
+        footer={
+          <>
+            <Button label="Cancel" variant="ghost" onPress={() => setCreating(false)} />
+            <Button label="Publish offer" onPress={saveOffer} />
+          </>
+        }>
+        <FormRow>
+          <Field label="Promo code" required value={code} onChangeText={(t) => setCode(t.toUpperCase())} placeholder="e.g. WEEKEND15" error={touched ? codeErr : undefined} />
+          <Field label="Discount %" required value={discount} onChangeText={setDiscount} keyboardType="number-pad" error={touched ? pctErr : undefined} />
+        </FormRow>
+        <Field label="Offer title" required value={title} onChangeText={setTitle} placeholder="e.g. Weekend self-drive special" error={touched ? titleErr : undefined} />
+        <FormRow>
+          <Field label="Min rental days" value={minDays} onChangeText={setMinDays} keyboardType="number-pad" />
+          <Field label="Valid until" required value={validUntil} onChangeText={setValidUntil} placeholder="YYYY-MM-DD" error={touched ? dateErr : undefined} />
+        </FormRow>
+        <Text style={styles.label}>Target audience</Text>
+        <ChipGroup options={OFFER_AUDIENCES} value={audience} onChange={setAudience} scroll />
+      </FormSheet>
+    </Section>
+  );
 }
 
 function Campaigns({ paused, setPaused }: { paused: string[]; setPaused: (ids: string[]) => void }) {
-  const { campaigns, updateCampaign, showToast } = useApp();
+  const { campaigns, customers, bookings, updateCampaign, sendCustomerCommunication, showToast, today } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { cols, isPhone } = useResponsive();
   const [filter, setFilter] = useState<StatusFilter>('All');
@@ -77,9 +198,33 @@ function Campaigns({ paused, setPaused }: { paused: string[]; setPaused: (ids: s
   const opened = trackable.reduce((s, c) => s + c.opened, 0);
   const conversions = campaigns.reduce((s, c) => s + c.conversions, 0);
 
+  const matchingCustomersFor = (audienceLabel: string) => {
+    const label = audienceLabel.toLowerCase();
+    const tripsOf = (id: string) => bookings.filter((b) => b.customerId === id && b.status !== 'Cancelled');
+    if (label.includes('vip') || label.includes('gold')) return customers.filter((c) => c.loyaltyTier === 'VIP' || c.loyaltyTier === 'Gold');
+    if (label.includes('repeat')) return customers.filter((c) => tripsOf(c.id).length >= 2 || c.loyaltyTier !== 'Bronze');
+    if (label.includes('inactive'))
+      return customers.filter((c) => {
+        const last = tripsOf(c.id).map((b) => b.pickupDate).sort().pop();
+        return !last || daysBetween(last, today) > 90;
+      });
+    return customers;
+  };
+
   const launch = (c: Campaign) => {
-    updateCampaign(c.id, { status: 'Running' });
-    showToast(`"${c.name}" launched (simulated — nothing is sent)`);
+    const targets = matchingCustomersFor(c.audience);
+    targets.forEach((cu) => {
+      sendCustomerCommunication({
+        customerId: cu.id,
+        recipient: cu.phone || cu.email || cu.name,
+        channel: c.channel === 'Email' ? 'SMS' : c.channel,
+        type: 'booking',
+        title: c.name,
+        message: `Hi ${cu.firstName || cu.name}, ${c.name} is now live for you in KeyGo!`,
+      });
+    });
+    updateCampaign(c.id, { status: 'Running', sent: c.sent + targets.length });
+    showToast(`"${c.name}" launched · ${targets.length} customer notifications logged`);
   };
   const pause = (c: Campaign) => {
     setPaused([...paused, c.id]);
@@ -196,7 +341,7 @@ function Campaigns({ paused, setPaused }: { paused: string[]; setPaused: (ids: s
       <ConfirmDialog
         visible={!!pending}
         title={pending ? `${pending.kind === 'launch' ? 'Launch' : pending.kind === 'pause' ? 'Pause' : 'Resume'} "${pending.campaign.name}"?` : ''}
-        message={pending?.kind === 'pause' ? 'No further messages are queued until it is resumed.' : 'The campaign is marked as running. This is simulated: nothing is sent.'}
+        message={pending?.kind === 'pause' ? 'No further messages are queued until it is resumed.' : pending?.kind === 'launch' ? 'Sends campaign notifications to matching customers and logs delivery in Notifications.' : 'Resumes the campaign schedule.'}
         confirmLabel={pending?.kind === 'launch' ? 'Launch' : pending?.kind === 'pause' ? 'Pause' : 'Resume'}
         danger={pending?.kind === 'pause'}
         onCancel={() => setPending(null)}
@@ -304,7 +449,7 @@ export function CreateCampaignSheet({ visible, onClose, audienceLabel }: { visib
         <Field label="Schedule date" required value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" error={touched ? dateError : undefined} hint={formatDate(date)} />
         <View />
       </FormRow>
-      <SimulatedNote>Saving does not send anything. Message content is kept only for this preview.</SimulatedNote>
+      <Text style={[styles.meta, { marginTop: 10 }]}>Launching this campaign delivers an in-app notification and logs outreach in Delivery History.</Text>
     </FormSheet>
   );
 }

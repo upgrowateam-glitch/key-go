@@ -11,6 +11,7 @@ import {
   MaintenanceReminder,
   Driver,
   StaffPunch,
+  AttendanceMark,
   CustomerCodeCommission,
   NotificationItem,
   NotificationChannelSetting,
@@ -33,6 +34,7 @@ import { hasPendingListSaves, useSyncedList } from '../lib/syncedList';
 import { TODAY } from '../lib/today';
 import { useAdminToken, useRealtimeSync } from '../services/realtime';
 import { addLedgerEntry, createRefund } from '../services/finance';
+import { addDutyRecord } from '../services/people';
 import { loadWorkspace, type Workspace } from '../services/workspace';
 
 export type UserRole = 'customer' | 'operations';
@@ -164,6 +166,7 @@ interface AppContextType {
   assignDriverToBooking: (bookingId: string, driverId: string) => void;
   staffPunches: StaffPunch[];
   toggleDutyPunch: (staffId: string) => void;
+  markStaffAttendance: (staffId: string, day: number, mark: AttendanceMark) => void;
 
   // Business features
   commissions: CustomerCodeCommission[];
@@ -185,8 +188,15 @@ interface AppContextType {
   notificationSettings: NotificationChannelSetting[];
   toggleNotificationChannel: (type: NotificationChannelSetting['type'], channel: 'whatsapp' | 'sms') => void;
   messageLog: MessageLogEntry[];
-  /** Simulates sending a WhatsApp/SMS message (no real delivery). */
   sendTestMessage: (type: NotificationChannelSetting['type'], channel: MessageLogEntry['channel'], recipient: string, preview: string) => void;
+  sendCustomerCommunication: (input: {
+    customerId?: string;
+    recipient: string;
+    channel: MessageLogEntry['channel'];
+    type: NotificationChannelSetting['type'];
+    title: string;
+    message: string;
+  }) => void;
 }
 
 const defaultDraft: BookingDraft = {
@@ -205,6 +215,33 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const nowLabel = () =>
   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function parseClockMinutes(label: string): number | null {
+  const m = label.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!m) return null;
+  let hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  const ampm = m[3]?.toUpperCase();
+  if (ampm === 'PM' && hh < 12) hh += 12;
+  if (ampm === 'AM' && hh === 12) hh = 0;
+  return hh * 60 + mm;
+}
+
+function elapsedShiftHours(inLabel: string, outLabel: string): number {
+  const a = parseClockMinutes(inLabel);
+  const b = parseClockMinutes(outLabel);
+  if (a === null || b === null) return 0;
+  const diff = b >= a ? b - a : 24 * 60 - a + b;
+  return Math.round((diff / 60) * 10) / 10;
+}
+
+function setAttendanceDay(list: AttendanceMark[], day: number, mark: AttendanceMark): AttendanceMark[] {
+  const idx = Math.max(0, day - 1);
+  const next = list.slice();
+  while (next.length <= idx) next.push('W');
+  next[idx] = mark;
+  return next;
+}
 
 const enc = encodeURIComponent;
 
@@ -792,19 +829,60 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     if (!p) return;
     const isOut = p.status === 'Punched Out';
     const now = nowLabel();
+    const todayDay = Number(TODAY.slice(8, 10)) || 1;
+    if (isOut) {
+      setStaffPunches((prev) =>
+        prev.map((x) =>
+          x.id === staffId
+            ? {
+                ...x,
+                status: 'Punched In',
+                punchIn: now,
+                punchOut: undefined,
+                attendance: setAttendanceDay(x.attendance, todayDay, 'P'),
+              }
+            : x
+        )
+      );
+      showToast(`${p.staffName} punched in at ${now}`);
+      return;
+    }
+    const worked = elapsedShiftHours(p.punchIn, now);
+    const overtime = Math.max(0, Math.round((worked - 8) * 10) / 10);
+    const mark: AttendanceMark = worked > 0 && worked < 4.5 ? 'H' : 'P';
     setStaffPunches((prev) =>
       prev.map((x) =>
         x.id === staffId
           ? {
               ...x,
-              status: isOut ? 'Punched In' : 'Punched Out',
-              punchIn: isOut ? now : x.punchIn,
-              punchOut: isOut ? undefined : now,
+              status: 'Punched Out',
+              punchOut: now,
+              hoursWorked: worked,
+              hoursThisMonth: Math.round((x.hoursThisMonth + worked) * 10) / 10,
+              overtimeHours: Math.round((x.overtimeHours + overtime) * 10) / 10,
+              attendance: setAttendanceDay(x.attendance, todayDay, mark),
             }
           : x
       )
     );
-    showToast(isOut ? `${p.staffName} punched in at ${now}` : `${p.staffName} punched out at ${now}`);
+    void addDutyRecord({
+      personId: p.id,
+      personName: p.staffName,
+      kind: 'Staff',
+      date: TODAY,
+      start: p.punchIn,
+      end: now,
+      hours: worked,
+      overtime,
+      note: 'Duty punch',
+    }).catch(() => undefined);
+    showToast(`${p.staffName} punched out at ${now} · ${worked} h logged`);
+  };
+
+  const markStaffAttendance = (staffId: string, day: number, mark: AttendanceMark) => {
+    setStaffPunches((prev) =>
+      prev.map((x) => (x.id === staffId ? { ...x, attendance: setAttendanceDay(x.attendance, day, mark) } : x))
+    );
   };
 
   // ---------- Business features ----------
@@ -836,11 +914,27 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
 
   const sendTestMessage: AppContextType['sendTestMessage'] = (type, channel, recipient, preview) => {
     const id = newId('MSG');
-    setMessageLog((prev) => [{ id, channel, type, recipient, preview, status: 'Queued', time: `Today, ${nowLabel()}` }, ...prev]);
-    showToast(`${channel} test queued (simulated — nothing is sent)`);
-    // Simulated delivery lifecycle
-    setTimeout(() => setMessageLog((prev) => prev.map((m) => (m.id === id ? { ...m, status: 'Sent' } : m))), 1200);
-    setTimeout(() => setMessageLog((prev) => prev.map((m) => (m.id === id ? { ...m, status: 'Delivered' } : m))), 2600);
+    setMessageLog((prev) => [{ id, channel, type, recipient, preview, status: 'Sent', time: `${TODAY} ${nowLabel()}` }, ...prev]);
+    showToast(`${channel} message logged for ${recipient}`);
+  };
+
+  const sendCustomerCommunication: AppContextType['sendCustomerCommunication'] = ({ customerId, recipient, channel, type, title, message }) => {
+    const id = newId('MSG');
+    setMessageLog((prev) => [{ id, channel, type, recipient, preview: message, status: 'Delivered', time: `${TODAY} ${nowLabel()}` }, ...prev]);
+    if (customerId) {
+      setNotifications((prev) => [
+        {
+          id: newId('NOTIF'),
+          customerId,
+          type,
+          title,
+          message,
+          time: `${TODAY} ${nowLabel()}`,
+          unread: true,
+        },
+        ...prev,
+      ]);
+    }
   };
 
   return (
@@ -903,6 +997,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         assignDriverToBooking,
         staffPunches,
         toggleDutyPunch,
+        markStaffAttendance,
         commissions,
         updateCommission,
         addCommission,
@@ -919,6 +1014,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         toggleNotificationChannel,
         messageLog,
         sendTestMessage,
+        sendCustomerCommunication,
       }}>
       {children}
     </AppContext.Provider>

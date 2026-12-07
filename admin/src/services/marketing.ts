@@ -1,5 +1,55 @@
 import { createStore } from '../features/notifications/listControls';
-import type { Customer } from '../types';
+import type { Booking, Customer } from '../types';
+
+export type CommissionBasis = 'net' | 'discounted_net' | 'gross';
+export type CommissionEarnTrigger = 'completed' | 'confirmed_and_completed';
+
+export interface CommissionRuleConfig {
+  basis: CommissionBasis;
+  earnOn: CommissionEarnTrigger;
+  defaultPercent: number;
+}
+
+export const BASIS_LABELS: Record<CommissionBasis, string> = {
+  net: 'Net rental (subtotal before GST)',
+  discounted_net: 'After-discount net (subtotal − discount)',
+  gross: 'Gross rental (total incl. GST)',
+};
+
+export const EARN_LABELS: Record<CommissionEarnTrigger, string> = {
+  completed: 'Completed rentals only',
+  confirmed_and_completed: 'Confirmed, Active & Completed',
+};
+
+export const commissionRulesStore = createStore<CommissionRuleConfig>('marketing.commissionRules', {
+  basis: 'net',
+  earnOn: 'completed',
+  defaultPercent: 5,
+});
+
+export function eligibleRentalAmount(
+  b: Pick<Booking, 'subtotal' | 'discount' | 'totalAmount'>,
+  basis: CommissionBasis,
+): number {
+  if (basis === 'gross') return Math.max(0, b.totalAmount);
+  if (basis === 'discounted_net') return Math.max(0, b.subtotal - b.discount);
+  return Math.max(0, b.subtotal);
+}
+
+export const calculateCommission = (amount: number, percent: number) => Math.round((Math.max(0, amount) * Math.max(0, percent)) / 100);
+
+export interface PromoOffer {
+  id: string;
+  code: string;
+  title: string;
+  discountPercent: number;
+  minDays: number;
+  validUntil: string;
+  audience: 'All customers' | 'Repeat customers' | 'New customers' | 'VIP';
+  active: boolean;
+}
+
+export const offersStore = createStore<PromoOffer[]>('marketing.offers', []);
 
 /** Campaign ids paused by staff: the Campaign type has no paused status yet. */
 export const pausedCampaignsStore = createStore<string[]>('marketing.pausedCampaigns', []);

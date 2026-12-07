@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Megaphone, Plus, Repeat, Trash2, Users } from 'lucide-react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormSheet, Grid, Section, StatTile, type Column } from '../../components/kit';
+import { Download, Megaphone, MessageCircle, Plus, Repeat, Send, Trash2, Users } from 'lucide-react-native';
+import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormSheet, Grid, Section, SegmentedControl, StatTile, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemedStyles } from '../../theme';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { daysBetween, formatDate, formatINR } from '../../lib/format';
 import { segmentsStore, type CustomSegment } from '../../services/marketing';
+import { downloadCsv } from '../agreements/listTools';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
 import type { Customer } from '../../types';
 import { CreateCampaignSheet } from './CampaignsTab';
@@ -49,7 +51,7 @@ const matchesCustom = (s: CustomerStats, seg: CustomSegment) =>
   s.trips >= seg.minTrips && (seg.tier === 'Any' || s.customer.loyaltyTier === seg.tier) && (!seg.city || s.customer.city.toLowerCase() === seg.city.toLowerCase());
 
 function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (s: CustomSegment[]) => void }) {
-  const { today, showToast } = useApp();
+  const { today, showToast, sendCustomerCommunication } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { cols } = useResponsive();
   const stats = useCustomerStats();
@@ -57,6 +59,7 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState<CustomSegment | null>(null);
   const [campaignFor, setCampaignFor] = useState<string | null>(null);
+  const [followUp, setFollowUp] = useState<CustomerStats | null>(null);
 
   const isRepeat = (s: CustomerStats) => s.trips >= 2 || s.customer.loyaltyTier !== 'Bronze';
   const builtIn: { name: string; description: string; test: (s: CustomerStats) => boolean }[] = [
@@ -112,6 +115,15 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
     { key: 'trips', label: 'Trips', minWidth: 60, align: 'right', value: (s) => s.trips },
     { key: 'revenue', label: 'Revenue', minWidth: 100, align: 'right', value: (s) => formatINR(s.revenue) },
     { key: 'last', label: 'Last trip', minWidth: 110, value: (s) => (s.lastTrip ? formatDate(s.lastTrip) : 'No trips') },
+    {
+      key: 'followup',
+      label: 'Follow-up',
+      minWidth: 120,
+      align: 'right',
+      render: (s) => (
+        <Button label="Follow up" size="sm" variant="outline" icon={(c) => <MessageCircle size={12} color={c} />} onPress={() => setFollowUp(s)} />
+      ),
+    },
   ];
 
   return (
@@ -142,6 +154,38 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
         action={
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             {active.custom ? <Button label="Delete segment" size="sm" variant="danger" icon={(c) => <Trash2 size={12} color={c} />} onPress={() => setRemoving(active.custom!)} /> : null}
+            <Button
+              label="Export CSV"
+              size="sm"
+              variant="outline"
+              disabled={members.length === 0}
+              icon={(c) => <Download size={12} color={c} />}
+              onPress={() => {
+                downloadCsv(`segment-${active.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`, [
+                  ['Customer', 'City', 'Phone', 'Tier', 'Trips', 'Revenue (INR)', 'Last trip'],
+                  ...members.map((s) => [s.customer.name, s.customer.city, s.customer.phone, s.customer.loyaltyTier, s.trips, s.revenue, s.lastTrip ?? '']),
+                ]);
+                showToast(`Exported ${members.length} customers`);
+              }}
+            />
+            <Button
+              label="Download PDF"
+              size="sm"
+              variant="outline"
+              disabled={members.length === 0}
+              icon={(c) => <Download size={12} color={c} />}
+              onPress={() => {
+                downloadTablePdf({
+                  filename: `segment-${active.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`,
+                  title: `Customer segment · ${active.name}`,
+                  subtitle: `${members.length} customers · ${active.description}`,
+                  headers: ['Customer', 'City', 'Tier', 'Trips', 'Revenue', 'Last trip'],
+                  rows: members.map((s) => [s.customer.name, s.customer.city || '—', s.customer.loyaltyTier, s.trips, formatINR(s.revenue), s.lastTrip ? formatDate(s.lastTrip, false) : 'No trips']),
+                  weights: [1.4, 1, 0.8, 0.6, 1, 1],
+                });
+                showToast('Segment PDF downloaded');
+              }}
+            />
             <Button label="Campaign to this segment" size="sm" variant="outline" disabled={members.length === 0} icon={(c) => <Megaphone size={12} color={c} />} onPress={() => setCampaignFor(`${active.name} (${members.length})`)} />
           </View>
         }>
@@ -163,6 +207,25 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
         />
       ) : null}
       {campaignFor ? <CreateCampaignSheet visible audienceLabel={campaignFor} onClose={() => setCampaignFor(null)} /> : null}
+      {followUp ? (
+        <FollowUpSheet
+          stats={followUp}
+          isRepeat={isRepeat(followUp)}
+          onClose={() => setFollowUp(null)}
+          onSend={(channel, message) => {
+            sendCustomerCommunication({
+              customerId: followUp.customer.id,
+              recipient: followUp.customer.phone || followUp.customer.name,
+              channel,
+              type: 'booking',
+              title: 'Follow-up from KeyGo',
+              message,
+            });
+            showToast(`Follow-up sent to ${followUp.customer.name} via ${channel} & Customer App`);
+            setFollowUp(null);
+          }}
+        />
+      ) : null}
       <ConfirmDialog
         visible={!!removing}
         title={`Delete "${removing?.name}"?`}
@@ -179,6 +242,51 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
         }}
       />
     </View>
+  );
+}
+
+function FollowUpSheet({
+  stats,
+  isRepeat,
+  onClose,
+  onSend,
+}: {
+  stats: CustomerStats;
+  isRepeat: boolean;
+  onClose: () => void;
+  onSend: (channel: 'WhatsApp' | 'SMS', message: string) => void;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  const [channel, setChannel] = useState<'WhatsApp' | 'SMS'>('WhatsApp');
+  const [message, setMessage] = useState(
+    isRepeat
+      ? `Hi ${stats.customer.firstName || stats.customer.name}, thanks for completing ${stats.trips} trips with KeyGo! Check Offers & Discounts in the app for your next ride.`
+      : `Hi ${stats.customer.firstName || stats.customer.name}, we miss having you drive with KeyGo! Book your next trip this week for special member savings.`
+  );
+  const submit = () => {
+    if (!message.trim()) return;
+    onSend(channel, message.trim());
+  };
+  return (
+    <FormSheet
+      visible
+      title={`Follow up · ${stats.customer.name}`}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <Button label="Cancel" variant="ghost" onPress={onClose} />
+          <Button label="Send follow-up" disabled={!message.trim()} icon={(c) => <Send size={13} color={c} />} onPress={submit} />
+        </>
+      }>
+      <Text style={[styles.meta, { marginBottom: 10 }]}>
+        {stats.customer.loyaltyTier} tier · {stats.trips} trips · {formatINR(stats.revenue)} lifetime rental
+      </Text>
+      <Text style={styles.label}>Channel</Text>
+      <SegmentedControl options={['WhatsApp', 'SMS'] as const} value={channel} onChange={setChannel} />
+      <View style={{ height: 14 }} />
+      <Field label="Follow-up message" required multiline value={message} onChangeText={setMessage} />
+    </FormSheet>
   );
 }
 

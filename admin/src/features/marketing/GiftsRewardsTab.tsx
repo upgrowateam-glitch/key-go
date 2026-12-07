@@ -46,7 +46,7 @@ function RepeatCustomers({
   dispatches: GiftDispatch[];
   setDispatches: (d: GiftDispatch[]) => void;
 }) {
-  const { customers, bookings, loyaltyTiers, today, showToast } = useApp();
+  const { customers, bookings, loyaltyTiers, sendCustomerCommunication, today, showToast } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { cols } = useResponsive();
   const [giftFor, setGiftFor] = useState<Customer | null>(null);
@@ -129,7 +129,15 @@ function RepeatCustomers({
           onSend={(gift, note) => {
             setDispatches([{ id: `GD-${Date.now()}`, customerId: giftFor.id, giftId: gift.id, note, date: today }, ...dispatches]);
             setGifts(gifts.map((g) => (g.id === gift.id ? { ...g, stock: g.stock - 1 } : g)));
-            showToast(`${gift.name} for ${giftFor.name} queued (simulated)`);
+            sendCustomerCommunication({
+              customerId: giftFor.id,
+              recipient: giftFor.phone || giftFor.name,
+              channel: 'WhatsApp',
+              type: 'booking',
+              title: `Loyalty gift unlocked: ${gift.name}`,
+              message: note || `Thank you for riding with KeyGo! A ${gift.name} (${gift.kind}) reward has been issued for you.`,
+            });
+            showToast(`${gift.name} issued for ${giftFor.name} & Customer notified`);
             setGiftFor(null);
           }}
         />

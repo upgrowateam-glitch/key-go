@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Award, ChevronDown, ChevronRight, Coins, Crown, Pencil, Users } from 'lucide-react-native';
+import { Award, ChevronDown, ChevronRight, Coins, Crown, Download, Pencil, Users } from 'lucide-react-native';
 import { Avatar, Badge, Button, Card, ChipGroup, DataTable, EmptyState, Field, FormSheet, Grid, Section, SegmentedControl, StatTile, toneColors, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemeColors, useThemedStyles } from '../../theme';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate } from '../../lib/format';
 import { pointsAdjustmentsStore, type PointsAdjustment } from '../../services/marketing';
+import { downloadCsv } from '../agreements/listTools';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
 import type { Customer } from '../../types';
 import { makeStyles, tierTone, TIER_ORDER } from './shared';
@@ -19,7 +21,7 @@ export default function LoyaltyPointsTab() {
 }
 
 function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustment[]; setAdjustments: (rows: PointsAdjustment[]) => void }) {
-  const { customers, bookings, loyaltyTiers, today, showToast } = useApp();
+  const { customers, bookings, loyaltyTiers, updateCustomer, today, showToast } = useApp();
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const { cols, isPhone } = useResponsive();
@@ -27,8 +29,12 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
   const [adjusting, setAdjusting] = useState<Customer | null>(null);
 
   const tiers = useMemo(() => [...loyaltyTiers].sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier)), [loyaltyTiers]);
-  const balance = (c: Customer) => c.loyaltyPoints + adjustments.filter((a) => a.customerId === c.id).reduce((s, a) => s + a.points, 0);
+  const balance = (c: Customer) => c.loyaltyPoints;
   const trips = (id: string) => bookings.filter((b) => b.customerId === id && b.status !== 'Cancelled').length;
+  const tierForTrips = (n: number): Customer['loyaltyTier'] => {
+    const matched = tiers.filter((t) => n >= t.minTrips).pop();
+    return matched?.tier ?? 'Bronze';
+  };
 
   const filtered = useMemo(() => customers.filter((c) => filter === 'All' || c.loyaltyTier === filter), [customers, filter]);
   const list = useListControls(filtered, {
@@ -105,11 +111,49 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
         </View>
       </Section>
 
-      <Section title="Customer points" subtitle={`${list.total} of ${customers.length} shown`}>
+      <Section
+        title="Customer points"
+        subtitle={`${list.total} of ${customers.length} shown — changes sync directly to the Customer App`}
+        action={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button
+              label="Export CSV"
+              size="sm"
+              variant="outline"
+              disabled={!filtered.length}
+              icon={(c) => <Download size={12} color={c} />}
+              onPress={() => {
+                downloadCsv('keygo-loyalty-points.csv', [
+                  ['Customer', 'Phone', 'Tier', 'Trips', 'Points balance'],
+                  ...filtered.map((c) => [c.name, c.phone, c.loyaltyTier, trips(c.id), balance(c)]),
+                ]);
+                showToast(`Exported ${filtered.length} customers`);
+              }}
+            />
+            <Button
+              label="Download PDF"
+              size="sm"
+              variant="outline"
+              disabled={!filtered.length}
+              icon={(c) => <Download size={12} color={c} />}
+              onPress={() => {
+                downloadTablePdf({
+                  filename: 'keygo-loyalty-points.pdf',
+                  title: 'Customer loyalty points',
+                  subtitle: `${filtered.length} members · Total ${totalPoints.toLocaleString('en-IN')} pts`,
+                  headers: ['Customer', 'Phone', 'Tier', 'Trips', 'Points'],
+                  rows: filtered.map((c) => [c.name, c.phone, c.loyaltyTier, trips(c.id), balance(c).toLocaleString('en-IN')]),
+                  weights: [1.5, 1.2, 0.8, 0.7, 0.9],
+                });
+                showToast('Loyalty points PDF downloaded');
+              }}
+            />
+          </View>
+        }>
         <ListToolbar controls={list} placeholder="Search name or phone" filters={<ChipGroup options={TIER_FILTERS} value={filter} onChange={setFilter} />} />
         <DataTable columns={columns} rows={list.pageRows} rowKey={(c) => c.id} empty={<EmptyState title="No customers" message="Nobody matches this search or tier." compact />} />
         <Pager controls={list} />
-        <Text style={[styles.meta, { marginTop: 8 }]}>How points convert to tiers or rewards is pending business rules.</Text>
+        <Text style={[styles.meta, { marginTop: 8 }]}>Tiers unlock automatically by completed trips; points adjustments save directly to each customer&apos;s account.</Text>
       </Section>
 
       <Section title="Adjustment history" subtitle="Manual changes to point balances">
@@ -137,8 +181,14 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
           balance={balance(adjusting)}
           onClose={() => setAdjusting(null)}
           onSave={(points, reason) => {
+            const nextPts = Math.max(0, adjusting.loyaltyPoints + points);
+            const autoTier = tierForTrips(trips(adjusting.id));
+            updateCustomer(adjusting.id, {
+              loyaltyPoints: nextPts,
+              ...(TIER_ORDER.indexOf(autoTier) > TIER_ORDER.indexOf(adjusting.loyaltyTier) ? { loyaltyTier: autoTier } : {}),
+            });
             setAdjustments([{ id: `ADJ-${Date.now()}`, customerId: adjusting.id, points, reason, date: today }, ...adjustments]);
-            showToast(`${adjusting.name}: ${points > 0 ? '+' : ''}${points} points`);
+            showToast(`${adjusting.name}: ${points > 0 ? '+' : ''}${points} points (${nextPts.toLocaleString('en-IN')} pts total)`);
             setAdjusting(null);
           }}
         />
