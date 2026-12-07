@@ -179,8 +179,32 @@ function PaySheet({ pay: p, canEdit, canReopen, onClose, onChanged }: { pay: Dri
   const amountNum = Number(amount);
   const amountOk = /^\d{1,7}$/.test(amount.trim()) && amountNum > 0;
 
+  const submitEntry = () => {
+    if (!amountOk || !note.trim() || busy || !adding) return;
+    const type = adding.toLowerCase() as PayEntry['type'];
+    setAdding(null);
+    run(() => addPayEntry(p.driverId, { month: p.month, type, amount: amountNum, note: note.trim(), date: today }), `${adding} of ${formatINR(amountNum)} added`).then(() => {
+      setAmount('');
+      setNote('');
+    });
+  };
+  const submitSalary = () => {
+    if (!/^\d{1,7}$/.test(salary.trim()) || !/^\d{4}-\d{2}$/.test(salaryFrom) || busy) return;
+    setSalaryOpen(false);
+    run(() => setDriverSalary(p.driverId, { from: salaryFrom, amount: Number(salary) }), 'Salary saved');
+  };
+  const submitPay = () => {
+    if (busy) return;
+    setPaying(false);
+    run(async () => {
+      await markDriverPaid(p.driverId, { month: p.month, method, reference: reference.trim() });
+      // Finance and Reports pick the salary up from the ledger
+      await addLedgerEntry({ date: today, category: 'Salary', direction: 'out', amount: Math.max(0, p.payable), reference: `${p.name} · driver pay ${p.month}${reference.trim() ? ` · ${reference.trim()}` : ''}` });
+    }, `${p.name} marked paid`);
+  };
+
   return (
-    <FormSheet visible title={`${p.name} · ${monthLabel(p.month)}`} onClose={onClose} footer={<Button label="Close" variant="ghost" onPress={onClose} />}>
+    <FormSheet visible title={`${p.name} · ${monthLabel(p.month)}`} onClose={onClose} onSubmit={onClose} footer={<Button label="Close" variant="ghost" onPress={onClose} />}>
       <View style={{ gap: 14 }}>
         <Card style={{ gap: 6 }}>
           <Line label="Monthly salary" hint={p.salaryFrom} value={formatINR(p.salary)} />
@@ -267,21 +291,12 @@ function PaySheet({ pay: p, canEdit, canReopen, onClose, onChanged }: { pay: Dri
         visible={!!adding}
         title={`${adding ?? ''} for ${p.name}`}
         onClose={() => setAdding(null)}
+        onSubmit={submitEntry}
+        submitDisabled={!amountOk || !note.trim() || busy}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setAdding(null)} />
-            <Button
-              label="Add"
-              disabled={!amountOk || !note.trim() || busy}
-              onPress={() => {
-                const type = adding!.toLowerCase() as PayEntry['type'];
-                setAdding(null);
-                run(() => addPayEntry(p.driverId, { month: p.month, type, amount: amountNum, note: note.trim(), date: today }), `${adding} of ${formatINR(amountNum)} added`).then(() => {
-                  setAmount('');
-                  setNote('');
-                });
-              }}
-            />
+            <Button label="Add" disabled={!amountOk || !note.trim() || busy} onPress={submitEntry} />
           </>
         }>
         <ChipGroup options={ENTRY_TYPES} value={adding ?? 'Advance'} onChange={setAdding} />
@@ -296,16 +311,15 @@ function PaySheet({ pay: p, canEdit, canReopen, onClose, onChanged }: { pay: Dri
         visible={salaryOpen}
         title={`Monthly salary for ${p.name}`}
         onClose={() => setSalaryOpen(false)}
+        onSubmit={submitSalary}
+        submitDisabled={!/^\d{1,7}$/.test(salary.trim()) || !/^\d{4}-\d{2}$/.test(salaryFrom) || busy}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setSalaryOpen(false)} />
             <Button
               label="Save salary"
               disabled={!/^\d{1,7}$/.test(salary.trim()) || !/^\d{4}-\d{2}$/.test(salaryFrom) || busy}
-              onPress={() => {
-                setSalaryOpen(false);
-                run(() => setDriverSalary(p.driverId, { from: salaryFrom, amount: Number(salary) }), 'Salary saved');
-              }}
+              onPress={submitSalary}
             />
           </>
         }>
@@ -319,21 +333,12 @@ function PaySheet({ pay: p, canEdit, canReopen, onClose, onChanged }: { pay: Dri
         visible={paying}
         title={`Mark ${formatINR(p.payable)} paid to ${p.name}?`}
         onClose={() => setPaying(false)}
+        onSubmit={submitPay}
+        submitDisabled={busy}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setPaying(false)} />
-            <Button
-              label="Mark paid"
-              disabled={busy}
-              onPress={() => {
-                setPaying(false);
-                run(async () => {
-                  await markDriverPaid(p.driverId, { month: p.month, method, reference: reference.trim() });
-                  // Finance and Reports pick the salary up from the ledger
-                  await addLedgerEntry({ date: today, category: 'Salary', direction: 'out', amount: Math.max(0, p.payable), reference: `${p.name} · driver pay ${p.month}${reference.trim() ? ` · ${reference.trim()}` : ''}` });
-                }, `${p.name} marked paid`);
-              }}
-            />
+            <Button label="Mark paid" disabled={busy} onPress={submitPay} />
           </>
         }>
         <ChipGroup options={['Bank transfer', 'UPI', 'Cash'] as const} value={method as 'Bank transfer'} onChange={setMethod} />

@@ -34,7 +34,7 @@ import { ratesFor } from '../../data/pricing';
 import { changePassword, signOut, signOutEverywhere } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Booking, Customer, VerificationStatus } from '../../types';
-import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormSheet, KeyValueGrid, ProgressBar, StatusBadge, type Tone } from '../kit';
+import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormScope, FormSheet, KeyValueGrid, ProgressBar, StatusBadge, type Tone } from '../kit';
 import { additionalCharges, depositState, dueOn, myBookings, paidOn } from './money';
 
 export interface AccountSection {
@@ -416,6 +416,8 @@ function DetailsSheet({ customer, onClose, onSave }: { customer: Customer; onClo
       visible
       title="Edit my details"
       onClose={onClose}
+      onSubmit={() => onSave(form)}
+      submitDisabled={!!nameError || !!nickError || !!emailError || !!dobError}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -575,7 +577,12 @@ function EmergencyBody() {
   const [form, setForm] = useState({ careOfName: me.careOfName, careOfRelation: me.careOfRelation, careOfPhone: me.careOfPhone });
   const changed = form.careOfName !== me.careOfName || form.careOfRelation !== me.careOfRelation || form.careOfPhone !== me.careOfPhone;
   const styles = useThemedStyles(makeStyles);
+  const saveEmergency = () => {
+    updateCustomer(me.id, form);
+    showToast('Emergency contact saved');
+  };
   return (
+    <FormScope onSubmit={saveEmergency} disabled={!changed}>
     <Card>
       <Text style={[styles.note, { marginTop: 0, marginBottom: 12 }]}>Someone KeyGo can call if we can&apos;t reach you during a rental.</Text>
       <Field label="Name" value={form.careOfName} onChangeText={(v) => setForm((p) => ({ ...p, careOfName: v }))} />
@@ -586,12 +593,10 @@ function EmergencyBody() {
       <Button
         label="Save contact"
         disabled={!changed}
-        onPress={() => {
-          updateCustomer(me.id, form);
-          showToast('Emergency contact saved');
-        }}
+        onPress={saveEmergency}
       />
     </Card>
+    </FormScope>
   );
 }
 
@@ -1010,6 +1015,7 @@ function PrivacyBody() {
           <Button label="Sign out of all devices" variant="outline" onPress={() => setConfirmAll(true)} />
         </View>
       </Card>
+      <FormScope onSubmit={savePassword} disabled={saving}>
       <Card>
         <Text style={[styles.itemTitle, { marginBottom: 10 }]}>Change password</Text>
         <Field label="Current password" secureTextEntry value={current} onChangeText={setCurrent} error={tried && !current ? 'Enter your current password' : undefined} />
@@ -1018,6 +1024,7 @@ function PrivacyBody() {
         <Button label={saving ? 'Saving…' : 'Change password'} disabled={saving} onPress={savePassword} />
         <Text style={styles.note}>Other phones or browsers signed in to your account will be signed out.</Text>
       </Card>
+      </FormScope>
       <Card>
         <Text style={styles.itemTitle}>How KeyGo uses your data</Text>
         {[

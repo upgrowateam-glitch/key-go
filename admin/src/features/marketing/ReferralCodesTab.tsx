@@ -189,6 +189,7 @@ function ReferralSheet({ rows, onClose, onSave }: { rows: ReferralCode[]; onClos
       visible
       title="New referral code"
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

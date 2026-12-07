@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { Card, ChipGroup, Field, FormRow, Section, SimulatedNote, ToggleRow } from '../../components/kit';
+import { Card, ChipGroup, Field, FormRow, FormScope, Section, SimulatedNote, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useThemedStyles } from '../../theme';
 import { bookingRulesStore, DEFAULT_BOOKING_RULES, policiesStore, type BookingPolicies, type BookingRulesSetting } from '../../services/settings';
@@ -109,7 +109,16 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
     <Field label={label} required value={form[key]} keyboardType="number-pad" hint={hint} onChangeText={(v) => patch({ [key]: v })} error={touched ? errors[key] : undefined} />
   );
 
+  const savePolicies = () => {
+    setTouched(true);
+    if (Object.keys(errors).length > 0) return;
+    save(form);
+    setTouched(false);
+    showToast('Booking policies saved');
+  };
+
   return (
+    <FormScope onSubmit={savePolicies} disabled={!dirty}>
     <View>
       <SimulatedNote>Policies are saved on this page. The booking flow starts applying them when the backend exists.</SimulatedNote>
       <Section title="Eligibility and lead time" subtitle="Who can book, and how early">
@@ -146,13 +155,7 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
           <ChipGroup options={FUEL_POLICIES} value={form.fuelPolicy} onChange={(fuelPolicy) => patch({ fuelPolicy })} />
           <FormActions
             dirty={dirty}
-            onSave={() => {
-              setTouched(true);
-              if (Object.keys(errors).length > 0) return;
-              save(form);
-              setTouched(false);
-              showToast('Booking policies saved');
-            }}
+            onSave={savePolicies}
             onReset={() => {
               setForm(policies);
               setTouched(false);
@@ -161,5 +164,6 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
         </Card>
       </Section>
     </View>
+    </FormScope>
   );
 }

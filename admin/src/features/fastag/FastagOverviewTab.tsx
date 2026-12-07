@@ -146,6 +146,7 @@ export default function FastagOverviewTab() {
         visible={!!rechargeFor}
         title="Recharge FASTag"
         onClose={() => setRechargeFor(null)}
+        onSubmit={submitRecharge}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setRechargeFor(null)} />

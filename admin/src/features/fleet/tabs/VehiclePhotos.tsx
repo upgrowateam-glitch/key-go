@@ -356,6 +356,7 @@ function PhoneQrSheet({ v, visible, onClose }: { v: Vehicle; visible: boolean; o
       visible={visible}
       title="Take photos with your phone"
       onClose={done}
+      onSubmit={done}
       footer={
         <>
           {expired ? <Button label="New QR code" variant="outline" onPress={start} /> : null}

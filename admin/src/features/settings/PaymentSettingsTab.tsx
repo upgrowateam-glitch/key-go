@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Unplug } from 'lucide-react-native';
-import { Badge, Button, Card, ChipGroup, ConfirmDialog, Field, FormRow, Section, SimulatedNote, ToggleRow } from '../../components/kit';
+import { Badge, Button, Card, ChipGroup, ConfirmDialog, Field, FormRow, FormScope, Section, SimulatedNote, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useThemedStyles } from '../../theme';
 import { paymentStore, type PaymentSettings } from '../../services/settings';
@@ -65,6 +65,7 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
           </View>
           <ChipGroup options={GATEWAYS} value={form.gateway} onChange={(gateway) => patch({ gateway })} />
           <View style={{ height: 14 }} />
+          <FormScope onSubmit={saveGateway}>
           <Field
             label="Merchant ID"
             value={form.merchantId}
@@ -76,10 +77,20 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
             <Button label="Save gateway details" size="sm" onPress={saveGateway} />
             {settings.gatewayConfigured ? <Button label="Clear" size="sm" variant="ghost" icon={(c) => <Unplug size={14} color={c} />} onPress={() => setClearing(true)} /> : null}
           </View>
+          </FormScope>
         </Card>
       </Section>
 
       <Section title="Collection details" subtitle="Printed on invoices and payment requests">
+        <FormScope
+          disabled={!dirty}
+          onSubmit={() => {
+            setTouched(true);
+            if (invalid) return;
+            save({ ...form, gatewayConfigured: settings.gatewayConfigured });
+            setTouched(false);
+            showToast('Payment settings saved');
+          }}>
         <Card>
           <Field label="UPI ID" required={form.upi} value={form.upiId} onChangeText={(upiId) => patch({ upiId })} error={err('upiId')} />
           <FormRow>
@@ -106,6 +117,7 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
             }}
           />
         </Card>
+        </FormScope>
       </Section>
 
       <ConfirmDialog

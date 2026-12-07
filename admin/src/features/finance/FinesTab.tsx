@@ -210,6 +210,8 @@ function CollectSheet({ fine, onClose, onSaved }: { fine: FineRecord; onClose: (
       visible
       title={`Collect fine · ${fine.id}`}
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Keep as due" variant="ghost" onPress={onClose} />
@@ -266,6 +268,8 @@ function AddFineSheet({ onClose, onSaved }: { onClose: () => void; onSaved: () =
       visible
       title="Add fine"
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

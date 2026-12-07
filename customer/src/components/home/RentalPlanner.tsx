@@ -151,6 +151,8 @@ export function RentalPlanner({ onSearch }: { onSearch: () => void }) {
         visible={locationOpen}
         title="Pick-up location"
         onClose={() => setLocationOpen(false)}
+        onSubmit={() => saveLocation(locationDraft)}
+        submitDisabled={!locationDraft.trim()}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setLocationOpen(false)} />

@@ -11,6 +11,7 @@ import {
     EmptyState,
     Field,
     FormRow,
+    FormScope,
     GpsMapPlaceholder,
     KeyValueGrid,
     PageHeader,
@@ -184,8 +185,10 @@ export default function RentalHubScreen() {
           </Card>
         );
       }
-      case 6:
+      case 6: {
+        const settle = () => completeRental(booking.id, { fuelCharges: settlement.fuel, tollCharges: settlement.toll, fineCharges: settlement.fine, damageCharges: settlement.damage });
         return (
+          <FormScope onSubmit={settle}>
           <Card>
             <Text style={styles.cardTitle}>Settle & complete rental</Text>
             <Text style={styles.cardSub}>
@@ -220,12 +223,14 @@ export default function RentalHubScreen() {
               <Button
                 label="Complete rental"
                 icon={(c) => <CheckCircle2 size={16} color={c} />}
-                onPress={() => completeRental(booking.id, { fuelCharges: settlement.fuel, tollCharges: settlement.toll, fineCharges: settlement.fine, damageCharges: settlement.damage })}
+                onPress={settle}
               />
             </View>
             <SimulatedNote>Refunds and payments are simulated — no money moves in the UI phase.</SimulatedNote>
           </Card>
+          </FormScope>
         );
+      }
       default: {
         const extras = (booking.fuelCharges ?? 0) + (booking.tollCharges ?? 0) + (booking.fineCharges ?? 0) + (booking.damageCharges ?? 0);
         return (

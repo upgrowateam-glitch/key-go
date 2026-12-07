@@ -39,7 +39,7 @@ export function InviteLinkSheet({
   };
 
   return (
-    <FormSheet visible title={`Invitation for ${name}`} onClose={onClose} footer={<Button label="Done" onPress={onClose} />}>
+    <FormSheet visible title={`Invitation for ${name}`} onClose={onClose} onSubmit={onClose} footer={<Button label="Done" onPress={onClose} />}>
       <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: 12 }}>
         Send this link to {first}. They open it, choose their own password and are signed in. It works once and expires in 7 days. Anyone with the link can use it, so send it only to them.
       </Text>

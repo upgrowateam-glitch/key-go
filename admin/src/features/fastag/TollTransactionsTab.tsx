@@ -193,6 +193,7 @@ export default function TollTransactionsTab() {
         visible={!!form}
         title="Add toll entry"
         onClose={() => setForm(null)}
+        onSubmit={submit}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setForm(null)} />

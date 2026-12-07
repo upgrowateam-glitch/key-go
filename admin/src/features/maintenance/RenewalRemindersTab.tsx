@@ -191,6 +191,7 @@ export default function RenewalRemindersTab() {
         visible={!!form}
         title={form ? `Renew ${form.row.doc === 'PUC' ? 'PUC' : 'insurance'}` : ''}
         onClose={() => setForm(null)}
+        onSubmit={submit}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setForm(null)} />

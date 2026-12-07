@@ -37,6 +37,8 @@ export function ChangePasswordSheet({ onClose, onDone }: { onClose: () => void; 
       visible
       title="Change password"
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

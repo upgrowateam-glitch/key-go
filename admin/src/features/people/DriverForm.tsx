@@ -87,6 +87,7 @@ export function DriverForm({ driver, onClose, onSaved }: { driver?: Driver; onCl
       visible
       title={driver ? `Edit ${driver.name}` : 'Add driver'}
       onClose={onClose}
+      onSubmit={save}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

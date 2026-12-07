@@ -157,6 +157,7 @@ export default function OverdueRentalsTab() {
         visible={!!contactFor}
         title={contactFor ? `Log contact · ${contactFor.customerName}` : ''}
         onClose={() => setContactFor(null)}
+        onSubmit={submitContact}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setContactFor(null)} />

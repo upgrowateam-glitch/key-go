@@ -12,6 +12,7 @@ import {
     EmptyState,
     Field,
     FormRow,
+    FormScope,
     FormSheet,
     FuelLevelPicker,
     KeyValueGrid,
@@ -128,7 +129,8 @@ export default function InspectionScreen() {
           back
           actions={<Badge label={`${type} · saved`} tone={type === 'Pickup' ? 'violet' : 'warning'} />}
         />
-        <SplitView
+
+      <SplitView
           sideWidth={300}
           main={
             <View>
@@ -202,6 +204,7 @@ export default function InspectionScreen() {
         actions={<Badge label={type === 'Pickup' ? 'Before handover' : 'At return'} tone={type === 'Pickup' ? 'violet' : 'warning'} />}
       />
 
+      <FormScope onSubmit={save}>
       <SplitView
         sideWidth={340}
         main={
@@ -298,10 +301,12 @@ export default function InspectionScreen() {
         }
       />
 
+      </FormScope>
       <FormSheet
         visible={!!editingZone}
         title={`Add damage · ${editingZone ?? ''}`}
         onClose={() => setEditingZone(null)}
+        onSubmit={addMark}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setEditingZone(null)} />

@@ -112,6 +112,7 @@ export default function FleetScreen() {
             placeholder="Search by model, brand or category"
             placeholderTextColor={colors.muted}
             autoCorrect={false}
+            returnKeyType="search"
           />
           {searchQuery ? (
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearchQuery('')} style={{ padding: 4 }}>

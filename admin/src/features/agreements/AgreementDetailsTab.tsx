@@ -251,7 +251,7 @@ export default function AgreementDetailsTab() {
         }
       />
 
-      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} footer={<Button label="Download PDF" onPress={download} />}>
+      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} onSubmit={download} footer={<Button label="Download PDF" onPress={download} />}>
         {b ? <AgreementDocument booking={b} doc={docFor(a)} /> : <EmptyState compact title="Booking not found" />}
         <SimulatedNote>PDF generation will be provided by the backend. Download saves a text copy for now.</SimulatedNote>
       </FormSheet>
@@ -260,6 +260,7 @@ export default function AgreementDetailsTab() {
         visible={sendOpen}
         title="Send for e-signature"
         onClose={() => setSendOpen(false)}
+        onSubmit={submitSend}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setSendOpen(false)} />

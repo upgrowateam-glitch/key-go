@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Pencil } from 'lucide-react-native';
-import { Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormSheet, Section, type Column } from '../../components/kit';
+import { Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormScope, FormSheet, Section, type Column } from '../../components/kit';
 import { allNames, effectiveRates, masterLists } from '../../lib/catalog';
 import { useApp } from '../../context/AppContext';
 import { useThemeColors, useThemedStyles } from '../../theme';
@@ -87,21 +87,20 @@ function RateSheet({ vehicle, onClose, onSave }: { vehicle: Vehicle; onClose: ()
   const auto = effectiveRates({ ...vehicle, pricePerDay: Number(rate) || vehicle.pricePerDay, rates: undefined, customRates: {} });
   const bad = !!error || !!optional(weekly) || !!optional(monthly) || !!optional(deposit);
   const num = (v: string) => (v.trim() ? Number(v) : undefined);
+  const submit = () => {
+    setTouched(true);
+    if (!bad) onSave(Number(rate), { weekly: num(weekly), monthly: num(monthly), deposit: num(deposit) });
+  };
   return (
     <FormSheet
       visible
       title={`Rate for ${vehicle.name}`}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button
-            label="Save rate"
-            onPress={() => {
-              setTouched(true);
-              if (!bad) onSave(Number(rate), { weekly: num(weekly), monthly: num(monthly), deposit: num(deposit) });
-            }}
-          />
+          <Button label="Save rate" onPress={submit} />
         </>
       }>
       <Field label="Rate per day (₹)" required value={rate} onChangeText={setRate} keyboardType="number-pad" error={touched ? error : undefined} hint={`Current rate ${formatINR(vehicle.pricePerDay)}. Existing bookings keep their price.`} />
@@ -158,9 +157,15 @@ function PricingRules({ settings, save }: { settings: PricingSettings; save: (s:
     showToast('Pricing rules saved. New prices apply everywhere, including the customer app.');
   };
 
+  const saveRules = () => {
+    setTouched(true);
+    if (!invalid) setConfirming(true);
+  };
+
   return (
     <Section title="Pricing rules" subtitle="Discounts, tax, deposits and minimum rental length">
       <Text style={styles.meta}>Used by the server, this portal and the customer app for every new quote. Cars with their own weekly or monthly price (★) keep it. Existing bookings keep their price.</Text>
+      <FormScope onSubmit={saveRules} disabled={!dirty}>
       <Card style={{ marginTop: 8 }}>
         <Text style={styles.label}>Term discount and minimum days</Text>
         {TERMS.map((t) => (
@@ -197,16 +202,14 @@ function PricingRules({ settings, save }: { settings: PricingSettings; save: (s:
         <Field label="Tax rate %" value={form.tax} keyboardType="number-pad" onChangeText={(tax) => setForm((f) => ({ ...f, tax }))} error={touched ? percentError(form.tax) : undefined} />
         <FormActions
           dirty={dirty}
-          onSave={() => {
-            setTouched(true);
-            if (!invalid) setConfirming(true);
-          }}
+          onSave={saveRules}
           onReset={() => {
             setForm(toForm(settings));
             setTouched(false);
           }}
         />
       </Card>
+      </FormScope>
       <ConfirmDialog
         visible={confirming}
         title="Save pricing rules?"

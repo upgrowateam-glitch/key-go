@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import { Card, Field, FormRow, Section } from '../../components/kit';
+import { Card, Field, FormRow, FormScope, Section } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { companyStore, type CompanyProfile } from '../../services/settings';
 import { WithStore } from '../notifications/listControls';
@@ -38,6 +38,7 @@ function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: Com
   };
 
   return (
+    <FormScope onSubmit={submit} disabled={!dirty}>
     <View>
       <Section title="Business details" subtitle="Shown on agreements, invoices and customer messages" style={{ marginTop: 0 }}>
         <Card>
@@ -73,5 +74,6 @@ function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: Com
         </Card>
       </Section>
     </View>
+    </FormScope>
   );
 }

@@ -2,7 +2,7 @@ import { useRouter } from '@/shims/expo-router';
 import { Bell, CalendarCheck, CarFront, CheckCircle2, Clock3, FileText, Hash, Plus, Search, TriangleAlert } from 'lucide-react-native';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, EmptyState, Field, FormRow, SegmentedControl, SplitView, StatusBadge } from '../../components/kit';
+import { Avatar, Badge, Button, Card, ChipGroup, EmptyState, Field, FormRow, FormScope, SegmentedControl, SplitView, StatusBadge } from '../../components/kit';
 import { SelectField } from '../../components/portal/SelectField';
 import { DateField } from '../../components/ui/DateField';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
@@ -213,7 +213,7 @@ export function CreateBookingTab() {
         <SegmentedControl options={['Existing', 'Walk-in'] as const} value={mode} onChange={setMode} style={{ marginBottom: 12 }} />
         {mode === 'Existing' ? (
           <View>
-            <Field label="Find customer" value={customerQuery} onChangeText={setCustomerQuery} placeholder="Name or phone" left={<Search size={16} color={colors.muted} />} style={{ marginBottom: 8 }} />
+            <Field label="Find customer" value={customerQuery} onChangeText={setCustomerQuery} placeholder="Name or phone" left={<Search size={16} color={colors.muted} />} style={{ marginBottom: 8 }} onSubmitEditing={() => { if (matchingCustomers.length) setCustomerId(matchingCustomers[0].id); }} returnKeyType="search" />
             <View style={[styles.pickList, !!err('customer') && { borderColor: colors.danger }]}>
               {matchingCustomers.length === 0 ? (
                 <EmptyState compact title="No customers found" message="Try another name, or add them as a walk-in." />
@@ -428,7 +428,11 @@ export function CreateBookingTab() {
     </Card>
   );
 
-  return <SplitView main={form} side={side} sideWidth={340} />;
+  return (
+    <FormScope onSubmit={() => save(true)} disabled={busy || serverNow?.state === 'busy' || conflicts.length > 0}>
+      <SplitView main={form} side={side} sideWidth={340} />
+    </FormScope>
+  );
 }
 
 // ---------------------------------------------------------------- pieces

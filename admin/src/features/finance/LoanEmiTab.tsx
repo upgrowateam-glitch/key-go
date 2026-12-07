@@ -245,6 +245,8 @@ function PayEmiSheet({ loan, onClose, onPaid }: { loan: LoanRow; onClose: () => 
       visible
       title={`Record EMI · ${loan.vehicleName}`}
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

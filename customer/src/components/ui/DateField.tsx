@@ -135,6 +135,7 @@ export function DateField({
             <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginBottom: 8, marginLeft: 4 }}>{label}</Text>
             <DateCalendar
               look="light"
+              active={open}
               value={value}
               min={min}
               max={max}

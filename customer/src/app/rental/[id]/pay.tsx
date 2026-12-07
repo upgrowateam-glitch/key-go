@@ -3,7 +3,7 @@ import { Text } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle2 } from 'lucide-react-native';
 import { useApp } from '../../../context/AppContext';
-import { Button, Card, ChipGroup, EmptyState, Field, PageHeader, Screen, Section, SimulatedNote } from '../../../components/kit';
+import { Button, Card, ChipGroup, EmptyState, Field, FormScope, PageHeader, Screen, Section, SimulatedNote } from '../../../components/kit';
 import { amountDue } from '../../../lib/payments';
 import { formatINR } from '../../../lib/format';
 import { useThemeColors } from '../../../theme';
@@ -62,6 +62,7 @@ export default function PaymentScreen() {
   };
 
   return (
+    <FormScope onSubmit={pay} allowEnterAnywhere>
     <Screen maxWidth={640}>
       <PageHeader eyebrow="Online payment" title={`Pay ${formatINR(due)}`} subtitle={`${booking.paymentStatus === 'Unpaid' ? 'Refundable deposit' : 'Rental balance'} · Booking ${booking.id}`} back />
       <Section title="Payment method">
@@ -77,5 +78,6 @@ export default function PaymentScreen() {
       </Card>
       <SimulatedNote>Payment gateway integration is pending. Nothing you enter here is charged or stored.</SimulatedNote>
     </Screen>
+    </FormScope>
   );
 }

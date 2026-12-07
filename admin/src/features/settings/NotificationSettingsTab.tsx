@@ -2,7 +2,7 @@ import { useRouter } from '@/shims/expo-router';
 import { Settings2 } from 'lucide-react-native';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { Button, Card, Field, FormRow, Section, SimulatedNote, ToggleRow } from '../../components/kit';
+import { Button, Card, Field, FormRow, FormScope, Section, SimulatedNote, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { notificationPrefsStore, type NotificationPreferences } from '../../services/settings';
 import { WithStore } from '../notifications/listControls';
@@ -29,7 +29,16 @@ function PrefsForm({ prefs, save }: { prefs: NotificationPreferences; save: (p: 
   const err = (k: keyof typeof errors) => (touched ? errors[k] : undefined);
   const dirty = JSON.stringify(form) !== JSON.stringify(prefs);
 
+  const savePrefs = () => {
+    setTouched(true);
+    if (Object.values(errors).some(Boolean)) return;
+    save(form);
+    setTouched(false);
+    showToast('Notification settings saved');
+  };
+
   return (
+    <FormScope onSubmit={savePrefs} disabled={!dirty}>
     <View>
       <SimulatedNote>Real WhatsApp, SMS and email integration is pending. These settings are saved here and no message is sent.</SimulatedNote>
       <Section
@@ -65,13 +74,7 @@ function PrefsForm({ prefs, save }: { prefs: NotificationPreferences; save: (p: 
           <Field label="Escalation phone" required value={form.escalationPhone} keyboardType="phone-pad" hint="For overdue returns" onChangeText={(escalationPhone) => patch({ escalationPhone })} error={err('escalationPhone')} />
           <FormActions
             dirty={dirty}
-            onSave={() => {
-              setTouched(true);
-              if (Object.values(errors).some(Boolean)) return;
-              save(form);
-              setTouched(false);
-              showToast('Notification settings saved');
-            }}
+            onSave={savePrefs}
             onReset={() => {
               setForm(prefs);
               setTouched(false);
@@ -80,5 +83,6 @@ function PrefsForm({ prefs, save }: { prefs: NotificationPreferences; save: (p: 
         </Card>
       </Section>
     </View>
+    </FormScope>
   );
 }

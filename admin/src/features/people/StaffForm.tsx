@@ -107,6 +107,8 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
       visible
       title={staff ? `Edit ${staff.staffName}` : 'Add staff member'}
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

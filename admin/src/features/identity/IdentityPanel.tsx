@@ -188,7 +188,7 @@ export function IdentityPanel({ ownerType, ownerId, ownerName, slots, state, onC
         />
       ) : null}
 
-      <FormSheet visible={!!viewing} title={viewing ? `${viewing.doc.label} · ${ownerName}` : ''} onClose={closeViewer} footer={<Button label="Close" onPress={closeViewer} />}>
+      <FormSheet visible={!!viewing} title={viewing ? `${viewing.doc.label} · ${ownerName}` : ''} onClose={closeViewer} onSubmit={closeViewer} footer={<Button label="Close" onPress={closeViewer} />}>
         {viewing ? (
           <View style={{ alignItems: 'center', gap: 8 }}>
             <Image source={{ uri: viewing.url }} style={{ width: '100%', aspectRatio: 1.4, backgroundColor: colors.bg2, borderRadius: 8 }} resizeMode="contain" accessibilityLabel={viewing.doc.label} />
@@ -201,6 +201,12 @@ export function IdentityPanel({ ownerType, ownerId, ownerName, slots, state, onC
         visible={!!rejecting}
         title={rejecting ? `Reject ${rejecting.label}?` : ''}
         onClose={() => setRejecting(null)}
+        onSubmit={() => {
+          const doc = rejecting!;
+          setRejecting(null);
+          review(doc, 'Rejected', reason.trim());
+        }}
+        submitDisabled={!reason.trim()}
         footer={
           <>
             <Button label="Keep as is" variant="ghost" onPress={() => setRejecting(null)} />
@@ -282,7 +288,7 @@ function IdentityQrSheet({ ownerType, ownerId, ownerName, visible, onClose, onPo
   const minutes = expiresAt ? Math.max(0, Math.ceil((expiresAt - now) / 60000)) : 0;
 
   return (
-    <FormSheet visible={visible} title={`Add ${ownerName}'s documents from a phone`} onClose={done} footer={<Button label="Done" onPress={done} />}>
+    <FormSheet visible={visible} title={`Add ${ownerName}'s documents from a phone`} onClose={done} onSubmit={done} footer={<Button label="Done" onPress={done} />}>
       <View style={{ alignItems: 'center', gap: 12 }}>
         <Text style={{ color: colors.muted, fontSize: 13, textAlign: 'center' }}>
           Scan with the phone camera. On the phone, take each photo (or choose it), crop and upload. Documents appear here as they arrive. The phone page never shows documents already on file.

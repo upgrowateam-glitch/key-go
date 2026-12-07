@@ -316,6 +316,7 @@ export default function DepositsDiscountsTab() {
         visible={!!entryForm}
         title={entryForm?.kind === 'Deduction' ? 'Deduct from deposit' : 'Refund deposit'}
         onClose={() => setEntryForm(null)}
+        onSubmit={reviewEntry}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setEntryForm(null)} />
@@ -339,6 +340,7 @@ export default function DepositsDiscountsTab() {
         visible={!!discountForm}
         title="Apply discount"
         onClose={() => setDiscountForm(null)}
+        onSubmit={submitDiscount}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setDiscountForm(null)} />
@@ -368,6 +370,7 @@ export default function DepositsDiscountsTab() {
         visible={!!ruleForm}
         title={ruleForm?.id ? 'Edit discount rule' : 'Add discount rule'}
         onClose={() => setRuleForm(null)}
+        onSubmit={submitRule}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setRuleForm(null)} />

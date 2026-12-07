@@ -133,6 +133,7 @@ export default function TermsTab() {
         visible={!!form}
         title={form?.id ? 'Edit clause' : 'Add clause'}
         onClose={() => setForm(null)}
+        onSubmit={submit}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setForm(null)} />

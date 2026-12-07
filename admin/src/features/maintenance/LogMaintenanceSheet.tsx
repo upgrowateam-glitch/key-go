@@ -88,6 +88,7 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
       visible={visible}
       title="Log maintenance"
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="outline" onPress={onClose} />

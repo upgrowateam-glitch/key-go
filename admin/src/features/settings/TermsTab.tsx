@@ -116,22 +116,21 @@ function ClauseSheet({ clause, onClose, onSave }: { clause: TermsClause | null; 
   const [touched, setTouched] = useState(false);
   const titleError = !title.trim() ? 'Title is required' : undefined;
   const bodyError = !body.trim() ? 'Clause text is required' : undefined;
+  const submit = () => {
+    setTouched(true);
+    if (titleError || bodyError) return;
+    onSave({ id: clause?.id ?? `TC-${Date.now()}`, title: title.trim(), body: body.trim() });
+  };
   return (
     <FormSheet
       visible
       title={clause ? 'Edit clause' : 'Add clause'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button
-            label="Save clause"
-            onPress={() => {
-              setTouched(true);
-              if (titleError || bodyError) return;
-              onSave({ id: clause?.id ?? `TC-${Date.now()}`, title: title.trim(), body: body.trim() });
-            }}
-          />
+          <Button label="Save clause" onPress={submit} />
         </>
       }>
       <Field label="Title" required value={title} onChangeText={setTitle} error={touched ? titleError : undefined} />

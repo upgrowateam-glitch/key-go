@@ -145,6 +145,7 @@ function RecordSheet({ v, onClose }: { v: Vehicle; onClose: () => void }) {
       visible
       title={`Add record · ${v.vehicleNumber}`}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="outline" onPress={onClose} />

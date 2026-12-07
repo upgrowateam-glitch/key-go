@@ -123,6 +123,7 @@ export function SalePanel({ v }: { v: Vehicle }) {
         visible={open}
         title={`Sell ${v.name}`}
         onClose={() => setOpen(false)}
+        onSubmit={submit}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setOpen(false)} />

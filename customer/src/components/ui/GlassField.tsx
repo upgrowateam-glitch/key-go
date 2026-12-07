@@ -1,6 +1,7 @@
 import React, { useState, type ReactNode } from 'react';
-import { Pressable, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native';
+import { Pressable, Text, TextInput, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions } from 'react-native';
 import { Eye, EyeOff } from 'lucide-react-native';
+import { useFormSubmit } from '../kit';
 
 /** Colours for text and fields on the glass cards (over a dark picture). */
 export const GLASS = {
@@ -29,6 +30,9 @@ export function GlassField({
   secureTextEntry,
   required,
   autoComplete,
+  onSubmitEditing,
+  returnKeyType,
+  inputRef,
 }: {
   label: string;
   value: string;
@@ -40,9 +44,14 @@ export function GlassField({
   secureTextEntry?: boolean;
   required?: boolean;
   autoComplete?: 'email' | 'password' | 'new-password' | 'tel' | 'given-name' | 'family-name' | 'birthdate-full';
+  onSubmitEditing?: () => void;
+  returnKeyType?: ReturnKeyTypeOptions;
+  inputRef?: React.Ref<TextInput>;
 }) {
   const [focused, setFocused] = useState(false);
   const [shown, setShown] = useState(false);
+  const formSubmit = useFormSubmit();
+  const submitHandler = onSubmitEditing ?? formSubmit;
   return (
     <View style={{ marginBottom: 14, minWidth: 0 }}>
       <Text style={{ color: GLASS.soft, fontSize: 12.5, fontWeight: '700', marginBottom: 6, letterSpacing: 0.2 }}>
@@ -63,6 +72,7 @@ export function GlassField({
         }}>
         {icon}
         <TextInput
+          ref={inputRef}
           accessibilityLabel={label}
           value={value}
           onChangeText={onChangeText}
@@ -73,6 +83,8 @@ export function GlassField({
           autoCapitalize={keyboardType === 'email-address' || secureTextEntry ? 'none' : 'words'}
           autoCorrect={false}
           autoComplete={autoComplete}
+          returnKeyType={returnKeyType ?? (submitHandler ? 'done' : undefined)}
+          onSubmitEditing={submitHandler}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           style={{ flex: 1, minWidth: 0, color: GLASS.text, fontSize: 15.5, paddingVertical: 12 }}

@@ -207,6 +207,7 @@ function ProviderSheet({ config, name, onClose, onSave }: { config: ProviderConf
       visible
       title={name}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

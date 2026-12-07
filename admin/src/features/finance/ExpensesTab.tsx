@@ -134,6 +134,8 @@ function AddExpenseSheet({ onClose, onSaved }: { onClose: () => void; onSaved: (
       visible
       title="Add expense"
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

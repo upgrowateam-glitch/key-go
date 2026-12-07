@@ -19,7 +19,7 @@ import { setUnauthorizedHandler } from '../../lib/api';
 import { onServerStateError } from '../../lib/serverState';
 import { loadWorkspace } from '../../services/workspace';
 import { useResource } from '../../services/mockClient';
-import { ConfirmDialog, EmptyState, Screen } from '../kit';
+import { ConfirmDialog, EmptyState, Screen, useModalLayer } from '../kit';
 import { KeyGoToastView } from '../ui/KeyGoToast';
 import { ResourceState } from './ResourceState';
 
@@ -166,6 +166,7 @@ function Navbar({ session, onMenu, unread, notify }: { session: StaffSession; on
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmEverywhere, setConfirmEverywhere] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
+  useModalLayer(menuOpen, { onEscape: () => setMenuOpen(false) });
   const canManage = canAccess(session, 'users', 'edit');
   const leave = () => {
     refresh();
@@ -276,6 +277,7 @@ function PortalFrame({ session, children }: { session: StaffSession; children: R
   const colors = useThemeColors();
   const { isDesktop } = useResponsive();
   const [drawer, setDrawer] = useState(false);
+  useModalLayer(drawer, { onEscape: () => setDrawer(false) });
   const pathname = usePathname();
   const section = sectionForPath(pathname);
   const allowed = !section || canOpen(session, section);

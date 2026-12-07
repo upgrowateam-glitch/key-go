@@ -153,6 +153,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Custom
       visible
       title={customer ? `Edit ${customer.name}` : 'Add customer'}
       onClose={onClose}
+      onSubmit={save}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Clock, Play, Save, Workflow, Zap } from 'lucide-react-native';
-import { Button, Card, ChipGroup, ConfirmDialog, EmptyState, Field, FormRow, Grid, IconButton, Section, SplitView, StatTile, ToggleRow } from '../../components/kit';
+import { Button, Card, ChipGroup, ConfirmDialog, EmptyState, Field, FormRow, FormScope, Grid, IconButton, Section, SplitView, StatTile, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemeColors, useThemedStyles } from '../../theme';
@@ -138,6 +138,7 @@ function ScheduleSection({ schedule, save: persist }: { schedule: DailySchedule;
 
   return (
     <Section title="Schedule" subtitle="Daily report email">
+      <FormScope onSubmit={save}>
       <Card>
         <FormRow>
           <Field
@@ -158,6 +159,7 @@ function ScheduleSection({ schedule, save: persist }: { schedule: DailySchedule;
           <Button label="Save schedule" icon={(c) => <Save size={14} color={c} />} onPress={save} fullWidth />
         </View>
       </Card>
+      </FormScope>
     </Section>
   );
 }

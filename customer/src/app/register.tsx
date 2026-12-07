@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { Lock, Mail, Phone, User } from 'lucide-react-native';
-import { Button, FormRow } from '../components/kit';
+import { Button, FormRow, FormScope } from '../components/kit';
 import { GLASS, GlassField } from '../components/ui/GlassField';
 import { GlassDateField } from '../components/ui/GlassDateField';
 import { AuthBackdrop } from '../components/ui/AuthBackdrop';
@@ -51,6 +51,7 @@ export default function RegisterScreen() {
       subtitle="It takes a minute. Add your documents later from your profile."
       maxWidth={520}
       titleInCard>
+      <FormScope onSubmit={submit} disabled={busy} allowEnterAnywhere>
       <View>
         <FormRow>
           <GlassField
@@ -124,6 +125,7 @@ export default function RegisterScreen() {
           </Link>
         </Text>
       </View>
+      </FormScope>
     </AuthBackdrop>
   );
 }

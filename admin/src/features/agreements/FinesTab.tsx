@@ -243,6 +243,7 @@ export default function FinesTab() {
         visible={!!assess}
         title="Assess fine"
         onClose={() => setAssess(null)}
+        onSubmit={submitAssess}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setAssess(null)} />
@@ -280,6 +281,7 @@ export default function FinesTab() {
         visible={!!penalty}
         title={penalty?.id ? 'Edit penalty' : 'Add penalty'}
         onClose={() => setPenalty(null)}
+        onSubmit={submitPenalty}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setPenalty(null)} />

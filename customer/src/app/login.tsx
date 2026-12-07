@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { Linking, Text, TouchableOpacity, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Linking, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { Lock, Mail } from 'lucide-react-native';
-import { Button } from '../components/kit';
+import { Button, FormScope } from '../components/kit';
 import { GLASS, GlassField } from '../components/ui/GlassField';
 import { AuthBackdrop } from '../components/ui/AuthBackdrop';
 import { signIn } from '../services/auth';
@@ -17,6 +17,7 @@ export default function LoginScreen() {
   const [error, setError] = useState('');
   const [forgot, setForgot] = useState(false);
   const { contact } = useContact();
+  const passwordRef = useRef<TextInput>(null);
 
   const emailError = /^\S+@\S+\.\S+$/.test(email.trim()) ? undefined : 'Enter a valid email';
   const passwordError = password ? undefined : 'Enter your password';
@@ -42,6 +43,7 @@ export default function LoginScreen() {
       video={require('../../assets/videos/slide1-car.mp4')}
       title="Welcome back"
       subtitle="Sign in to book a car, sign your agreement and follow your trip.">
+      <FormScope onSubmit={submit} disabled={busy} allowEnterAnywhere>
       <View>
         <GlassField
           label="Email"
@@ -53,8 +55,14 @@ export default function LoginScreen() {
           icon={<Mail size={18} color={GLASS.soft} />}
           required
           error={tried ? emailError : undefined}
+          returnKeyType={password ? 'done' : 'next'}
+          onSubmitEditing={() => {
+            if (!password && !emailError) (passwordRef.current as unknown as { focus?: () => void } | null)?.focus?.();
+            else void submit();
+          }}
         />
         <GlassField
+          inputRef={passwordRef}
           label="Password"
           secureTextEntry
           autoComplete="password"
@@ -115,6 +123,7 @@ export default function LoginScreen() {
           </Link>
         </Text>
       </View>
+      </FormScope>
     </AuthBackdrop>
   );
 }

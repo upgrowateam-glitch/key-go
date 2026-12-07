@@ -204,6 +204,7 @@ export function VehicleForm({
       visible
       title={vehicle ? `Edit ${vehicle.name}` : 'Add vehicle'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="outline" onPress={onClose} />

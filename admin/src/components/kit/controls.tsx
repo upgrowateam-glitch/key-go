@@ -2,7 +2,9 @@ import React, { ReactNode } from 'react';
 import {
   KeyboardTypeOptions,
   Modal,
+  Platform,
   Pressable,
+  ReturnKeyTypeOptions,
   ScrollView,
   StyleProp,
   StyleSheet,
@@ -111,6 +113,141 @@ export function IconButton({
   );
 }
 
+// ---------------------------------------------------------------- Keyboard & Form Submit
+
+const modalStack: number[] = [];
+let nextModalId = 1;
+
+const INTERACTIVE_SELECTOR =
+  'button, a, select, textarea, [role="button"], [role="tab"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="radio"], [contenteditable="true"]';
+
+const isInteractiveTarget = (el: HTMLElement | null, inside?: HTMLElement | null) => {
+  if (!el) return false;
+  // If focus is still on an element behind the modal, ignore that background control.
+  if (inside && !inside.contains(el)) return false;
+  return !!el.closest(INTERACTIVE_SELECTOR);
+};
+
+const isTextInputTarget = (el: HTMLElement | null) =>
+  !!el && el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset'].includes((el as HTMLInputElement).type);
+
+/**
+ * Registers an active modal layer so only the topmost modal handles Enter and Escape on web.
+ * Focusing `containerRef` when opened moves focus out of any background button.
+ */
+export function useModalLayer(
+  active: boolean,
+  opts: {
+    onEnter?: () => void;
+    onEscape?: () => void;
+    ignoreInputs?: boolean;
+    containerRef?: React.RefObject<unknown>;
+  }
+) {
+  const optsRef = React.useRef(opts);
+  React.useEffect(() => {
+    optsRef.current = opts;
+  });
+
+  React.useEffect(() => {
+    if (!active) return;
+    const id = nextModalId++;
+    modalStack.push(id);
+
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return () => {
+        const idx = modalStack.indexOf(id);
+        if (idx >= 0) modalStack.splice(idx, 1);
+      };
+    }
+
+    const focusTimer = setTimeout(() => {
+      const node = optsRef.current.containerRef?.current as HTMLElement | null;
+      if (node && typeof node.focus === 'function' && !node.contains(document.activeElement)) {
+        node.focus({ preventScroll: true });
+      }
+    }, 0);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (modalStack[modalStack.length - 1] !== id) return;
+      if (e.isComposing) return;
+      const { onEnter, onEscape, ignoreInputs = true, containerRef } = optsRef.current;
+
+      if (e.key === 'Escape' && onEscape) {
+        e.preventDefault();
+        e.stopPropagation();
+        onEscape();
+        return;
+      }
+
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && onEnter) {
+        const el = e.target as HTMLElement | null;
+        const container = (containerRef?.current as HTMLElement | null) ?? null;
+        if (ignoreInputs && isTextInputTarget(el)) return;
+        if (isInteractiveTarget(el, container)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onEnter();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      const idx = modalStack.indexOf(id);
+      if (idx >= 0) modalStack.splice(idx, 1);
+    };
+  }, [active]);
+}
+
+const FormSubmitContext = React.createContext<(() => void) | undefined>(undefined);
+export const useFormSubmit = () => React.useContext(FormSubmitContext);
+
+/**
+ * Provides an Enter-to-submit handler to every Field inside it.
+ * Set `allowEnterAnywhere` on standalone screens (login, register, checkout) so pressing Enter
+ * works even when no input is focused (unless a modal is open).
+ */
+export function FormScope({
+  onSubmit,
+  disabled,
+  allowEnterAnywhere,
+  children,
+}: {
+  onSubmit?: () => void;
+  disabled?: boolean;
+  allowEnterAnywhere?: boolean;
+  children: ReactNode;
+}) {
+  const submit = React.useCallback(() => {
+    if (!disabled) onSubmit?.();
+  }, [disabled, onSubmit]);
+
+  const submitRef = React.useRef(submit);
+  React.useEffect(() => {
+    submitRef.current = submit;
+  });
+
+  React.useEffect(() => {
+    if (!allowEnterAnywhere || !onSubmit || disabled) return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (modalStack.length > 0) return;
+      if (e.isComposing || e.key !== 'Enter' || e.shiftKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (isTextInputTarget(el) || isInteractiveTarget(el)) return;
+      e.preventDefault();
+      submitRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [allowEnterAnywhere, onSubmit, disabled]);
+
+  const value = onSubmit ? submit : undefined;
+  return <FormSubmitContext.Provider value={value}>{children}</FormSubmitContext.Provider>;
+}
+
 // ---------------------------------------------------------------- Field
 
 interface FieldProps {
@@ -129,6 +266,9 @@ interface FieldProps {
   right?: ReactNode;
   required?: boolean;
   style?: StyleProp<ViewStyle>;
+  onSubmitEditing?: () => void;
+  returnKeyType?: ReturnKeyTypeOptions;
+  inputRef?: React.Ref<TextInput>;
 }
 
 export function Field({
@@ -146,9 +286,15 @@ export function Field({
   right,
   required,
   style,
+  onSubmitEditing,
+  returnKeyType,
+  inputRef,
 }: FieldProps) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
+  const formSubmit = useFormSubmit();
+  const submitHandler = onSubmitEditing ?? (!multiline ? formSubmit : undefined);
+  const multilineSubmit = multiline ? (onSubmitEditing ?? formSubmit) : undefined;
   return (
     <View style={[{ marginBottom: 14 }, style]}>
       <Text style={styles.label}>
@@ -164,6 +310,7 @@ export function Field({
         ]}>
         {left}
         <TextInput
+          ref={inputRef}
           accessibilityLabel={label}
           style={[styles.input, multiline && { minHeight: 72, textAlignVertical: 'top' }]}
           value={value}
@@ -174,6 +321,19 @@ export function Field({
           multiline={multiline}
           editable={editable}
           secureTextEntry={secureTextEntry}
+          returnKeyType={returnKeyType ?? (submitHandler ? 'done' : undefined)}
+          onSubmitEditing={submitHandler}
+          onKeyPress={
+            multilineSubmit && Platform.OS === 'web'
+              ? (e) => {
+                  const ne = e.nativeEvent as unknown as { key?: string; ctrlKey?: boolean; metaKey?: boolean };
+                  if (ne.key === 'Enter' && (ne.ctrlKey || ne.metaKey)) {
+                    e.preventDefault?.();
+                    multilineSubmit();
+                  }
+                }
+              : undefined
+          }
         />
         {right}
       </View>
@@ -375,23 +535,36 @@ export function FormSheet({
   visible,
   title,
   onClose,
+  onSubmit,
+  submitDisabled,
   children,
   footer,
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
+  /** Primary action triggered by pressing Enter (and by single-line Fields inside). */
+  onSubmit?: () => void;
+  submitDisabled?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const { isPhone } = useResponsive();
+  const sheetRef = React.useRef<View>(null);
+  useModalLayer(visible, {
+    onEnter: submitDisabled ? undefined : onSubmit,
+    onEscape: onClose,
+    containerRef: sheetRef,
+  });
   return (
     <Modal visible={visible} transparent animationType={isPhone ? 'slide' : 'fade'} onRequestClose={onClose}>
       <Pressable style={[styles.sheetBackdrop, !isPhone && { justifyContent: 'center' }]} onPress={onClose}>
         <Pressable
-          style={[styles.sheet, isPhone ? styles.sheetPhone : styles.sheetDesktop]}
+          ref={sheetRef}
+          {...(Platform.OS === 'web' ? ({ tabIndex: -1 } as object) : {})}
+          style={[styles.sheet, isPhone ? styles.sheetPhone : styles.sheetDesktop, Platform.OS === 'web' && ({ outlineStyle: 'none' } as never)]}
           onPress={(e) => e.stopPropagation()}>
           <View style={styles.sheetHead}>
             <Text style={styles.sheetTitle} accessibilityRole="header">
@@ -402,7 +575,9 @@ export function FormSheet({
             </TouchableOpacity>
           </View>
           <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
-            {children}
+            <FormScope onSubmit={onSubmit} disabled={submitDisabled}>
+              {children}
+            </FormScope>
           </ScrollView>
           {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
         </Pressable>
@@ -435,6 +610,7 @@ export function ConfirmDialog({
       visible={visible}
       title={title}
       onClose={onCancel}
+      onSubmit={onConfirm}
       footer={
         <>
           <Button label="Keep as is" variant="ghost" onPress={onCancel} />

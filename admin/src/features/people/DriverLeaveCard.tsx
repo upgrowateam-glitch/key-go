@@ -78,6 +78,7 @@ export function DriverLeaveCard({ driver: d }: { driver: Driver }) {
         visible={adding}
         title={`Add leave for ${d.name}`}
         onClose={() => setAdding(false)}
+        onSubmit={save}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setAdding(false)} />

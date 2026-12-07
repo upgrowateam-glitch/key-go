@@ -372,6 +372,8 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
       visible
       title="Record payment"
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving || due.length === 0}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -479,6 +481,8 @@ function RefundSheet({ refunds, onClose, onSaved }: { refunds: RefundRecord[]; o
       visible
       title="New deposit refund"
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving || eligible.length === 0}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -530,6 +534,8 @@ function ProcessRefundSheet({ refund, onClose, onSaved }: { refund: RefundRecord
       visible
       title={`Process refund · ${refund.bookingId}`}
       onClose={onClose}
+      onSubmit={save}
+      submitDisabled={saving}
       footer={
         <>
           <Button label="Keep as pending" variant="ghost" onPress={onClose} />

@@ -154,6 +154,7 @@ export default function ServiceScheduleTab() {
         visible={!!form}
         title="Schedule service"
         onClose={() => setForm(null)}
+        onSubmit={submit}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setForm(null)} />

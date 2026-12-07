@@ -112,6 +112,7 @@ export function FastagTab({ v }: { v: Vehicle }) {
         visible={open}
         title={`Recharge ${v.fastagId}`}
         onClose={() => setOpen(false)}
+        onSubmit={submit}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setOpen(false)} />

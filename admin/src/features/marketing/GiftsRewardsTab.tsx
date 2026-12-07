@@ -151,6 +151,11 @@ function SendGiftSheet({ customer, gifts, onClose, onSend }: { customer: Custome
       visible
       title={`Send gift to ${customer.name}`}
       onClose={onClose}
+      onSubmit={() => {
+        setTouched(true);
+        if (gift) onSend(gift, note.trim());
+      }}
+      submitDisabled={available.length === 0}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -273,6 +278,7 @@ function GiftSheet({ gift, onClose, onSave }: { gift: GiftItem | null; onClose: 
       visible
       title={gift ? 'Edit gift' : 'Add gift'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

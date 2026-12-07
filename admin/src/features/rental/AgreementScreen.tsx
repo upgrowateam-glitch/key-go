@@ -11,6 +11,7 @@ import {
     EmptyState,
     Field,
     FormRow,
+    FormScope,
     FormSheet,
     PageHeader,
     Screen,
@@ -175,14 +176,16 @@ export default function AgreementScreen() {
               </Section>
 
               <Section title="Signature">
-                <Card>
-                  <Field label="Signer full name" value={signer} onChangeText={setSigner} required />
-                  <SignaturePad value={signature} onChange={setSignature} signerName={signer} />
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
-                    <Button label="Sign & activate agreement" disabled={!canSign} onPress={onSign} />
-                  </View>
-                  {!canSign ? <Text style={styles.hint}>Accept both checkboxes, enter the signer name and draw a signature to continue.</Text> : null}
-                </Card>
+                <FormScope onSubmit={onSign} disabled={!canSign}>
+                  <Card>
+                    <Field label="Signer full name" value={signer} onChangeText={setSigner} required />
+                    <SignaturePad value={signature} onChange={setSignature} signerName={signer} />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
+                      <Button label="Sign & activate agreement" disabled={!canSign} onPress={onSign} />
+                    </View>
+                    {!canSign ? <Text style={styles.hint}>Accept both checkboxes, enter the signer name and draw a signature to continue.</Text> : null}
+                  </Card>
+                </FormScope>
               </Section>
             </View>
           )
@@ -194,7 +197,7 @@ export default function AgreementScreen() {
         }
       />
 
-      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} footer={<Button label="Download PDF" onPress={() => showToast('PDF download is simulated in the UI phase')} />}>
+      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} onSubmit={() => showToast('PDF download is simulated in the UI phase')} footer={<Button label="Download PDF" onPress={() => showToast('PDF download is simulated in the UI phase')} />}>
         <AgreementDocument booking={booking} doc={doc} />
         <SimulatedNote>PDF generation will be provided by the backend.</SimulatedNote>
       </FormSheet>

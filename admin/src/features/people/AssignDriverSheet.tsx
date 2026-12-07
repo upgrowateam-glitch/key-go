@@ -82,6 +82,8 @@ export function AssignDriverSheet({ driverId, bookingId, onClose }: { driverId?:
       visible
       title={title}
       onClose={onClose}
+      onSubmit={confirm}
+      submitDisabled={assignable.length === 0 && !fixedBooking}
       footer={
         <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'flex-end' }}>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

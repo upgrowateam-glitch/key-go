@@ -1,10 +1,10 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
-import { ActivityIndicator, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, ImageBackground, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CircleAlert, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react-native';
-import { Button, Field } from '../../components/kit';
+import { Button, Field, FormScope } from '../../components/kit';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
 import { useStaffSession } from '../../components/portal/PortalShell';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -29,6 +29,7 @@ function InviteCard() {
   const [tried, setTried] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const againRef = useRef<TextInput>(null);
 
   useEffect(() => {
     if (!token) {
@@ -81,18 +82,35 @@ function InviteCard() {
           <ActivityIndicator color={colors.primary} />
         </View>
       ) : (
-        <View>
-          <Text style={styles.title}>Welcome to KeyGo, {invite.name.split(' ')[0]}</Text>
-          <Text style={styles.subtitle}>
-            You were invited as <Text style={{ fontWeight: '800', color: colors.txt }}>{invite.role === 'Owner' ? 'Owner (Super Admin)' : invite.role}</Text>. Choose a password to finish setting up your account.
-          </Text>
-          <Field label={invite.email ? 'Email' : 'WhatsApp number'} value={invite.email || invite.phone || ''} editable={false} hint={invite.email && invite.phone ? `You can sign in with this email or ${invite.phone}.` : 'You will sign in with this.'} />
-          <Field label="New password" required secureTextEntry={!show} value={password} onChangeText={setPassword} left={<LockKeyhole size={15} color={colors.muted} />} right={eye} error={tried ? passwordError : undefined} hint="At least 8 characters." />
-          <Field label="New password again" required secureTextEntry={!show} value={again} onChangeText={setAgain} left={<LockKeyhole size={15} color={colors.muted} />} error={tried ? againError : undefined} />
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Button label={busy ? 'Setting up…' : 'Set password and sign in'} size="lg" fullWidth disabled={busy} icon={(c) => <ShieldCheck size={17} color={c} />} onPress={submit} />
-          <Text style={[styles.subtitle, { marginTop: 12, marginBottom: 0 }]}>This link works once. Keep your password private.</Text>
-        </View>
+        <FormScope onSubmit={submit} disabled={busy} allowEnterAnywhere>
+          <View>
+            <Text style={styles.title}>Welcome to KeyGo, {invite.name.split(' ')[0]}</Text>
+            <Text style={styles.subtitle}>
+              You were invited as <Text style={{ fontWeight: '800', color: colors.txt }}>{invite.role === 'Owner' ? 'Owner (Super Admin)' : invite.role}</Text>. Choose a password to finish setting up your account.
+            </Text>
+            <Field label={invite.email ? 'Email' : 'WhatsApp number'} value={invite.email || invite.phone || ''} editable={false} hint={invite.email && invite.phone ? `You can sign in with this email or ${invite.phone}.` : 'You will sign in with this.'} />
+            <Field
+              label="New password"
+              required
+              secureTextEntry={!show}
+              value={password}
+              onChangeText={setPassword}
+              left={<LockKeyhole size={15} color={colors.muted} />}
+              right={eye}
+              error={tried ? passwordError : undefined}
+              hint="At least 8 characters."
+              returnKeyType={again ? 'done' : 'next'}
+              onSubmitEditing={() => {
+                if (!again && !passwordError) againRef.current?.focus();
+                else void submit();
+              }}
+            />
+            <Field inputRef={againRef} label="New password again" required secureTextEntry={!show} value={again} onChangeText={setAgain} left={<LockKeyhole size={15} color={colors.muted} />} error={tried ? againError : undefined} />
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <Button label={busy ? 'Setting up…' : 'Set password and sign in'} size="lg" fullWidth disabled={busy} icon={(c) => <ShieldCheck size={17} color={c} />} onPress={submit} />
+            <Text style={[styles.subtitle, { marginTop: 12, marginBottom: 0 }]}>This link works once. Keep your password private.</Text>
+          </View>
+        </FormScope>
       )}
     </View>
   );

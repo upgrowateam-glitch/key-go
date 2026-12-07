@@ -348,6 +348,7 @@ export default function DamageReportsTab() {
         visible={!!selected}
         title={selected ? `${selected.zone} · ${selected.kind}` : ''}
         onClose={() => setOpenKey(null)}
+        onSubmit={saveEstimate}
         footer={
           <>
             <Button label="Close" variant="outline" onPress={() => setOpenKey(null)} />
@@ -395,6 +396,7 @@ export default function DamageReportsTab() {
         visible={!!report}
         title="Report damage"
         onClose={() => setReport(null)}
+        onSubmit={submitReport}
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setReport(null)} />

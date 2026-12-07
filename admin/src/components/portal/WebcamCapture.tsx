@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useModalLayer } from '../kit';
 
 /**
  * Takes a photo with the computer's camera (or a phone's, in a browser): live preview, then Capture. Used for the
@@ -23,6 +24,7 @@ export function WebcamCapture({
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
 
@@ -75,6 +77,15 @@ export function WebcamCapture({
     );
   };
 
+  useModalLayer(true, {
+    onEnter: () => {
+      if (ready && !error) capture();
+    },
+    onEscape: onCancel,
+    ignoreInputs: false,
+    containerRef: dialogRef,
+  });
+
   const btn = (primary = false): React.CSSProperties => ({
     border: primary ? 'none' : '1px solid rgba(255,255,255,0.35)',
     background: primary ? '#FFBA00' : 'transparent',
@@ -89,7 +100,7 @@ export function WebcamCapture({
 
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={title} style={{ position: 'fixed', inset: 0, zIndex: 10000, background: '#111', display: 'flex', flexDirection: 'column', color: '#fff' }}>
+    <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} style={{ position: 'fixed', inset: 0, zIndex: 10000, background: '#111', display: 'flex', flexDirection: 'column', color: '#fff', outline: 'none' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', gap: 8 }}>
         <button type="button" onClick={onCancel} style={btn()}>
           Cancel

@@ -1,7 +1,8 @@
-import React, { useState, type ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import React, { useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useThemeColors } from '../../theme';
+import { useModalLayer } from '../kit';
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -132,6 +133,7 @@ export function DateCalendar({
   startTab = 'month',
   emptyText = 'Pick a day.',
   confirmLabel = 'Confirm date',
+  active = true,
   onConfirm,
   onCancel,
 }: {
@@ -145,6 +147,8 @@ export function DateCalendar({
   startTab?: 'month' | 'year';
   emptyText?: string;
   confirmLabel?: string;
+  /** Whether this calendar currently owns Enter / Escape keys (true when open). */
+  active?: boolean;
   onConfirm: (text: string) => void;
   onCancel: () => void;
 }) {
@@ -155,6 +159,15 @@ export function DateCalendar({
   const [picked, setPicked] = useState<Ymd | null>(current);
   const [shown, setShown] = useState({ y: first.y, m: first.m });
   const [yearPage, setYearPage] = useState(first.y);
+  const rootRef = useRef<View>(null);
+
+  useModalLayer(active, {
+    onEnter: () => {
+      if (picked) onConfirm(ymdToText(picked));
+    },
+    onEscape: onCancel,
+    containerRef: rootRef,
+  });
 
   const allowed = (a: Ymd) => (!min || key(a) >= key(min)) && (!max || key(a) <= key(max));
   const canPrevMonth = !min || monthKey(shown.y, shown.m) > monthKey(min.y, min.m);
@@ -180,7 +193,10 @@ export function DateCalendar({
   const inRange = (a: Ymd) => !!rangeFrom && !!picked && key(a) > key(rangeFrom) && key(a) < key(picked);
 
   return (
-    <View style={{ padding: 14, borderRadius: 18, backgroundColor: p.panel, borderWidth: 1, borderColor: p.panelBorder }}>
+    <View
+      ref={rootRef}
+      {...(Platform.OS === 'web' ? ({ tabIndex: -1 } as object) : {})}
+      style={{ padding: 14, borderRadius: 18, backgroundColor: p.panel, borderWidth: 1, borderColor: p.panelBorder, ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}) }}>
       {/* Month | Year */}
       <View style={{ flexDirection: 'row', alignSelf: 'flex-start', padding: 3, borderRadius: 10, backgroundColor: p.tabsBg, marginBottom: 12 }}>
         {(['month', 'year'] as const).map((t) => (
@@ -238,7 +254,11 @@ export function DateCalendar({
                     accessibilityLabel={c.day ? longDate(c.day) : undefined}
                     accessibilityState={{ selected: on, disabled: !usable }}
                     disabled={!usable}
-                    onPress={() => c.day && setPicked(c.day)}
+                    onPress={() => {
+                      if (!c.day) return;
+                      setPicked(c.day);
+                      if (Platform.OS === 'web') (rootRef.current as unknown as HTMLElement | null)?.focus?.({ preventScroll: true });
+                    }}
                     style={{
                       aspectRatio: 1,
                       alignItems: 'center',

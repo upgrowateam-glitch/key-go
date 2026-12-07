@@ -18,6 +18,7 @@ import {
   DocumentSlot,
   Field,
   FormRow,
+  FormScope,
   PageHeader,
   Screen,
   Section,
@@ -196,6 +197,7 @@ export default function BookingFlowScreen() {
   );
 
   return (
+    <FormScope onSubmit={next} allowEnterAnywhere>
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}>
       <Screen
         footer={
@@ -350,6 +352,7 @@ export default function BookingFlowScreen() {
         />
       </Screen>
     </View>
+    </FormScope>
   );
 }
 

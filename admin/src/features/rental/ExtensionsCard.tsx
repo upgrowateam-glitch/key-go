@@ -96,6 +96,12 @@ export function ExtensionsCard({ booking: b, canEdit, onExtend }: { booking: Boo
         visible={!!declining}
         title="Decline the extension?"
         onClose={() => setDeclining(null)}
+        onSubmit={() => {
+          const e = declining!;
+          setDeclining(null);
+          run(() => declineExtension(b.id, e.id, reason.trim()), 'Extension declined · the customer was told');
+        }}
+        submitDisabled={!reason.trim() || busy}
         footer={
           <>
             <Button label="Keep it" variant="ghost" onPress={() => setDeclining(null)} />

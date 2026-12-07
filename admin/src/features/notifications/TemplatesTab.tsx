@@ -177,6 +177,7 @@ function TemplateSheet({
       visible
       title={template ? 'Edit template' : 'New template'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

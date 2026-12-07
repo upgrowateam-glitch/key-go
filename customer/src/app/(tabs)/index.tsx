@@ -300,6 +300,7 @@ export default function HomeScreen() {
               placeholder="Search car, brand or type"
               placeholderTextColor={colors.muted}
               autoCorrect={false}
+              returnKeyType="search"
             />
             {searchQuery.length > 0 ? (
               <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" style={styles.searchClear} onPress={() => setSearchQuery('')}>

@@ -371,15 +371,18 @@ function RoleSheet({
   const options = canMakeOwner ? ROLES : ROLES.filter((r) => r !== 'Owner');
   const needsDriver = role === 'Driver' && !driverId;
   const unchanged = role === user.role && (role !== 'Driver' || driverId === user.driverId);
+  const submitRole = () => onSave(role, role === 'Driver' ? driverId : undefined);
   return (
     <FormSheet
       visible
       title={`Change role: ${user.name}`}
       onClose={onClose}
+      onSubmit={submitRole}
+      submitDisabled={unchanged || needsDriver}
       footer={
         <>
           <Button label="Keep as is" variant="ghost" onPress={onClose} />
-          <Button label={`Make ${role}`} disabled={unchanged || needsDriver} onPress={() => onSave(role, role === 'Driver' ? driverId : undefined)} />
+          <Button label={`Make ${role}`} disabled={unchanged || needsDriver} onPress={submitRole} />
         </>
       }>
       <Text style={styles.label}>New role</Text>
@@ -394,21 +397,20 @@ function PasswordSheet({ user, onClose, onSave }: { user: PortalUser; onClose: (
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState(false);
   const error = password.length < 8 ? 'Use at least 8 characters' : undefined;
+  const submitPassword = () => {
+    setTouched(true);
+    if (!error) onSave(password);
+  };
   return (
     <FormSheet
       visible
       title={`Reset password: ${user.name}`}
       onClose={onClose}
+      onSubmit={submitPassword}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button
-            label="Set password"
-            onPress={() => {
-              setTouched(true);
-              if (!error) onSave(password);
-            }}
-          />
+          <Button label="Set password" onPress={submitPassword} />
         </>
       }>
       <Field label="New password" required secureTextEntry value={password} onChangeText={setPassword} error={touched ? error : undefined} hint="Share it with them privately. They keep using it until it is reset again." />
@@ -489,6 +491,7 @@ function AddUserSheet({
       visible
       title="Add user"
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

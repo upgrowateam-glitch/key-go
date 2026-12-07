@@ -273,6 +273,7 @@ export function CreateCampaignSheet({ visible, onClose, audienceLabel }: { visib
       visible={visible}
       title="New campaign"
       onClose={close}
+      onSubmit={() => save('Scheduled')}
       footer={
         <>
           <Button label="Save draft" variant="ghost" onPress={() => save('Draft')} />

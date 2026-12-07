@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Cropper, { type Area } from 'react-easy-crop';
+import { useModalLayer } from '../kit';
 
 /** Shapes the crop frame can take. "Fits the app" fills the top of the car's page in the customer app exactly. */
 const SHAPES = [
@@ -86,6 +87,7 @@ export function PhotoEditor({
   const [area, setArea] = useState<Area | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
@@ -110,7 +112,7 @@ export function PhotoEditor({
   };
 
   const save = async () => {
-    if (!area) return;
+    if (!area || busy || error) return;
     setBusy(true);
     setError('');
     try {
@@ -120,6 +122,17 @@ export function PhotoEditor({
       setBusy(false);
     }
   };
+
+  useModalLayer(true, {
+    onEnter: () => {
+      if (!busy && area && !error) void save();
+    },
+    onEscape: () => {
+      if (!busy) onCancel();
+    },
+    ignoreInputs: false,
+    containerRef: dialogRef,
+  });
 
   const btn = (primary = false): React.CSSProperties => ({
     border: primary ? 'none' : '1px solid rgba(255,255,255,0.35)',
@@ -146,7 +159,7 @@ export function PhotoEditor({
 
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label={`Edit ${title}`} style={{ position: 'fixed', inset: 0, zIndex: 10000, background: '#111', display: 'flex', flexDirection: 'column', fontFamily: 'inherit' }}>
+    <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Edit ${title}`} style={{ position: 'fixed', inset: 0, zIndex: 10000, background: '#111', display: 'flex', flexDirection: 'column', fontFamily: 'inherit', outline: 'none' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', color: '#fff', gap: 8 }}>
         <button type="button" onClick={onCancel} disabled={busy} style={btn()}>
           Cancel

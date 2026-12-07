@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
-import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'next/navigation';
 import Svg, { Path } from 'react-native-svg';
 import { Eye, EyeOff, Info, LockKeyhole, LogIn, Mail } from 'lucide-react-native';
-import { Button, Field } from '../../components/kit';
+import { Button, Field, FormScope } from '../../components/kit';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
 import { useStaffSession } from '../../components/portal/PortalShell';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -26,6 +26,7 @@ export default function LoginPage() {
   const [tried, setTried] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const passwordRef = useRef<TextInput>(null);
   // Side by side on wide screens; stacked above the card on phones and small tablets
   const wide = width >= 960;
 
@@ -81,33 +82,41 @@ export default function LoginPage() {
           <Text style={styles.title}>Sign in to KeyGo Admin</Text>
           <Text style={styles.subtitle}>For KeyGo owners, administrators and staff.</Text>
 
-          <Field
-            label="Email or WhatsApp number"
-            required
-            value={email}
-            onChangeText={setEmail}
-            keyboardType="email-address"
-            placeholder="Email or WhatsApp number"
-            left={iconBox(<Mail size={15} color={colors.muted} />)}
-            error={tried ? emailError : undefined}
-          />
-          <Field
-            label="Password"
-            required
-            secureTextEntry={!showPassword}
-            value={password}
-            onChangeText={setPassword}
-            placeholder="Enter your password"
-            left={iconBox(<LockKeyhole size={15} color={colors.muted} />)}
-            right={
-              <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'} onPress={() => setShowPassword((s) => !s)} hitSlop={8}>
-                {showPassword ? <EyeOff size={17} color={colors.muted} /> : <Eye size={17} color={colors.muted} />}
-              </Pressable>
-            }
-            error={tried ? passwordError : undefined}
-          />
-          {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Button label={busy ? 'Signing in…' : 'Sign in'} size="lg" fullWidth disabled={busy} icon={(c) => <LogIn size={17} color={c} />} onPress={submit} />
+          <FormScope onSubmit={submit} disabled={busy} allowEnterAnywhere>
+            <Field
+              label="Email or WhatsApp number"
+              required
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              placeholder="Email or WhatsApp number"
+              left={iconBox(<Mail size={15} color={colors.muted} />)}
+              error={tried ? emailError : undefined}
+              returnKeyType={password ? 'done' : 'next'}
+              onSubmitEditing={() => {
+                if (!password && !emailError) passwordRef.current?.focus();
+                else void submit();
+              }}
+            />
+            <Field
+              inputRef={passwordRef}
+              label="Password"
+              required
+              secureTextEntry={!showPassword}
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Enter your password"
+              left={iconBox(<LockKeyhole size={15} color={colors.muted} />)}
+              right={
+                <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'} onPress={() => setShowPassword((s) => !s)} hitSlop={8}>
+                  {showPassword ? <EyeOff size={17} color={colors.muted} /> : <Eye size={17} color={colors.muted} />}
+                </Pressable>
+              }
+              error={tried ? passwordError : undefined}
+            />
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <Button label={busy ? 'Signing in…' : 'Sign in'} size="lg" fullWidth disabled={busy} icon={(c) => <LogIn size={17} color={c} />} onPress={submit} />
+          </FormScope>
 
           <View style={styles.note}>
             <Info size={16} color={colors.primaryText} />

@@ -58,6 +58,8 @@ export function ExtendRentalSheet({ booking: b, initialDays = 1, onClose }: { bo
       visible
       title={`Extend ${b.id}`}
       onClose={onClose}
+      onSubmit={confirm}
+      submitDisabled={!quote?.available || busy}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

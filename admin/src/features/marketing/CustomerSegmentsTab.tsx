@@ -204,6 +204,7 @@ function SegmentSheet({ existing, onClose, onSave }: { existing: string[]; onClo
       visible
       title="New segment"
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

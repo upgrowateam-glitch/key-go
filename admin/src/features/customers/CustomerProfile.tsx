@@ -196,21 +196,20 @@ function ResetPasswordSheet({ name, onClose, onSave }: { name: string; onClose: 
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState(false);
   const error = password.length < 8 ? 'Use at least 8 characters' : undefined;
+  const submit = () => {
+    setTouched(true);
+    if (!error) onSave(password);
+  };
   return (
     <FormSheet
       visible
       title={`Reset app password: ${name}`}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button
-            label="Set password"
-            onPress={() => {
-              setTouched(true);
-              if (!error) onSave(password);
-            }}
-          />
+          <Button label="Set password" onPress={submit} />
         </>
       }>
       <Field

@@ -411,6 +411,7 @@ function VehicleRateSheet({
       visible
       title={rate ? 'Edit customer rate' : 'Add customer rate'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -496,6 +497,7 @@ function CreateCodeSheet({ visible, onClose }: { visible: boolean; onClose: () =
       visible={visible}
       title="New customer code"
       onClose={close}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={close} />

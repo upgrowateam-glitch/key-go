@@ -144,6 +144,7 @@ function BranchSheet({ branch, rows, onClose, onSave }: { branch: Branch | null;
       visible
       title={branch ? 'Edit branch' : 'Add branch'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

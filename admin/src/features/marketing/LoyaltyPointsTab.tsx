@@ -169,6 +169,7 @@ function AdjustSheet({ customer, balance, onClose, onSave }: { customer: Custome
       visible
       title={`Adjust points: ${customer.name}`}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

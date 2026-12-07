@@ -108,6 +108,7 @@ function FuelSheet({ v, unit, onClose }: { v: Vehicle; unit: string; onClose: ()
       visible
       title={isEV ? 'Add charging session' : 'Add fill-up'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="outline" onPress={onClose} />

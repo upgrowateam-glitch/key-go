@@ -145,6 +145,8 @@ export function FaceCheckPanel({ customer: c, state, onChanged }: { customer: Cu
         visible={noMatch}
         title="Face does not match?"
         onClose={() => setNoMatch(false)}
+        onSubmit={() => decide('no_match', note.trim())}
+        submitDisabled={!note.trim() || saving}
         footer={
           <>
             <Button label="Cancel" variant="ghost" onPress={() => setNoMatch(false)} />

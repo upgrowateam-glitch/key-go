@@ -120,6 +120,7 @@ export function SendTestSheet({
       visible={visible}
       title="Send test message"
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />

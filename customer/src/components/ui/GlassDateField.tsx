@@ -63,6 +63,7 @@ export function GlassDateField({
         <Animated.View entering={FadeIn.duration(180)} style={{ marginTop: 10 }}>
           <DateCalendar
             look="glass"
+            active={open}
             value={value}
             max={today}
             // with no date yet, start at the years list around an adult's birth year

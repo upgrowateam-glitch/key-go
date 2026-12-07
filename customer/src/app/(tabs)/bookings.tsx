@@ -547,6 +547,8 @@ function ExtendSheet({ booking: b, onClose }: { booking: Booking; onClose: () =>
       visible
       title="Extend your trip"
       onClose={onClose}
+      onSubmit={send}
+      submitDisabled={!quote?.available || busy}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -599,11 +601,16 @@ function RoadsideSheet({ booking: b, vehicle, onClose }: { booking: Booking; veh
   const { showToast } = useApp();
   const [issue, setIssue] = useState<RoadsideIssue>('Flat tyre');
   const [note, setNote] = useState('');
+  const requestHelp = () => {
+    showToast(`Roadside request for "${issue}" sent · simulated, no dispatch`);
+    onClose();
+  };
   return (
     <FormSheet
       visible
       title="Roadside help"
       onClose={onClose}
+      onSubmit={requestHelp}
       footer={
         <>
           <Button
@@ -612,13 +619,7 @@ function RoadsideSheet({ booking: b, vehicle, onClose }: { booking: Booking; veh
             icon={(c) => <PhoneCall size={16} color={c} />}
             onPress={() => showToast('Calling 24/7 roadside assistance: 1800-KEYGO-HELP (simulated)')}
           />
-          <Button
-            label="Request assistance"
-            onPress={() => {
-              showToast(`Roadside request for "${issue}" sent · simulated, no dispatch`);
-              onClose();
-            }}
-          />
+          <Button label="Request assistance" onPress={requestHelp} />
         </>
       }>
       <Text style={styles.sheetLead}>
@@ -657,6 +658,8 @@ function PaymentSheet({ booking: b, due, paid, onClose, onPaid }: { booking: Boo
       visible
       title="Pay online"
       onClose={onClose}
+      onSubmit={pay}
+      submitDisabled={due <= 0}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
@@ -721,7 +724,7 @@ function ReceiptSheet({ booking: b, onClose }: { booking: Booking; onClose: () =
   const balance = Math.max(0, extras - b.depositAmount);
 
   return (
-    <FormSheet visible title={`Receipt · ${b.id}`} onClose={onClose} footer={<Button label="Done" onPress={onClose} />}>
+    <FormSheet visible title={`Receipt · ${b.id}`} onClose={onClose} onSubmit={onClose} footer={<Button label="Done" onPress={onClose} />}>
       <Text style={styles.sheetLead}>
         {b.vehicleName} · {formatDate(b.pickupDate)} – {formatDate(b.returnDate)} · {b.days} {b.days === 1 ? 'day' : 'days'}
       </Text>

@@ -45,6 +45,7 @@ export function FilterBar<S extends string>({
             placeholderTextColor={colors.muted}
             style={styles.searchInput}
             accessibilityLabel={placeholder}
+            returnKeyType="search"
           />
           {query ? (
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onQuery('')}>

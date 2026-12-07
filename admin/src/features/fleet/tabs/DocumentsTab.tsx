@@ -233,6 +233,7 @@ function DocumentDetailsSheet({ vehicleId, doc, onClose, onSaved }: { vehicleId:
       visible
       title={doc ? 'Edit document details' : 'Add document'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="outline" onPress={onClose} />
@@ -285,6 +286,7 @@ function RenewSheet({ v, kind, onClose }: { v: Vehicle; kind: RenewKind; onClose
       visible
       title={isInsurance ? 'Renew insurance' : 'Renew PUC'}
       onClose={onClose}
+      onSubmit={submit}
       footer={
         <>
           <Button label="Cancel" variant="outline" onPress={onClose} />
