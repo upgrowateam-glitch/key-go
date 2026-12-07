@@ -1,12 +1,12 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { ActivityIndicator, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../../context/AppContext';
 import { useThemeColors, useThemedStyles, withAlpha, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 import { KeyGoLogo } from './KeyGoLogo';
-import { Bell, UserRound } from 'lucide-react-native';
+import { Bell, RefreshCw, UserRound } from 'lucide-react-native';
 import { callName } from '../../lib/names';
 
 export const KeyGoHeader: React.FC<{ transparent?: boolean }> = ({ transparent }) => {
@@ -15,7 +15,7 @@ export const KeyGoHeader: React.FC<{ transparent?: boolean }> = ({ transparent }
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isPhone } = useResponsive();
-  const { notifications, currentCustomerId, customers } = useApp();
+  const { notifications, currentCustomerId, customers, refreshing, refreshWorkspace } = useApp();
   const name = callName(customers.find((c) => c.id === currentCustomerId)) || 'My account';
 
   const unreadCount = notifications.filter((n) => n.unread && n.customerId === currentCustomerId).length;
@@ -33,9 +33,21 @@ export const KeyGoHeader: React.FC<{ transparent?: boolean }> = ({ transparent }
             activeOpacity={0.7}
             onPress={() => router.navigate('/(tabs)/profile' as any)}>
             <UserRound size={16} color={colors.onNav} />
-            <Text style={styles.roleText} numberOfLines={1}>
+            <Text style={[styles.roleText, isPhone && { maxWidth: 100 }]} numberOfLines={1}>
               {name}
             </Text>
+          </TouchableOpacity>
+        ) : null}
+        {!transparent && currentCustomerId ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={refreshing ? 'Refreshing data' : 'Refresh'}
+            accessibilityState={{ disabled: refreshing }}
+            disabled={refreshing}
+            style={[styles.iconBtn, refreshing && { opacity: 0.7 }]}
+            activeOpacity={0.7}
+            onPress={() => void refreshWorkspace({ notify: true })}>
+            {refreshing ? <ActivityIndicator size="small" color={colors.onNav} /> : <RefreshCw size={17} color={colors.onNav} />}
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity
@@ -77,6 +89,7 @@ const makeStyles = (colors: ThemeColors) =>
     rolePill: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexShrink: 1,
       gap: 7,
       height: 36,
       paddingHorizontal: 14,

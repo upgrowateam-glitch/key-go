@@ -1,5 +1,14 @@
-import React, { useState, type ReactNode } from 'react';
-import { Image, Text, View, type ImageSourcePropType, type LayoutChangeEvent } from 'react-native';
+import React, { useEffect, useState, type ReactNode } from 'react';
+import {
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Text,
+  View,
+  type ImageSourcePropType,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
@@ -44,10 +53,23 @@ export function AuthBackdrop({
   const [screen, setScreen] = useState({ w: 0, h: 0 });
   const [column, setColumn] = useState({ w: 0 });
   const [card, setCard] = useState({ x: 0, y: 0 });
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const scrollY = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
   });
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   // Where the card sits on the screen (before scrolling), so the blurred copy lines up with the picture behind it
   const cardLeft = SIDE + Math.max(0, (screen.w - SIDE * 2 - column.w) / 2) + card.x;
@@ -74,6 +96,10 @@ export function AuthBackdrop({
         </Defs>
         <Rect x="0" y="0" width="100" height="100" fill="url(#authFade)" />
       </Svg>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
+        enabled={Platform.OS !== 'web'}>
       <Animated.ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ flexGrow: 1, paddingTop: top, paddingBottom: insets.bottom + 24, paddingHorizontal: SIDE }}
@@ -86,8 +112,9 @@ export function AuthBackdrop({
           onLayout={(e: LayoutChangeEvent) => setColumn({ w: e.nativeEvent.layout.width })}>
           <KeyGoLogo size={36} showText />
           {/* sign-in: pushes the welcome text and the form towards the bottom, over the darker part of the picture;
-              sign-up (title in the card): the long form sits in the middle, with equal space above and below */}
-          <View style={{ flexGrow: 1, minHeight: titleInCard ? 20 : 120 }} />
+              sign-up (title in the card): the long form sits in the middle, with equal space above and below.
+              Collapse this spacer when the keyboard is open so inputs stay visible above the keyboard. */}
+          <View style={keyboardOpen ? { flexGrow: 0, minHeight: 12 } : { flexGrow: 1, minHeight: titleInCard ? 20 : 120 }} />
           {titleInCard ? null : (
             <>
               <Text style={{ color: GLASS.text, fontSize: 30, fontWeight: '800', letterSpacing: -0.6 }}>{title}</Text>
@@ -131,9 +158,10 @@ export function AuthBackdrop({
               {children}
             </View>
           </View>
-          {titleInCard ? <View style={{ flexGrow: 1, minHeight: 20 }} /> : null}
+          {titleInCard && !keyboardOpen ? <View style={{ flexGrow: 1, minHeight: 20 }} /> : null}
         </View>
       </Animated.ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }

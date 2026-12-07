@@ -1,8 +1,9 @@
 import React, { ReactNode } from 'react';
-import { ScrollViewProps, StyleProp, StyleSheet, Text, TouchableOpacity, View, ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollViewProps, StyleProp, StyleSheet, Text, TouchableOpacity, View, ViewStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, Info } from 'lucide-react-native';
+import { useApp } from '../../context/AppContext';
 import { boxShadow, useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 
@@ -20,19 +21,38 @@ interface ScreenProps {
   footer?: ReactNode;
   /** Reanimated scroll handler (from useAnimatedScrollHandler) for scroll-linked animation. */
   onScroll?: ScrollViewProps['onScroll'];
+  /** Enable pull-to-refresh (defaults to true when signed in). */
+  refreshable?: boolean;
+  /** Custom refresh handler; defaults to reloading workspace data from the server. */
+  onRefresh?: () => Promise<void> | void;
 }
 
 /** Page container: themed background, centered max-width column and responsive gutters. */
-export function Screen({ children, scroll = true, maxWidth = MAX_CONTENT_WIDTH, contentStyle, bottomInset = 48, footer, onScroll }: ScreenProps) {
+export function Screen({
+  children,
+  scroll = true,
+  maxWidth = MAX_CONTENT_WIDTH,
+  contentStyle,
+  bottomInset = 48,
+  footer,
+  onScroll,
+  refreshable,
+  onRefresh,
+}: ScreenProps) {
   const colors = useThemeColors();
   const { gutter } = useResponsive();
+  const { currentCustomerId, refreshing, refreshWorkspace } = useApp();
+  const canRefresh = refreshable ?? Boolean(currentCustomerId);
   const inner = (
     <View style={[{ width: '100%', maxWidth, alignSelf: 'center', paddingHorizontal: gutter, paddingTop: 16 }, contentStyle]}>
       {children}
     </View>
   );
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      behavior={Platform.OS === 'web' ? undefined : 'padding'}
+      enabled={Platform.OS !== 'web'}>
       {scroll ? (
         <Animated.ScrollView
           style={{ flex: 1 }}
@@ -40,14 +60,25 @@ export function Screen({ children, scroll = true, maxWidth = MAX_CONTENT_WIDTH, 
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           onScroll={onScroll}
-          scrollEventThrottle={16}>
+          scrollEventThrottle={16}
+          refreshControl={
+            canRefresh ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => void (onRefresh ? onRefresh() : refreshWorkspace())}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+                progressBackgroundColor={colors.card}
+              />
+            ) : undefined
+          }>
           {inner}
         </Animated.ScrollView>
       ) : (
         <View style={{ flex: 1 }}>{inner}</View>
       )}
       {footer}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -15,7 +15,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { X } from 'lucide-react-native';
+import { Eye, EyeOff, X } from 'lucide-react-native';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 
@@ -292,9 +292,11 @@ export function Field({
 }: FieldProps) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
+  const [shown, setShown] = React.useState(false);
   const formSubmit = useFormSubmit();
   const submitHandler = onSubmitEditing ?? (!multiline ? formSubmit : undefined);
   const multilineSubmit = multiline ? (onSubmitEditing ?? formSubmit) : undefined;
+  const showEye = !!secureTextEntry && !right;
   return (
     <View style={[{ marginBottom: 14 }, style]}>
       <Text style={styles.label}>
@@ -320,7 +322,9 @@ export function Field({
           keyboardType={keyboardType}
           multiline={multiline}
           editable={editable}
-          secureTextEntry={secureTextEntry}
+          secureTextEntry={secureTextEntry && !shown}
+          autoCapitalize={secureTextEntry || keyboardType === 'email-address' ? 'none' : undefined}
+          autoCorrect={secureTextEntry ? false : undefined}
           returnKeyType={returnKeyType ?? (submitHandler ? 'done' : undefined)}
           onSubmitEditing={submitHandler}
           onKeyPress={
@@ -335,7 +339,16 @@ export function Field({
               : undefined
           }
         />
-        {right}
+        {right ??
+          (showEye ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={shown ? 'Hide password' : 'Show password'}
+              onPress={() => setShown((s) => !s)}
+              hitSlop={8}>
+              {shown ? <EyeOff size={17} color={colors.muted} /> : <Eye size={17} color={colors.muted} />}
+            </Pressable>
+          ) : null)}
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>

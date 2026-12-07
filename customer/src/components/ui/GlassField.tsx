@@ -1,5 +1,5 @@
 import React, { useState, type ReactNode } from 'react';
-import { Pressable, Text, TextInput, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions } from 'react-native';
+import { Platform, Pressable, Text, TextInput, View, type KeyboardTypeOptions, type ReturnKeyTypeOptions } from 'react-native';
 import { Eye, EyeOff } from 'lucide-react-native';
 import { useFormSubmit } from '../kit';
 
@@ -87,7 +87,14 @@ export function GlassField({
           onSubmitEditing={submitHandler}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          style={{ flex: 1, minWidth: 0, color: GLASS.text, fontSize: 15.5, paddingVertical: 12 }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            color: GLASS.text,
+            fontSize: 15.5,
+            paddingVertical: 12,
+            ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}),
+          }}
         />
         {secureTextEntry ? (
           <Pressable accessibilityRole="button" accessibilityLabel={shown ? 'Hide password' : 'Show password'} onPress={() => setShown((s) => !s)} hitSlop={8}>

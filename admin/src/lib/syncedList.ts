@@ -2,6 +2,9 @@ import { useCallback, useRef, useState } from 'react';
 
 type Updater<T> = T[] | ((prev: T[]) => T[]);
 
+let pendingSaves = 0;
+export const hasPendingListSaves = () => pendingSaves > 0;
+
 interface SyncOptions<T> {
   /** Identity of a record. */
   keyOf: (item: T) => string;
@@ -37,9 +40,11 @@ export function useSyncedList<T>(initial: T[], options: SyncOptions<T>) {
 
   const enqueue = useCallback((key: string, task: () => Promise<unknown>) => {
     const previous = queues.current.get(key) ?? Promise.resolve();
+    pendingSaves++;
     const next = previous.catch(() => undefined).then(task);
     queues.current.set(key, next);
     next.finally(() => {
+      pendingSaves = Math.max(0, pendingSaves - 1);
       if (queues.current.get(key) === next) queues.current.delete(key);
     });
     return next;

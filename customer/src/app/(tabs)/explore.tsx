@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { Platform, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Search, X, Filter, LayoutGrid, List } from 'lucide-react-native';
 import { useApp } from '../../context/AppContext';
@@ -106,7 +106,7 @@ export default function FleetScreen() {
           <Search size={18} color={colors.primaryText} />
           <TextInput
             accessibilityLabel="Search cars"
-            style={styles.searchInput}
+            style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as never)]}
             value={searchQuery}
             onChangeText={setSearchQuery}
             placeholder="Search by model, brand or category"

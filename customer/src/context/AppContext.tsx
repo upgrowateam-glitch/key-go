@@ -17,7 +17,9 @@ import { api } from '../lib/api';
 import { computeQuote } from '../lib/pricing';
 import { addDays, daysBetween } from '../lib/format';
 import { TODAY } from '../lib/today';
-import type { Workspace } from '../services/workspace';
+import { useAuth } from '../services/auth';
+import { useRealtimeSync } from '../services/realtime';
+import { loadWorkspace, type Workspace } from '../services/workspace';
 
 export interface BookingDraft {
   pickupLocation: string;
@@ -87,6 +89,9 @@ interface AppContextType {
   // Account
   customers: Customer[];
   updateCustomer: (id: string, patch: Partial<Customer>) => void;
+  /** Reloads all customer data (fleet, bookings, profile, notifications) from the server. */
+  refreshWorkspace: (opts?: { notify?: boolean; silent?: boolean }) => Promise<void>;
+  refreshing: boolean;
   /** Fetches your profile again (document statuses change on the server). */
   refreshMe: () => Promise<void>;
   addCustomer: (customer: Customer) => void;
@@ -150,7 +155,13 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const [bookingDraft, setBookingDraft] = useState<BookingDraft>(defaultDraft);
   const [customers, setCustomers, customersRef] = useServerList<Customer>([seed.customer]);
   const [agreements, setAgreements] = useServerList<Agreement>(seed.agreements);
+  const [inspections, setInspections] = useServerList<InspectionRecord>(seed.inspections);
+  const [fastagLogs, setFastagLogs] = useServerList<FASTagLog>(seed.fastagLogs);
   const [notifications, setNotifications] = useServerList<NotificationItem>(seed.notifications);
+  const [loyaltyTiers, setLoyaltyTiers] = useServerList<LoyaltyRewardTier>(seed.loyaltyTiers);
+  const [standardFines, setStandardFines] = useServerList<AgreementFine>(seed.standardFines);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshPromise = useRef<Promise<void> | null>(null);
 
   const showToast = useCallback((message: string) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -377,6 +388,54 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     setCustomers((prev) => prev.map((c) => (c.id === ws.customer.id ? { ...c, ...ws.customer } : c)));
   };
 
+  const refreshWorkspace = useCallback(
+    async (opts?: { notify?: boolean; silent?: boolean }) => {
+      if (!customerId) return;
+      if (refreshPromise.current) return refreshPromise.current;
+      if (!opts?.silent) setRefreshing(true);
+      const task = (async () => {
+        try {
+          const ws = await loadWorkspace();
+          setCustomers([ws.customer]);
+          setVehicles(ws.vehicles);
+          setBookings(ws.bookings);
+          setAgreements(ws.agreements);
+          setInspections(ws.inspections);
+          setFastagLogs(ws.fastagLogs);
+          setNotifications(ws.notifications);
+          setLoyaltyTiers(ws.loyaltyTiers);
+          setStandardFines(ws.standardFines);
+          if (opts?.notify) showToast('Updated');
+        } catch (e) {
+          if (!opts?.silent) showToast((e as Error).message || 'Could not refresh');
+        } finally {
+          refreshPromise.current = null;
+          if (!opts?.silent) setRefreshing(false);
+        }
+      })();
+      refreshPromise.current = task;
+      return task;
+    },
+    [
+      customerId,
+      setAgreements,
+      setBookings,
+      setCustomers,
+      setFastagLogs,
+      setInspections,
+      setLoyaltyTiers,
+      setNotifications,
+      setStandardFines,
+      setVehicles,
+      showToast,
+    ]
+  );
+
+  const { token } = useAuth();
+  useRealtimeSync(customerId ? token : null, () => {
+    void refreshWorkspace({ silent: true });
+  });
+
   const addCustomer = (customer: Customer) =>
     setCustomers((prev) => (prev.some((c) => c.id === customer.id) ? prev : [customer, ...prev]));
 
@@ -414,14 +473,16 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         toggleKeylessUnlock,
         showBooking,
         customers,
+        refreshWorkspace,
+        refreshing,
         refreshMe,
         updateCustomer,
         addCustomer,
-        loyaltyTiers: seed.loyaltyTiers,
+        loyaltyTiers,
         agreements,
-        standardFines: seed.standardFines,
-        inspections: seed.inspections,
-        fastagLogs: seed.fastagLogs,
+        standardFines,
+        inspections,
+        fastagLogs,
         notifications,
         markNotificationRead,
         markAllNotificationsRead,

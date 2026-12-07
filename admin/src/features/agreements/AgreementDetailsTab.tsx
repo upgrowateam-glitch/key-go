@@ -139,9 +139,13 @@ export default function AgreementDetailsTab() {
     setPendingStatus(null);
   };
   const download = () => {
-    downloadFile(`${a.id}.txt`, agreementText(a, b));
     logAgreementActivity(a.id, 'Agreement copy downloaded').then(detail.setData, fail);
-    showToast('Saved a text copy. PDF output is pending the backend.');
+    if (typeof window !== 'undefined' && typeof window.print === 'function') {
+      window.print();
+    } else {
+      downloadFile(`${a.id}.txt`, agreementText(a, b));
+      showToast('Saved a text copy.');
+    }
   };
 
   return (
@@ -246,14 +250,13 @@ export default function AgreementDetailsTab() {
         }
         side={
           <Section title="Agreement preview" style={{ marginTop: 0 }}>
-            {b ? <AgreementDocument booking={b} doc={docFor(a)} /> : <EmptyState compact title="Booking not found" message={`Booking ${a.bookingId} is not available.`} />}
+            {b ? <AgreementDocument booking={b} doc={docFor(a)} printable={!preview} /> : <EmptyState compact title="Booking not found" message={`Booking ${a.bookingId} is not available.`} />}
           </Section>
         }
       />
 
       <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} onSubmit={download} footer={<Button label="Download PDF" onPress={download} />}>
-        {b ? <AgreementDocument booking={b} doc={docFor(a)} /> : <EmptyState compact title="Booking not found" />}
-        <SimulatedNote>PDF generation will be provided by the backend. Download saves a text copy for now.</SimulatedNote>
+        {b ? <AgreementDocument booking={b} doc={docFor(a)} printable /> : <EmptyState compact title="Booking not found" />}
       </FormSheet>
 
       <FormSheet

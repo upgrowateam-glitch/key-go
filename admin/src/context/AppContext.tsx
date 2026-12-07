@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useRef, useState, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, ReactNode, useCallback } from 'react';
 import {
   Vehicle,
   Booking,
@@ -29,9 +29,10 @@ import { computeQuote } from '../lib/pricing';
 import { lifecycleStatus } from '../lib/vehicleStatus';
 import { addDays, daysBetween } from '../lib/format';
 import { serverDoc, type ServerDoc } from '../lib/serverState';
-import { useSyncedList } from '../lib/syncedList';
+import { hasPendingListSaves, useSyncedList } from '../lib/syncedList';
 import { TODAY } from '../lib/today';
-import type { Workspace } from '../services/workspace';
+import { useAdminToken, useRealtimeSync } from '../services/realtime';
+import { loadWorkspace, type Workspace } from '../services/workspace';
 
 export type UserRole = 'customer' | 'operations';
 
@@ -213,6 +214,10 @@ const loyaltyTiersDoc = serverDoc<LoyaltyRewardTier[]>('loyaltyTiers', DEFAULT_L
 function useDocList<T>(doc: ServerDoc<T[]>, onError: (message: string) => void) {
   const [items, setItems] = useState<T[]>(doc.get);
   const ref = useRef(items);
+  const setLocal = useCallback((next: T[]) => {
+    ref.current = next;
+    setItems(next);
+  }, []);
   const set = useCallback(
     (update: T[] | ((prev: T[]) => T[])) => {
       const prev = ref.current;
@@ -227,7 +232,7 @@ function useDocList<T>(doc: ServerDoc<T[]>, onError: (message: string) => void) 
     },
     [doc, onError]
   );
-  return [items, set] as const;
+  return [items, set, setLocal] as const;
 }
 
 export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = ({ children, seed }) => {
@@ -270,21 +275,100 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     save: (c) => api(`/admin/customers/${enc(c.id)}`, { method: 'PUT', body: c }),
     onError: onSaveError,
   });
-  const [agreements, setAgreements] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
-  const [inspections, setInspections] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
-  const [staffPunches, setStaffPunches] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
-  const [fastagLogs, setFastagLogs] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
-  const [maintenanceLogs, setMaintenanceLogs] = useSyncedList<MaintenanceRecord>(records('maintenanceLogs'), recordSync('maintenanceLogs'));
-  const [maintenanceReminders, setMaintenanceReminders] = useSyncedList<MaintenanceReminder>(records('maintenanceReminders'), recordSync('maintenanceReminders'));
-  const [drivers, setDrivers] = useSyncedList<Driver>(records('drivers'), recordSync('drivers'));
-  const [commissions, setCommissions] = useSyncedList<CustomerCodeCommission>(records('commissions'), recordSync<CustomerCodeCommission>('commissions', (c) => c.code));
-  const [campaigns, setCampaigns] = useSyncedList<Campaign>(records('campaigns'), recordSync('campaigns'));
-  const [financeEntries, setFinanceEntries] = useSyncedList<FinanceEntry>(records('financeEntries'), recordSync('financeEntries'));
-  const [notifications, setNotifications] = useSyncedList<NotificationItem>(records('notifications'), recordSync('notifications'));
-  const [messageLog, setMessageLog] = useSyncedList<MessageLogEntry>(records('messageLog'), recordSync('messageLog'));
-  const [automations, setAutomations] = useDocList(automationsDoc, onSaveError);
-  const [notificationSettings, setNotificationSettings] = useDocList(notificationSettingsDoc, onSaveError);
-  const [loyaltyTiers] = useDocList(loyaltyTiersDoc, onSaveError);
+  const [agreements, setAgreements, , setAgreementsLocal] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
+  const [inspections, setInspections, , setInspectionsLocal] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
+  const [staffPunches, setStaffPunches, , setStaffPunchesLocal] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
+  const [fastagLogs, setFastagLogs, , setFastagLogsLocal] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
+  const [maintenanceLogs, setMaintenanceLogs, , setMaintenanceLogsLocal] = useSyncedList<MaintenanceRecord>(records('maintenanceLogs'), recordSync('maintenanceLogs'));
+  const [maintenanceReminders, setMaintenanceReminders, , setMaintenanceRemindersLocal] = useSyncedList<MaintenanceReminder>(records('maintenanceReminders'), recordSync('maintenanceReminders'));
+  const [drivers, setDrivers, , setDriversLocal] = useSyncedList<Driver>(records('drivers'), recordSync('drivers'));
+  const [commissions, setCommissions, , setCommissionsLocal] = useSyncedList<CustomerCodeCommission>(records('commissions'), recordSync<CustomerCodeCommission>('commissions', (c) => c.code));
+  const [campaigns, setCampaigns, , setCampaignsLocal] = useSyncedList<Campaign>(records('campaigns'), recordSync('campaigns'));
+  const [financeEntries, setFinanceEntries, , setFinanceEntriesLocal] = useSyncedList<FinanceEntry>(records('financeEntries'), recordSync('financeEntries'));
+  const [notifications, setNotifications, , setNotificationsLocal] = useSyncedList<NotificationItem>(records('notifications'), recordSync('notifications'));
+  const [messageLog, setMessageLog, , setMessageLogLocal] = useSyncedList<MessageLogEntry>(records('messageLog'), recordSync('messageLog'));
+  const [automations, setAutomations, setAutomationsLocal] = useDocList(automationsDoc, onSaveError);
+  const [notificationSettings, setNotificationSettings, setNotificationSettingsLocal] = useDocList(notificationSettingsDoc, onSaveError);
+  const [loyaltyTiers, , setLoyaltyTiersLocal] = useDocList(loyaltyTiersDoc, onSaveError);
+
+  const refreshInFlight = useRef<Promise<void> | null>(null);
+  const pendingRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const refreshWorkspace = useCallback(async () => {
+    if (hasPendingListSaves()) {
+      if (!pendingRetry.current) {
+        pendingRetry.current = setTimeout(() => {
+          pendingRetry.current = null;
+          void refreshWorkspace();
+        }, 250);
+      }
+      return;
+    }
+    if (refreshInFlight.current) return refreshInFlight.current;
+    const task = (async () => {
+      try {
+        const ws = await loadWorkspace();
+        // Skip applying if another local edit started while the fetch was in flight.
+        if (hasPendingListSaves()) return;
+        const rec = <T,>(collection: string) => (ws.records[collection] ?? []) as T[];
+        setVehiclesLocal(ws.vehicles);
+        setBookingsLocal(ws.bookings);
+        setCustomersLocal(ws.customers);
+        setAgreementsLocal(rec<Agreement>('agreements'));
+        setInspectionsLocal(rec<InspectionRecord>('inspections'));
+        setStaffPunchesLocal(rec<StaffPunch>('staffPunches'));
+        setFastagLogsLocal(rec<FASTagLog>('fastagLogs'));
+        setMaintenanceLogsLocal(rec<MaintenanceRecord>('maintenanceLogs'));
+        setMaintenanceRemindersLocal(rec<MaintenanceReminder>('maintenanceReminders'));
+        setDriversLocal(rec<Driver>('drivers'));
+        setCommissionsLocal(rec<CustomerCodeCommission>('commissions'));
+        setCampaignsLocal(rec<Campaign>('campaigns'));
+        setFinanceEntriesLocal(rec<FinanceEntry>('financeEntries'));
+        setNotificationsLocal(rec<NotificationItem>('notifications'));
+        setMessageLogLocal(rec<MessageLogEntry>('messageLog'));
+        setAutomationsLocal(automationsDoc.get());
+        setNotificationSettingsLocal(notificationSettingsDoc.get());
+        setLoyaltyTiersLocal(loyaltyTiersDoc.get());
+      } catch {
+        // Silent background sync: ignore transient network errors
+      } finally {
+        refreshInFlight.current = null;
+      }
+    })();
+    refreshInFlight.current = task;
+    return task;
+  }, [
+    setAgreementsLocal,
+    setAutomationsLocal,
+    setBookingsLocal,
+    setCampaignsLocal,
+    setCommissionsLocal,
+    setCustomersLocal,
+    setDriversLocal,
+    setFastagLogsLocal,
+    setFinanceEntriesLocal,
+    setInspectionsLocal,
+    setLoyaltyTiersLocal,
+    setMaintenanceLogsLocal,
+    setMaintenanceRemindersLocal,
+    setMessageLogLocal,
+    setNotificationSettingsLocal,
+    setNotificationsLocal,
+    setStaffPunchesLocal,
+    setVehiclesLocal,
+  ]);
+
+  const token = useAdminToken();
+  useRealtimeSync(token, () => {
+    void refreshWorkspace();
+  });
+
+  useEffect(
+    () => () => {
+      if (pendingRetry.current) clearTimeout(pendingRetry.current);
+    },
+    [],
+  );
 
   const hideToast = () => setToast({ visible: false, message: '' });
 

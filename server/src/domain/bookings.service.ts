@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { rethrowDbError } from '../common/prisma-errors';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { isIsoDate, isoDate, todayIst } from '../common/dates';
 import { pricingRules, SETTING_PRICING, type PricingRules } from './catalog';
 import { codeNumber, normaliseRegistration, vehicleCode } from './vehicle-rules';
@@ -33,7 +34,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Vehicles');
   private timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
 
   /** Give older cars a fleet code, then keep statuses right as days pass (a booking's pickup day arriving). */
   async onModuleInit() {
@@ -61,7 +65,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       : open.some((b) => b.status === 'Confirmed' && String(b.pickupDate) <= today && String(b.returnDate) >= today)
         ? 'RESERVED'
         : 'AVAILABLE';
-    if (status !== v.status) await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { status } });
+    if (status !== v.status) {
+      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { status } });
+      this.realtime?.notifyAll('vehicles');
+    }
   }
 
   async refreshAllStatuses() {

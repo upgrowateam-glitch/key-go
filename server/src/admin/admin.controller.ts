@@ -12,6 +12,8 @@ import { encrypt } from '../common/crypto';
 import { IdentityService } from '../identity/identity.service';
 import { checkName, StoreService } from '../domain/store.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 
 /** Throws unless the caller's role may view or change the area (see auth/permissions.ts). */
 function ensure(me: AuthPayload, area: Area, access: Exclude<Access, 'none'>) {
@@ -56,6 +58,8 @@ export class AdminController {
     private readonly bookings: BookingsService,
     private readonly identity: IdentityService,
     private readonly audit: AuditService,
+    private readonly whatsapp: WhatsAppService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   /** Identity documents of one customer (or all customers), for the customer views. */
@@ -173,15 +177,28 @@ export class AdminController {
 
   @Put('customers/:id/password')
   @StaffOnly('Owner', 'Admin', 'Manager')
-  @ApiOperation({ summary: 'Set a new password for a customer who forgot theirs; signs them out on every device' })
-  async resetCustomerPassword(@Param('id') id: string, @Body() body: { password?: unknown }) {
+  @ApiOperation({ summary: 'Set a new password for a customer who forgot theirs; signs them out on every device and optionally sends a WhatsApp reminder' })
+  async resetCustomerPassword(@Param('id') id: string, @Body() body: { password?: unknown; sendWhatsApp?: unknown }) {
     const password = typeof body?.password === 'string' ? body.password : '';
     if (password.length < 8) throw new BadRequestException('Use at least 8 characters for the new password.');
-    const c = await this.prisma.customer.findUnique({ where: { id }, select: { id: true, email: true } });
+    const c = await this.prisma.customer.findUnique({
+      where: { id },
+      select: { id: true, email: true, phone: true, firstName: true, lastName: true },
+    });
     if (!c) throw new NotFoundException('Customer not found.');
     if (!c.email) throw new BadRequestException('This customer has no email address, so they cannot sign in to the app. Add an email first.');
     await this.prisma.customer.update({ where: { id }, data: { passwordHash: await hash(password, 10), tokenVersion: { increment: 1 }, failedLogins: 0, lockedUntil: null } });
-    return { ok: true };
+    this.realtime.disconnectSubject('customer', id);
+    if (body?.sendWhatsApp !== true) return { ok: true };
+    if (!c.phone) return { ok: true, whatsappSent: false, whatsappError: 'This customer has no phone number on file.' };
+    const name = `${c.firstName} ${c.lastName}`.trim() || 'Customer';
+    const text = `Dear ${name},\n\nYour new KeyGo app password has been created.\n\nNew password: ${password}\n\nPlease sign in with ${c.email} and this new password, then change it anytime under Profile → Privacy & Security.`;
+    try {
+      const r = await this.whatsapp.sendText(c.phone, text);
+      return { ok: true, whatsappSent: true, whatsappTo: r.to };
+    } catch (e) {
+      return { ok: true, whatsappSent: false, whatsappError: (e as Error).message };
+    }
   }
 
   // ---------------------------------------------------------------- records (agreements, inspections, finance, ...)

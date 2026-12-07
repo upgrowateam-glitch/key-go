@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import type { Json } from './mappers';
 
 const NAME = /^[A-Za-z0-9._-]{1,80}$/;
@@ -13,7 +14,10 @@ export function checkName(kind: string, name: string) {
 /** JSON records (app_records) and settings documents (app_settings) shared by the admin and customer APIs. */
 @Injectable()
 export class StoreService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
 
   // ---------------------------------------------------------------- records
 
@@ -83,6 +87,9 @@ export class StoreService {
   async notify(input: { title: string; message: string; type: string; customerId?: string }) {
     const id = `NTF-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1000)}`;
     const time = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    return this.put('notifications', id, { ...input, time, unread: true });
+    const saved = await this.put('notifications', id, { ...input, time, unread: true });
+    if (input.customerId) this.realtime?.notifyCustomer(input.customerId, 'notifications');
+    else this.realtime?.notifyStaff('notifications');
+    return saved;
   }
 }

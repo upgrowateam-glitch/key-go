@@ -6,6 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { RENEWED_TOKEN_HEADER } from './auth/auth.guard';
 import { HttpExceptionFilter } from './common/http-exception.filter';
+import { RealtimeService } from './realtime/realtime.service';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -42,6 +43,7 @@ async function bootstrap() {
   const port = Number(config.get('PORT') ?? 4000);
   // On the VPS this is 127.0.0.1, so only Traefik on the same machine can reach the API.
   const host = config.get<string>('HOST') ?? '0.0.0.0';
+  app.get(RealtimeService).attach(app.getHttpServer());
   await app.listen(port, host);
   console.log(`KeyGo API listening on http://${host}:${port}${docsOn ? ' (docs at /docs)' : ''}`);
 }

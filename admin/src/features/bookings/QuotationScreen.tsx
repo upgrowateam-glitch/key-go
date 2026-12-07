@@ -12,20 +12,10 @@ import { companyStore } from '../../services/settings';
 import { useThemeColors } from '../../theme';
 import { WithStore } from '../notifications/listControls';
 
-/** Only the document is printed (the portal's menus and these buttons are hidden). */
-const PRINT_CSS = `@media print {
-  body * { visibility: hidden !important; }
-  #keygo-quotation, #keygo-quotation * { visibility: visible !important; }
-  #keygo-quotation { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: 0 !important; }
-  @page { margin: 14mm; }
-}`;
-
-const when = (iso?: string) =>
-  iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
-
 /**
  * A booking's quotation (or, once confirmed, its booking confirmation) as a clean page to print, save as PDF or
- * send by WhatsApp. Route: /bookings/<id>/quotation.
+ * send by WhatsApp. Route: /bookings/<id>/quotation. Global `@media print` rules in globals.css isolate
+ * `#keygo-print-doc` so it fills the printable A4 page at (0, 0) without sidebar offset or clipping.
  */
 export default function QuotationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -33,6 +23,8 @@ export default function QuotationScreen() {
   const colors = useThemeColors();
   const { bookings, vehicles, customers, sendQuote, renewQuote } = useApp();
   const [sending, setSending] = useState(false);
+  const when = (iso?: string) =>
+    iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const b = bookings.find((x) => x.id === id);
   if (!b) {
     return <EmptyState title="Booking not found" message={`There is no booking ${id ?? ''}.`} action={<Button label="Back to bookings" onPress={() => router.push('/bookings' as any)} />} />;
@@ -45,7 +37,6 @@ export default function QuotationScreen() {
 
   return (
     <ScrollView contentContainerStyle={{ padding: 16, alignItems: 'center' }}>
-      <style>{PRINT_CSS}</style>
       <View style={{ width: '100%', maxWidth: 820, flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
         <Button label="Back" variant="ghost" icon={(c) => <ArrowLeft size={14} color={c} />} onPress={() => router.back()} />
         <View style={{ flex: 1 }} />
@@ -69,18 +60,18 @@ export default function QuotationScreen() {
       <WithStore store={companyStore}>
         {(company) => (
           <View
-            nativeID="keygo-quotation"
+            nativeID="keygo-print-doc"
             style={{ width: '100%', maxWidth: 820, backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, borderColor: colors.line, padding: 32, gap: 22 }}>
             {/* header */}
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-              <View style={{ gap: 6, maxWidth: 380 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+              <View style={{ flex: 1, minWidth: 220, maxWidth: 380, gap: 6 }}>
                 <KeyGoLogo size={34} showText textColor="#0B3A2C" accentColor="#E0A100" />
                 <Text style={doc.small}>{company.legalName || company.name}</Text>
                 {company.address ? <Text style={doc.small}>{company.address}</Text> : null}
                 <Text style={doc.small}>{[company.phone, company.email].filter(Boolean).join(' · ')}</Text>
                 {company.gstin ? <Text style={doc.small}>GSTIN {company.gstin}</Text> : null}
               </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+              <View style={{ alignItems: 'flex-end', flexShrink: 0, gap: 4 }}>
                 <Text style={doc.title}>{isQuote ? 'Rental quotation' : 'Booking confirmation'}</Text>
                 <Text style={doc.idText}>{b.id}</Text>
                 <Text style={doc.small}>Date: {formatDate(b.createdAt)}</Text>
@@ -172,8 +163,8 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
         borderTopColor: '#E3E7E4',
         backgroundColor: strong ? '#F1F6F2' : '#FFFFFF',
       }}>
-      <Text style={strong ? doc.strong : doc.body}>{label}</Text>
-      <Text style={strong ? [doc.strong, { fontSize: 16 }] : doc.body}>{value}</Text>
+      <Text style={[strong ? doc.strong : doc.body, { flex: 1, minWidth: 0 }]}>{label}</Text>
+      <Text style={[strong ? [doc.strong, { fontSize: 16 }] : doc.body, { flexShrink: 0, textAlign: 'right' }]}>{value}</Text>
     </View>
   );
 }

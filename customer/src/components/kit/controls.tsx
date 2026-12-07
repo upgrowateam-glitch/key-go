@@ -1,5 +1,6 @@
 import React, { ReactNode } from 'react';
 import {
+  KeyboardAvoidingView,
   KeyboardTypeOptions,
   Modal,
   Platform,
@@ -15,7 +16,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { X } from 'lucide-react-native';
+import { Eye, EyeOff, X } from 'lucide-react-native';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 
@@ -291,9 +292,11 @@ export function Field({
 }: FieldProps) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
+  const [shown, setShown] = React.useState(false);
   const formSubmit = useFormSubmit();
   const submitHandler = onSubmitEditing ?? (!multiline ? formSubmit : undefined);
   const multilineSubmit = multiline ? (onSubmitEditing ?? formSubmit) : undefined;
+  const showEye = !!secureTextEntry && !right;
   return (
     <View style={[{ marginBottom: 14 }, style]}>
       <Text style={styles.label}>
@@ -311,7 +314,11 @@ export function Field({
         <TextInput
           ref={inputRef}
           accessibilityLabel={label}
-          style={[styles.input, multiline && { minHeight: 72, textAlignVertical: 'top' }]}
+          style={[
+            styles.input,
+            multiline && { minHeight: 72, textAlignVertical: 'top' },
+            Platform.OS === 'web' && ({ outlineStyle: 'none' } as never),
+          ]}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
@@ -319,7 +326,9 @@ export function Field({
           keyboardType={keyboardType}
           multiline={multiline}
           editable={editable}
-          secureTextEntry={secureTextEntry}
+          secureTextEntry={secureTextEntry && !shown}
+          autoCapitalize={secureTextEntry || keyboardType === 'email-address' ? 'none' : undefined}
+          autoCorrect={secureTextEntry ? false : undefined}
           returnKeyType={returnKeyType ?? (submitHandler ? 'done' : undefined)}
           onSubmitEditing={submitHandler}
           onKeyPress={
@@ -334,7 +343,16 @@ export function Field({
               : undefined
           }
         />
-        {right}
+        {right ??
+          (showEye ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={shown ? 'Hide password' : 'Show password'}
+              onPress={() => setShown((s) => !s)}
+              hitSlop={8}>
+              {shown ? <EyeOff size={17} color={colors.muted} /> : <Eye size={17} color={colors.muted} />}
+            </Pressable>
+          ) : null)}
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
@@ -559,6 +577,10 @@ export function FormSheet({
   });
   return (
     <Modal visible={visible} transparent animationType={isPhone ? 'slide' : 'fade'} onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'web' ? undefined : 'padding'}
+        enabled={Platform.OS !== 'web'}>
       <Pressable style={[styles.sheetBackdrop, !isPhone && { justifyContent: 'center' }]} onPress={onClose}>
         <Pressable
           ref={sheetRef}
@@ -581,6 +603,7 @@ export function FormSheet({
           {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

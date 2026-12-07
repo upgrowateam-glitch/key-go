@@ -1,9 +1,9 @@
 'use client';
 
 import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ImageBackground, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ImageBackground, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { CircleAlert, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react-native';
+import { CircleAlert, LockKeyhole, ShieldCheck } from 'lucide-react-native';
 import { Button, Field, FormScope } from '../../components/kit';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
 import { useStaffSession } from '../../components/portal/PortalShell';
@@ -25,7 +25,6 @@ function InviteCard() {
   const [loadError, setLoadError] = useState('');
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
-  const [show, setShow] = useState(false);
   const [tried, setTried] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,12 +56,6 @@ function InviteCard() {
     }
   };
 
-  const eye = (
-    <Pressable accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'} onPress={() => setShow((s) => !s)} hitSlop={8}>
-      {show ? <EyeOff size={17} color={colors.muted} /> : <Eye size={17} color={colors.muted} />}
-    </Pressable>
-  );
-
   return (
     <View style={[styles.card, { width: Math.min(420, width - 32) }]}>
       <View style={styles.cardHeader}>
@@ -92,11 +85,10 @@ function InviteCard() {
             <Field
               label="New password"
               required
-              secureTextEntry={!show}
+              secureTextEntry
               value={password}
               onChangeText={setPassword}
               left={<LockKeyhole size={15} color={colors.muted} />}
-              right={eye}
               error={tried ? passwordError : undefined}
               hint="At least 8 characters."
               returnKeyType={again ? 'done' : 'next'}
@@ -105,7 +97,7 @@ function InviteCard() {
                 else void submit();
               }}
             />
-            <Field inputRef={againRef} label="New password again" required secureTextEntry={!show} value={again} onChangeText={setAgain} left={<LockKeyhole size={15} color={colors.muted} />} error={tried ? againError : undefined} />
+            <Field inputRef={againRef} label="New password again" required secureTextEntry value={again} onChangeText={setAgain} left={<LockKeyhole size={15} color={colors.muted} />} error={tried ? againError : undefined} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <Button label={busy ? 'Setting up…' : 'Set password and sign in'} size="lg" fullWidth disabled={busy} icon={(c) => <ShieldCheck size={17} color={c} />} onPress={submit} />
             <Text style={[styles.subtitle, { marginTop: 12, marginBottom: 0 }]}>This link works once. Keep your password private.</Text>

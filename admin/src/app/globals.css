@@ -22,3 +22,61 @@ textarea:focus,
 textarea:focus-visible {
   outline: none;
 }
+
+@page {
+  size: A4;
+  margin: 14mm;
+}
+
+/* Collapse the portal chrome & scroll containers cleanly during PDF/Print so #keygo-print-doc
+   starts at (0, 0), spans full page width, and paginates without bottom clipping. */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body *:not(:has(#keygo-print-doc)):not(#keygo-print-doc):not(#keygo-print-doc *) {
+    display: none !important;
+  }
+
+  body *:has(#keygo-print-doc) {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    transform: none !important;
+    inset: auto !important;
+  }
+
+  #keygo-print-doc {
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+}

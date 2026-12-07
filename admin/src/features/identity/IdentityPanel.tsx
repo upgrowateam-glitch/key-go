@@ -33,7 +33,9 @@ export function IdentityPanel({ ownerType, ownerId, ownerName, slots, state, onC
   const [reason, setReason] = useState('');
   const [removing, setRemoving] = useState<IdentityDoc | null>(null);
   const [phone, setPhone] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(0);
   const { data, error } = state;
+  const gridCols = panelWidth > 0 ? Math.max(1, Math.min(3, Math.floor((panelWidth + 12) / 260))) : cols(1, 2, 3);
 
   const changed = async () => {
     await state.reload();
@@ -94,20 +96,20 @@ export function IdentityPanel({ ownerType, ownerId, ownerName, slots, state, onC
   if (!data) return <Card><ActivityIndicator color={colors.primary} /></Card>;
 
   return (
-    <View>
+    <View onLayout={(e) => setPanelWidth(e.nativeEvent.layout.width)}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
         <Text style={{ color: colors.muted, fontSize: 12, flex: 1, minWidth: 220 }}>
           Files are encrypted on the server. {data.canOpen ? 'Opening a document is recorded with your name.' : 'Only Owner, Admin and Manager can open documents; you can add them and see their status.'}
         </Text>
         {data.canUpload ? <Button label="Phone (QR)" size="sm" variant="outline" icon={(c) => <Smartphone size={14} color={c} />} onPress={() => setPhone(true)} /> : null}
       </View>
-      <Grid cols={cols(1, 2, 3)} gap={12}>
+      <Grid cols={gridCols} gap={12}>
         {slots.map((slot) => {
           const doc = data.documents.find((d) => d.kind === slot.kind);
           return (
             <Card key={slot.kind} style={{ gap: 8 }}>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: colors.txt, fontSize: 14, fontWeight: '800' }}>{slot.label}</Text>
                   <Text style={{ color: colors.muted, fontSize: 11.5, marginTop: 2 }}>{slot.hint}</Text>
                 </View>

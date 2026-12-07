@@ -7,6 +7,7 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || 'https://keygo-api.upgrowa.cloud').replace(/\/$/, '');
 
 const TOKEN_KEY = 'keygo.admin.token.v1';
+const tokenListeners = new Set<() => void>();
 
 export class ApiError extends Error {
   constructor(
@@ -32,6 +33,14 @@ export function storeToken(token: string | null) {
   } catch {
     // Storage can be blocked; the session then lasts until the tab closes
   }
+  tokenListeners.forEach((l) => l());
+}
+
+export function subscribeToken(fn: () => void) {
+  tokenListeners.add(fn);
+  return () => {
+    tokenListeners.delete(fn);
+  };
 }
 
 /** Called when the server rejects the token, so the portal can return to the login page. */

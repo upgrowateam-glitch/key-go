@@ -1,9 +1,9 @@
 import { useRouter } from '@/shims/expo-router';
-import { KeyRound, Pencil, Star, UserRound, Users } from 'lucide-react-native';
+import { Copy, KeyRound, MessageCircle, Pencil, Star, UserRound, Users } from 'lucide-react-native';
 import { useRouter as useNextRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
-import { Avatar, Badge, Button, Card, Divider, EmptyState, Field, FormSheet, KeyValueGrid, PageHeader, PageTabs, Screen, SplitView, StatusBadge } from '../../components/kit';
+import { Linking, Text, View } from 'react-native';
+import { Avatar, Badge, Button, Card, Divider, EmptyState, Field, FormSheet, KeyValueGrid, PageHeader, PageTabs, Screen, SplitView, StatusBadge, ToggleRow } from '../../components/kit';
 import { useStaffSession } from '../../components/portal/PortalShell';
 import { api } from '../../lib/api';
 import { ResourceState } from '../../components/portal/ResourceState';
@@ -84,6 +84,7 @@ function Profile({ id }: { id: string }) {
   // Matches the server: Owners (Super Admin), Admins and Managers reset customer app passwords
   const canResetPassword = !!session && ['Owner', 'Admin', 'Manager'].includes(session.role);
   const [resetting, setResetting] = useState(false);
+  const [shareReminder, setShareReminder] = useState<{ password: string; note?: string } | null>(null);
   const customer = customers.find((c) => c.id === id);
   const activity = useResource(() => loadCustomerActivity(id));
   const [editing, setEditing] = useState(false);
@@ -162,18 +163,45 @@ function Profile({ id }: { id: string }) {
       {resetting ? (
         <ResetPasswordSheet
           name={customer.name}
+          phone={customer.phone}
           onClose={() => setResetting(false)}
-          onSave={async (password) => {
+          onSave={async (password, sendWhatsApp) => {
             try {
-              await api(`/admin/customers/${encodeURIComponent(id)}/password`, { method: 'PUT', body: { password } });
-              logCustomerActivity(id, [{ action: 'App password reset by staff (signed out on all devices)' }]);
+              const res = await api<{ ok: boolean; whatsappSent?: boolean; whatsappTo?: string; whatsappError?: string }>(
+                `/admin/customers/${encodeURIComponent(id)}/password`,
+                { method: 'PUT', body: { password, sendWhatsApp } }
+              );
+              logCustomerActivity(id, [
+                {
+                  action: res.whatsappSent
+                    ? `App password reset by staff and sent on WhatsApp to ${res.whatsappTo ?? customer.phone} (signed out on all devices)`
+                    : 'App password reset by staff (signed out on all devices)',
+                },
+              ]);
               refreshActivity();
-              showToast(`New app password set for ${customer.name}. Share it with them privately.`);
               setResetting(false);
+              if (res.whatsappSent) {
+                showToast(`New app password set for ${customer.name} and sent on WhatsApp to ${res.whatsappTo ?? customer.phone}.`);
+              } else if (sendWhatsApp) {
+                showToast(`New app password set for ${customer.name}. Send the WhatsApp reminder below.`);
+                setShareReminder({ password, note: res.whatsappError });
+              } else {
+                showToast(`New app password set for ${customer.name}. Share it with them privately.`);
+              }
             } catch (e) {
               showToast((e as Error).message);
             }
           }}
+        />
+      ) : null}
+      {shareReminder ? (
+        <PasswordReminderSheet
+          name={customer.name}
+          email={customer.email}
+          phone={customer.phone}
+          password={shareReminder.password}
+          note={shareReminder.note}
+          onClose={() => setShareReminder(null)}
         />
       ) : null}
     </Screen>
@@ -191,14 +219,40 @@ export default function CustomerProfile() {
   );
 }
 
-/** Staff set a new app password for a customer who forgot theirs (no email or SMS reset yet). */
-function ResetPasswordSheet({ name, onClose, onSave }: { name: string; onClose: () => void; onSave: (password: string) => void }) {
+const waDigits = (phone?: string) => {
+  const d = (phone ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  return d.length === 10 ? `91${d}` : d;
+};
+
+const passwordReminderMessage = (name: string, email: string, password: string) =>
+  `Dear ${name},\n\nYour new KeyGo app password has been created.\n\nNew password: ${password}\n\nPlease sign in with ${email} and this new password, then change it anytime under Profile → Privacy & Security.`;
+
+/** Staff set a new app password for a customer who forgot theirs, with optional WhatsApp reminder. */
+function ResetPasswordSheet({
+  name,
+  phone,
+  onClose,
+  onSave,
+}: {
+  name: string;
+  phone?: string;
+  onClose: () => void;
+  onSave: (password: string, sendWhatsApp: boolean) => Promise<void>;
+}) {
   const [password, setPassword] = useState('');
+  const [sendWhatsApp, setSendWhatsApp] = useState(Boolean(phone?.trim()));
   const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
   const error = password.length < 8 ? 'Use at least 8 characters' : undefined;
-  const submit = () => {
+  const submit = async () => {
     setTouched(true);
-    if (!error) onSave(password);
+    if (error || busy) return;
+    setBusy(true);
+    try {
+      await onSave(password, sendWhatsApp);
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <FormSheet
@@ -206,10 +260,11 @@ function ResetPasswordSheet({ name, onClose, onSave }: { name: string; onClose: 
       title={`Reset app password: ${name}`}
       onClose={onClose}
       onSubmit={submit}
+      submitDisabled={busy}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label="Set password" onPress={submit} />
+          <Button label={busy ? 'Saving…' : sendWhatsApp ? 'Set & send on WhatsApp' : 'Set password'} disabled={busy} onPress={submit} />
         </>
       }>
       <Field
@@ -219,8 +274,64 @@ function ResetPasswordSheet({ name, onClose, onSave }: { name: string; onClose: 
         value={password}
         onChangeText={setPassword}
         error={touched ? error : undefined}
-        hint="Check the customer's identity first. Share the password privately; they can change it in the app under Profile → Privacy & Security."
+        hint="Check the customer's identity first. They can change it later in the app under Profile → Privacy & Security."
       />
+      <ToggleRow
+        label="Send new password reminder on WhatsApp"
+        description={
+          phone?.trim()
+            ? `Sends "Dear ${name}, your new KeyGo app password has been created…" to ${phone}.`
+            : 'No phone number on file — enable to get the ready-made WhatsApp message to send yourself.'
+        }
+        value={sendWhatsApp}
+        onValueChange={setSendWhatsApp}
+      />
+    </FormSheet>
+  );
+}
+
+/** Shown after resetting a forgotten password when staff need to send the WhatsApp reminder manually. */
+function PasswordReminderSheet({
+  name,
+  email,
+  phone,
+  password,
+  note,
+  onClose,
+}: {
+  name: string;
+  email: string;
+  phone?: string;
+  password: string;
+  note?: string;
+  onClose: () => void;
+}) {
+  const colors = useThemeColors();
+  const [copied, setCopied] = useState(false);
+  const message = passwordReminderMessage(name, email, password);
+  const digits = waDigits(phone);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <FormSheet visible title={`WhatsApp reminder for ${name}`} onClose={onClose} onSubmit={onClose} footer={<Button label="Done" onPress={onClose} />}>
+      {note ? <Text style={{ color: colors.danger, fontSize: 13, marginBottom: 10 }}>Not sent automatically: {note}</Text> : null}
+      <Field label="WhatsApp message" value={message} multiline editable={false} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <Button
+          label="Send via WhatsApp"
+          icon={(c) => <MessageCircle size={15} color={c} />}
+          onPress={() => Linking.openURL(`https://wa.me/${digits}?text=${encodeURIComponent(message)}`)}
+        />
+        <Button label={copied ? 'Copied' : 'Copy message'} variant="outline" icon={(c) => <Copy size={15} color={c} />} onPress={copy} />
+      </View>
     </FormSheet>
   );
 }

@@ -7,6 +7,7 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { api } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useResource } from '../../services/mockClient';
+import { useAdminToken, useRealtimeSync } from '../../services/realtime';
 import type { StaffSession } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { BookingStatus } from '../../types';
@@ -48,6 +49,10 @@ const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN'
 /** What a Driver sees after signing in: duty punch and the trips assigned to them. */
 export function DriverHome({ session, notify }: { session: StaffSession; notify: (message: string) => void }) {
   const page = useResource(loadDriverPage);
+  const token = useAdminToken();
+  useRealtimeSync(token, () => {
+    void loadDriverPage().then(page.setData, () => undefined);
+  });
   if (!page.data) {
     return (
       <Screen>

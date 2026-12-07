@@ -170,7 +170,16 @@ export default function DriversTab() {
     </Section>
   );
 
-  const detail = selected ? <DriverDetail key={selected.id} driver={selected} onAssign={() => setAssignFor(selected.id)} onDeleted={() => setSelectedId(null)} /> : null;
+  const detail = selected ? (
+    <DriverDetail key={selected.id} driver={selected} showDocuments={!isDesktop} onAssign={() => setAssignFor(selected.id)} onDeleted={() => setSelectedId(null)} />
+  ) : null;
+
+  const mainColumn = (
+    <View>
+      {list}
+      {isDesktop && selected ? <DriverDocumentsSection key={selected.id} driver={selected} /> : null}
+    </View>
+  );
 
   return (
     <View>
@@ -181,7 +190,7 @@ export default function DriversTab() {
         <StatTile label="Monthly payroll" value={formatINRCompact(kpis.payroll)} hint={`+ ${formatINRCompact(kpis.commission)} commission (estimate)`} emphasis icon={(c) => <IndianRupee size={16} color={c} />} />
       </Grid>
 
-      {isDesktop ? <SplitView main={list} side={<View style={{ marginTop: 24 }}>{detail}</View>} sideWidth={400} /> : list}
+      {isDesktop ? <SplitView main={mainColumn} side={<View style={{ marginTop: 24 }}>{detail}</View>} sideWidth={400} /> : list}
 
       <FormSheet visible={!isDesktop && !!selectedId && !assignFor} title={selected ? selected.name : 'Driver'} onClose={() => setSelectedId(null)}>
         {detail}
@@ -227,7 +236,27 @@ function DriverCard({ driver: d, today, onPress }: { driver: Driver; today: stri
   );
 }
 
-function DriverDetail({ driver: d, onAssign, onDeleted }: { driver: Driver; onAssign: () => void; onDeleted: () => void }) {
+function DriverDocumentsSection({ driver: d }: { driver: Driver }) {
+  const docs = useIdentity('driver', d.id);
+  return (
+    <Section title={`${d.name} · Documents`} subtitle="Driver photo, driving licence, ID and police verification">
+      <IdentityPanel ownerType="driver" ownerId={d.id} ownerName={d.name} slots={DRIVER_SLOTS} state={docs} onChanged={() => undefined} />
+    </Section>
+  );
+}
+
+function DriverDocumentsInline({ driver: d }: { driver: Driver }) {
+  const styles = useThemedStyles(makeStyles);
+  const docs = useIdentity('driver', d.id);
+  return (
+    <View>
+      <Text style={[styles.cardTitle, { marginBottom: 8 }]}>Documents</Text>
+      <IdentityPanel ownerType="driver" ownerId={d.id} ownerName={d.name} slots={DRIVER_SLOTS} state={docs} onChanged={() => undefined} />
+    </View>
+  );
+}
+
+function DriverDetail({ driver: d, showDocuments = true, onAssign, onDeleted }: { driver: Driver; showDocuments?: boolean; onAssign: () => void; onDeleted: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
@@ -241,7 +270,6 @@ function DriverDetail({ driver: d, onAssign, onDeleted }: { driver: Driver; onAs
 
   const pct = Number(pctText);
   const pctError = pctText.trim() === '' || Number.isNaN(pct) ? 'Enter a number' : pct < 0 || pct > 100 ? 'Must be between 0 and 100' : undefined;
-  const docs = useIdentity('driver', d.id);
   const now = availability(d, bookings, today);
   const month = today.slice(0, 7);
   const tripsThisMonth = bookings.filter((b) => b.driverId === d.id && b.status === 'Completed' && (b.completedAt ?? b.returnDate).slice(0, 7) === month);
@@ -327,10 +355,7 @@ function DriverDetail({ driver: d, onAssign, onDeleted }: { driver: Driver; onAs
 
       <DriverLeaveCard driver={d} />
 
-      <View>
-        <Text style={[styles.cardTitle, { marginBottom: 8 }]}>Documents</Text>
-        <IdentityPanel ownerType="driver" ownerId={d.id} ownerName={d.name} slots={DRIVER_SLOTS} state={docs} onChanged={() => undefined} />
-      </View>
+      {showDocuments ? <DriverDocumentsInline driver={d} /> : null}
 
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

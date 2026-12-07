@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, Image, StyleSheet } from 'react-native';
+import { Platform, View, Text, ScrollView, TouchableOpacity, TextInput, Image, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   Search,
@@ -294,7 +294,7 @@ export default function HomeScreen() {
             </View>
             <TextInput
               accessibilityLabel="Search cars"
-              style={styles.searchInput}
+              style={[styles.searchInput, Platform.OS === 'web' && ({ outlineStyle: 'none' } as never)]}
               value={searchQuery}
               onChangeText={setSearchQuery}
               placeholder="Search car, brand or type"

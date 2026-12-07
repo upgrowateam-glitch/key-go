@@ -167,7 +167,6 @@ export function ReportFrame({ name, csv, children }: { name: string; csv: () => 
   const colors = useThemeColors();
   const styles = useThemedStyles(makeReportStyles);
   const { cols, isPhone } = useResponsive();
-  const { showToast } = useApp();
   const r = useReports();
 
   if (!r.ready) return <ResourceState loading={!r.error} error={r.error} onRetry={r.reload} />;
@@ -209,10 +208,11 @@ export function ReportFrame({ name, csv, children }: { name: string; csv: () => 
             {r.category !== 'All' ? ` · ${r.category} vehicles only (fleet-wide costs such as salaries are excluded)` : ''}
           </Text>
           <Button label="CSV" variant="outline" size="sm" icon={(c) => <FileSpreadsheet size={16} color={c} />} onPress={() => downloadCsv(csv())} accessibilityHint={`Download the ${name} report as a CSV file`} />
-          <Button label="PDF (simulated)" variant="outline" size="sm" icon={(c) => <FileDown size={16} color={c} />} onPress={() => showToast(`${name} report PDF is simulated, no file was created. Use CSV for a real download.`)} />
+          <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <FileDown size={16} color={c} />} onPress={() => window.print()} />
         </View>
       </Card>
 
+      <View nativeID="keygo-print-doc">
       <Grid cols={cols(2, 4, 4)} style={{ marginTop: 16 }}>
         <StatTile label="Income" value={formatINRCompact(totalIn)} hint="Rentals + fines" tone="success" icon={(c) => <TrendingUp size={16} color={c} />} />
         <StatTile label="Expenses" value={formatINRCompact(totalOut)} hint="All cost categories" tone="warm" icon={(c) => <TrendingDown size={16} color={c} />} />
@@ -239,6 +239,7 @@ export function ReportFrame({ name, csv, children }: { name: string; csv: () => 
       </Card>
 
       {children}
+      </View>
     </View>
   );
 }

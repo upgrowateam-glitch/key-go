@@ -83,10 +83,15 @@ export default function AgreementScreen() {
     router.replace(`/bookings/${encodeURIComponent(booking.id)}` as any);
   };
 
+  const downloadPdf = () => {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
+    else showToast('PDF download is available on web.');
+  };
+
   const pdfActions = (
     <>
       <Button label="Preview PDF" variant="outline" icon={(c) => <FileText size={15} color={c} />} onPress={() => setPreview(true)} />
-      <Button label="Download PDF" variant="outline" icon={(c) => <Download size={15} color={c} />} onPress={() => showToast('PDF download is simulated in the UI phase')} />
+      <Button label="Download PDF" variant="outline" icon={(c) => <Download size={15} color={c} />} onPress={downloadPdf} />
     </>
   );
 
@@ -192,14 +197,13 @@ export default function AgreementScreen() {
         }
         side={
           <Section title="Agreement preview" style={{ marginTop: 16 }}>
-            <AgreementDocument booking={booking} doc={doc} />
+            <AgreementDocument booking={booking} doc={doc} printable={!preview} />
           </Section>
         }
       />
 
-      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} onSubmit={() => showToast('PDF download is simulated in the UI phase')} footer={<Button label="Download PDF" onPress={() => showToast('PDF download is simulated in the UI phase')} />}>
-        <AgreementDocument booking={booking} doc={doc} />
-        <SimulatedNote>PDF generation will be provided by the backend.</SimulatedNote>
+      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} onSubmit={downloadPdf} footer={<Button label="Download PDF" onPress={downloadPdf} />}>
+        <AgreementDocument booking={booking} doc={doc} printable />
       </FormSheet>
     </Screen>
   );
@@ -214,14 +218,13 @@ export interface DocData {
   signedDate?: string;
 }
 
-/** Paper-style contract preview. */
-export function AgreementDocument({ booking, doc }: { booking: Booking; doc: DocData }) {
-  const colors = useThemeColors();
+/** Paper-style contract preview (fixed paper ink colours so dark mode still prints cleanly). */
+export function AgreementDocument({ booking, doc, printable }: { booking: Booking; doc: DocData; printable?: boolean }) {
   const styles = useThemedStyles(makeStyles);
   return (
-    <View style={styles.paper}>
-      <View style={[styles.paperHead, { borderBottomColor: colors.primary }]}>
-        <Text style={[styles.paperBrand, { color: colors.primaryText }]}>KeyGo Car Rentals</Text>
+    <View nativeID={printable ? 'keygo-print-doc' : undefined} style={styles.paper}>
+      <View style={[styles.paperHead, { borderBottomColor: '#0B3A2C' }]}>
+        <Text style={[styles.paperBrand, { color: '#0B3A2C' }]}>KeyGo Car Rentals</Text>
         <Text style={styles.paperTitle}>Vehicle Rental Agreement</Text>
         <Text style={styles.docKey}>Booking {booking.id} · {formatDate(doc.signedDate ?? booking.createdAt)}</Text>
       </View>
@@ -241,7 +244,7 @@ export function AgreementDocument({ booking, doc }: { booking: Booking; doc: Doc
       <View style={styles.sigBox}>
         {doc.signature ? (
           <Svg width="100%" height={70} viewBox="0 0 520 160" preserveAspectRatio="xMinYMid meet">
-            <Path d={doc.signature} stroke={colors.txt} strokeWidth={3} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            <Path d={doc.signature} stroke="#1F2421" strokeWidth={3} fill="none" strokeLinecap="round" strokeLinejoin="round" />
           </Svg>
         ) : (
           <Text style={[styles.docKey, { paddingVertical: 24, textAlign: 'center' }]}>{doc.signedDate ? `${doc.signer} (digitally signed)` : 'Awaiting signature'}</Text>
@@ -305,7 +308,7 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: '#FFFFFF',
       borderRadius: 6,
       borderWidth: 1,
-      borderColor: colors.lineStrong,
+      borderColor: '#E3E7E4',
       padding: 20,
       shadowColor: colors.shadow,
       shadowOpacity: 0.08,
@@ -325,13 +328,13 @@ const makeStyles = (colors: ThemeColors) =>
       textTransform: 'uppercase',
     },
     paperTitle: {
-      color: colors.txt,
+      color: '#1F2421',
       fontSize: 18,
       fontWeight: '800',
       marginVertical: 2,
     },
     paperSection: {
-      color: colors.txt,
+      color: '#1F2421',
       fontSize: 11,
       fontWeight: '800',
       letterSpacing: 0.8,
@@ -346,12 +349,12 @@ const makeStyles = (colors: ThemeColors) =>
       paddingVertical: 3,
     },
     docKey: {
-      color: colors.muted,
+      color: '#5B6560',
       fontSize: 12,
       flexShrink: 1,
     },
     docVal: {
-      color: colors.txt,
+      color: '#1F2421',
       fontSize: 12,
       fontWeight: '600',
       textAlign: 'right',
@@ -359,7 +362,7 @@ const makeStyles = (colors: ThemeColors) =>
     },
     sigBox: {
       borderBottomWidth: 1,
-      borderBottomColor: colors.lineStrong,
+      borderBottomColor: '#D0D7D2',
       marginBottom: 4,
     },
   });
