@@ -10,8 +10,8 @@ import { Badge, Tone } from './controls';
 
 /** Aspect ratio of every catalog photo (studio showroom shots, 2:1). Large photo frames use it too. */
 export const VEHICLE_PHOTO_ASPECT = 2;
-/** Studio floor/wall tone, shown behind a photo while it loads. */
-const STUDIO_GREY = '#E4E7E9';
+/** Studio floor/wall tone behind a photo. */
+const STUDIO_GREY = '#FFFFFF';
 
 /**
  * Catalog vehicle photo. All fleet photos share one studio showroom style and a 2:1 frame with space
@@ -56,7 +56,7 @@ export function VehiclePhoto({
       {/* Explicit 100% size: react-native-web otherwise applies the asset's pixel size to bundled images */}
       <Image
         source={source}
-        resizeMode="cover"
+        resizeMode="contain"
         style={photoStyles.fill}
         accessibilityLabel={accessibilityLabel}
         accessibilityIgnoresInvertColors

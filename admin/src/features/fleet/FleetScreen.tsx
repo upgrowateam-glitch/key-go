@@ -18,7 +18,6 @@ import {
     StatTile,
     StatusBadge,
     Tone,
-    VEHICLE_PHOTO_ASPECT,
     VehiclePhoto,
 } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
@@ -296,7 +295,7 @@ export default function FleetScreen() {
           filtered.length === 0 ? (
             <Card>{emptyNode}</Card>
           ) : (
-            <Grid cols={cols(1, 2, 3)} gap={16}>
+            <Grid cols={cols(1, 2, 4)} gap={12}>
               {paged.rows.map((v) => (
                 <VehicleCard
                   key={v.id}
@@ -326,8 +325,10 @@ function VehicleCard({ vehicle: v, category, today, onPress }: { vehicle: Vehicl
   const puc = v.status === 'Sold' ? null : expiryFlag(v.pucExpiry, today);
   return (
     <Card onPress={onPress} padded={false} style={styles.vehicleCard}>
-      <View style={styles.photoStage} accessibilityLabel={`${v.name}, ${v.vehicleNumber}, ${v.status}`}>
-        <VehiclePhoto source={v.imageAsset} style={{ width: '100%', aspectRatio: VEHICLE_PHOTO_ASPECT }} radius={0} />
+      <View style={[styles.photoStage, !v.imageAsset && { backgroundColor: colors.bg2 }]} accessibilityLabel={`${v.name}, ${v.vehicleNumber}, ${v.status}`}>
+        <View style={styles.photoBox}>
+          <VehiclePhoto source={v.imageAsset} style={{ width: '100%', height: '100%' }} radius={0} />
+        </View>
         <View style={styles.photoBadges}>
           <View style={styles.codePill}>
             <Text style={styles.codeText}>{v.code ?? v.id}</Text>
@@ -396,39 +397,50 @@ const makeStyles = (colors: ThemeColors) =>
     resultsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, flexWrap: 'wrap' },
     resultText: { color: colors.muted, fontSize: 12.5, fontWeight: '500' },
     vehicleCard: { overflow: 'hidden' },
-    photoStage: { position: 'relative', width: '100%', backgroundColor: colors.bg2, borderBottomWidth: 1, borderBottomColor: colors.line },
+    photoStage: {
+      position: 'relative',
+      width: '100%',
+      height: 128,
+      backgroundColor: '#FFFFFF',
+      borderBottomWidth: 1,
+      borderBottomColor: colors.line,
+      paddingTop: 28,
+      paddingHorizontal: 10,
+      paddingBottom: 6,
+    },
+    photoBox: { width: '100%', height: '100%' },
     photoBadges: {
       position: 'absolute',
-      top: 10,
-      left: 10,
-      right: 10,
+      top: 8,
+      left: 8,
+      right: 8,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 8,
+      gap: 6,
     },
     codePill: {
-      paddingHorizontal: 9,
-      paddingVertical: 4,
+      paddingHorizontal: 7,
+      paddingVertical: 2.5,
       borderRadius: 999,
-      backgroundColor: withAlpha(colors.card, 0.92),
+      backgroundColor: withAlpha(colors.card, 0.94),
       borderWidth: 1,
       borderColor: colors.line,
     },
-    codeText: { color: colors.txt, fontSize: 11, fontWeight: '700', letterSpacing: 0.3 },
-    cardBody: { padding: 16, gap: 12 },
-    titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
-    cardTitle: { color: colors.txt, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
-    rateValue: { fontSize: 15.5, fontWeight: '800', letterSpacing: -0.3 },
-    rateUnit: { color: colors.muted, fontSize: 11, marginTop: 1 },
+    codeText: { color: colors.txt, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.2 },
+    cardBody: { padding: 12, gap: 9 },
+    titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+    cardTitle: { color: colors.txt, fontSize: 14.5, fontWeight: '700', letterSpacing: -0.2 },
+    rateValue: { fontSize: 14, fontWeight: '800', letterSpacing: -0.2 },
+    rateUnit: { color: colors.muted, fontSize: 10.5, marginTop: 1 },
     cardMetrics: {
       flexDirection: 'row',
-      gap: 12,
-      paddingTop: 12,
+      gap: 8,
+      paddingTop: 9,
       borderTopWidth: 1,
       borderTopColor: colors.line,
     },
     metricCol: { flex: 1, minWidth: 0 },
-    metricLabel: { color: colors.muted, fontSize: 11, fontWeight: '600', marginBottom: 2 },
-    metricVal: { color: colors.txt, fontSize: 12.5, fontWeight: '700' },
+    metricLabel: { color: colors.muted, fontSize: 10.5, fontWeight: '600', marginBottom: 2 },
+    metricVal: { color: colors.txt, fontSize: 11.5, fontWeight: '700' },
   });
