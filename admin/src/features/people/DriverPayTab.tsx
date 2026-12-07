@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
-import { CheckCircle2, IndianRupee, Lock, MinusCircle, PlusCircle, RotateCcw, Wallet } from 'lucide-react-native';
+import { CheckCircle2, Download, IndianRupee, Lock, MinusCircle, PlusCircle, RotateCcw, Wallet } from 'lucide-react-native';
 import { Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, Section, StatTile, StatusBadge, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { canAccess } from '../../services/auth';
 import {
@@ -53,7 +54,7 @@ const shiftMonth = (m: string, by: number) => {
 export default function DriverPayTab() {
   const colors = useThemeColors();
   const { cols } = useResponsive();
-  const { today } = useApp();
+  const { today, showToast } = useApp();
   const { session } = useStaffSession();
   const canEdit = canAccess(session, 'people', 'edit');
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -130,7 +131,43 @@ export default function DriverPayTab() {
         <StatTile label="Advances given" value={formatINRCompact(totals.advances)} hint="Recovered from pay" tone="warning" icon={(c) => <MinusCircle size={16} color={c} />} />
         <StatTile label="Paid" value={formatINRCompact(totals.paid)} tone="success" icon={(c) => <CheckCircle2 size={16} color={c} />} />
       </Grid>
-      <Section title="Driver pay" subtitle="Payable = salary + commission + bonus − advances − deductions. Finalise a month to freeze it, then mark it paid.">
+      <Section
+        title="Driver pay"
+        subtitle="Payable = salary + commission + bonus − advances − deductions. Finalise a month to freeze it, then mark it paid."
+        action={
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            disabled={!rows?.length}
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() => {
+              if (!rows?.length) return;
+              downloadTablePdf({
+                filename: `keygo-driver-pay-${month}.pdf`,
+                title: `Driver salary & commission · ${monthLabel(month)}`,
+                subtitle: `${rows.length} drivers · Total payable ${formatINR(totals.payable)}`,
+                stats: [
+                  { label: 'Total payable', value: formatINR(totals.payable) },
+                  { label: 'Trip commission', value: formatINR(totals.commission) },
+                ],
+                headers: ['Driver', 'Salary', 'Commission', 'Bonus', 'Advances', 'Deductions', 'Payable', 'Status'],
+                rows: rows.map((r) => [
+                  `${r.name} (${r.trips.length} trips)`,
+                  formatINR(r.salary),
+                  formatINR(r.commission),
+                  r.bonuses ? formatINR(r.bonuses) : '—',
+                  r.advances ? `−${formatINR(r.advances)}` : '—',
+                  r.deductions ? `−${formatINR(r.deductions)}` : '—',
+                  formatINR(r.payable),
+                  r.status,
+                ]),
+                weights: [1.5, 0.9, 0.9, 0.75, 0.8, 0.8, 0.9, 0.85],
+              });
+              showToast('Driver pay PDF downloaded');
+            }}
+          />
+        }>
         {error ? <Text style={{ color: colors.danger }}>{error}</Text> : null}
         {!rows && !error ? <ActivityIndicator color={colors.primary} /> : null}
         {rows ? (
@@ -198,8 +235,17 @@ function PaySheet({ pay: p, canEdit, canReopen, onClose, onChanged }: { pay: Dri
     setPaying(false);
     run(async () => {
       await markDriverPaid(p.driverId, { month: p.month, method, reference: reference.trim() });
-      // Finance and Reports pick the salary up from the ledger
-      await addLedgerEntry({ date: today, category: 'Salary', direction: 'out', amount: Math.max(0, p.payable), reference: `${p.name} · driver pay ${p.month}${reference.trim() ? ` · ${reference.trim()}` : ''}` });
+      const net = Math.max(0, p.payable);
+      const commissionPart = Math.min(net, Math.max(0, p.commission));
+      const salaryPart = Math.max(0, net - commissionPart);
+      const refSuffix = reference.trim() ? ` · ${reference.trim()}` : '';
+      // Split Salary and Commission cleanly so Billing & P&L reflect both categories separately
+      if (salaryPart > 0) {
+        await addLedgerEntry({ date: today, category: 'Salary', direction: 'out', amount: salaryPart, reference: `${p.name} · salary ${p.month}${refSuffix}` });
+      }
+      if (commissionPart > 0) {
+        await addLedgerEntry({ date: today, category: 'Commission', direction: 'out', amount: commissionPart, reference: `${p.name} · commission ${p.month}${refSuffix}` });
+      }
     }, `${p.name} marked paid`);
   };
 

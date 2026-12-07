@@ -19,6 +19,7 @@ export interface LedgerEntry extends Omit<FinanceEntry, 'category'> {
 }
 
 export const INCOME_CATEGORIES: LedgerCategory[] = ['Rental income', 'Fine collection'];
+export const ESCROW_CATEGORIES: LedgerCategory[] = ['Security deposit', 'Deposit refund'];
 export const EXPENSE_CATEGORIES: LedgerCategory[] = ['Maintenance', 'Loan EMI', 'Fuel', 'Toll', 'Salary', 'Commission', 'Other'];
 
 export const PAYMENT_METHODS = ['UPI', 'Card', 'Bank transfer', 'Cash'] as const;
@@ -154,25 +155,29 @@ export interface PaymentInput {
   date: string;
   /** Optional for cash, where a receipt reference is generated. */
   txnRef: string;
+  /** Distinguishes refundable security deposits (held separately) from rental revenue. */
+  stage?: 'deposit' | 'balance';
 }
 
 export const recordPayment = async (input: PaymentInput) => {
   const txnRef = input.txnRef.trim() || `CASH-${input.date.replace(/-/g, '')}-${newId('R').slice(2)}`;
+  const stage: 'deposit' | 'balance' = input.stage ?? 'balance';
   const { payments, ledgerExtras } = current();
   if (findPaymentByRef(payments, txnRef)) throw new Error(`Transaction reference ${txnRef} is already recorded.`);
   const ledger = ledgerEntry({
     date: input.date,
-    category: 'Rental income',
+    category: stage === 'deposit' ? 'Security deposit' : 'Rental income',
     direction: 'in',
     amount: input.amount,
     vehicleId: input.booking.vehicleId,
-    reference: `${input.booking.id} · ${txnRef}`,
+    reference: `${input.booking.id} · ${txnRef}${stage === 'deposit' ? ' (deposit)' : ''}`,
   });
   const created: PaymentRecord = {
     id: newId('PAY'),
     receiptNo: `KG-INV-${String(payments.length + 1).padStart(4, '0')}`,
     txnRef,
     gateway: 'Manual',
+    stage,
     bookingId: input.booking.id,
     customerName: input.booking.customerName,
     method: input.method,
@@ -213,19 +218,50 @@ export const createRefund = async (input: RefundInput) => {
 
 export const processRefund = async (id: string, txnRef: string) => {
   const ref = txnRef.trim();
-  const { refunds } = current();
+  const { refunds, ledgerExtras } = current();
   if (refunds.some((r) => r.txnRef && normaliseRef(r.txnRef) === normaliseRef(ref))) throw new Error(`Transaction reference ${ref} is already recorded.`);
-  await save({ refunds: refunds.map((r) => (r.id === id ? { ...r, status: 'Processed', txnRef: ref, date: TODAY } : r)) });
+  const target = refunds.find((r) => r.id === id);
+  const nextExtras =
+    target && target.status !== 'Processed' && target.amount > 0
+      ? [
+          ledgerEntry({
+            date: TODAY,
+            category: 'Deposit refund',
+            direction: 'out',
+            amount: target.amount,
+            reference: `${target.bookingId} · ${ref} (deposit refund)`,
+          }),
+          ...ledgerExtras,
+        ]
+      : ledgerExtras;
+  await save({
+    ledgerExtras: nextExtras,
+    refunds: refunds.map((r) => (r.id === id ? { ...r, status: 'Processed', txnRef: ref, date: TODAY } : r)),
+  });
 };
 
 /** Bookings that owe money once a rental is agreed; quotes and cancellations do not. */
 export const isBillable = (b: Booking) => b.status === 'Confirmed' || b.status === 'Active' || b.status === 'Completed';
 
-/** Paid according to the booking's payment status, plus payments recorded in the portal. */
+/**
+ * Rental fee received (explicitly excluding refundable security deposits).
+ * Security deposits are tracked separately in escrow until refunded or forfeited for charges.
+ */
 export function amountReceived(b: Booking, list: PaymentRecord[]) {
-  const base = b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.totalAmount : b.paymentStatus === 'Deposit paid' ? Math.min(b.depositAmount, b.totalAmount) : 0;
-  const recorded = list.filter((p) => p.session && p.status === 'Received' && p.bookingId === b.id).reduce((s, p) => s + p.amount, 0);
+  const base = b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.totalAmount : 0;
+  const recorded = list
+    .filter((p) => p.session && p.status === 'Received' && p.bookingId === b.id && p.stage !== 'deposit')
+    .reduce((s, p) => s + p.amount, 0);
   return base + recorded;
+}
+
+/** Refundable security deposit currently recorded on this booking. */
+export function depositReceived(b: Booking, list: PaymentRecord[]) {
+  const fromPayments = list
+    .filter((p) => p.status === 'Received' && p.bookingId === b.id && p.stage === 'deposit')
+    .reduce((s, p) => s + p.amount, 0);
+  if (fromPayments > 0) return fromPayments;
+  return b.paymentStatus === 'Deposit paid' || b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.depositAmount : 0;
 }
 
 export const outstandingFor = (b: Booking, list: PaymentRecord[]) => (isBillable(b) ? Math.max(0, b.totalAmount - amountReceived(b, list)) : 0);

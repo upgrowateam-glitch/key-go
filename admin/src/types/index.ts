@@ -466,6 +466,8 @@ export interface CustomerCodeCommission {
 export type FinanceCategory =
   | 'Rental income'
   | 'Fine collection'
+  | 'Security deposit'
+  | 'Deposit refund'
   | 'Maintenance'
   | 'Loan EMI'
   | 'Fuel'

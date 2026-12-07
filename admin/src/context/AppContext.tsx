@@ -625,10 +625,11 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     });
     followBookings(b.vehicleId);
     setAgreements((prev) => prev.map((a) => (a.bookingId === bookingId ? { ...a, status: 'Closed' } : a)));
+    const extraCharges = s.fineCharges + s.damageCharges + s.fuelCharges;
     setFinanceEntries((prev) => [
       { id: newId('FIN'), date: TODAY, category: 'Rental income', direction: 'in', amount: b.totalAmount, vehicleId: b.vehicleId, reference: b.id },
-      ...(s.fineCharges + s.damageCharges > 0
-        ? [{ id: newId('FIN'), date: TODAY, category: 'Fine collection' as const, direction: 'in' as const, amount: s.fineCharges + s.damageCharges, vehicleId: b.vehicleId, reference: `${b.id} fines & damage` }]
+      ...(extraCharges > 0
+        ? [{ id: newId('FIN'), date: TODAY, category: 'Fine collection' as const, direction: 'in' as const, amount: extraCharges, vehicleId: b.vehicleId, reference: `${b.id} settlement charges` }]
         : []),
       ...prev,
     ]);
@@ -639,16 +640,6 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         amount: refundAmt,
         withheld: Math.min(b.depositAmount, extra),
         reason: extra > 0 ? 'Security deposit settlement after return charges' : 'Full security deposit refund',
-      }).catch(() => undefined);
-    }
-    if (s.fineCharges + s.damageCharges + s.fuelCharges > 0) {
-      void addLedgerEntry({
-        date: TODAY,
-        category: 'Fine collection',
-        direction: 'in',
-        amount: s.fineCharges + s.damageCharges + s.fuelCharges,
-        vehicleId: b.vehicleId,
-        reference: `${b.id} return settlement`,
       }).catch(() => undefined);
     }
     setFastagLogs((prev) => prev.map((l) => (l.bookingId === bookingId ? { ...l, billedToCustomer: true } : l)));

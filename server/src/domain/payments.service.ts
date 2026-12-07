@@ -319,14 +319,15 @@ export class PaymentsService {
     const paymentId = `PAY-${randomBytes(4).toString('hex').toUpperCase()}`;
     const ledgerId = `LED-${randomBytes(4).toString('hex').toUpperCase()}`;
 
+    const ledgerCategory = order.stage === 'deposit' ? 'Security deposit' : 'Rental income';
     const ledgerEntry: Json = {
       id: ledgerId,
       date,
-      category: 'Rental income',
+      category: ledgerCategory,
       direction: 'in',
       amount: order.amountInr,
       vehicleId: String(savedBooking.vehicleId ?? ''),
-      reference: `${order.bookingId} · ${txnRef}`,
+      reference: `${order.bookingId} · ${txnRef}${order.stage === 'deposit' ? ' (deposit)' : ''}`,
       session: true,
     };
 

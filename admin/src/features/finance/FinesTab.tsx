@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Ban, Plus, ReceiptText, RotateCcw } from 'lucide-react-native';
+import { Ban, Download, Plus, ReceiptText, RotateCcw } from 'lucide-react-native';
 import { Badge, Button, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, Section, SegmentedControl, StatTile, type Column } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { addFine, collectFine, dateError, fetchFines, FINE_TYPES, waiveFine, type FineRecord, type FineType } from '../../services/finance';
 import { useResource } from '../../services/mockClient';
@@ -135,6 +136,24 @@ export default function FinesTab() {
               headers: ['Date', 'Fine', 'Customer', 'Booking', 'Type', 'Transaction ref', 'Status', 'Amount (INR)'],
               rows: rows.map((f) => [f.date, f.id, f.customerName, f.bookingId ?? '', f.type, f.txnRef ?? '', f.status, f.amount]),
             })}
+          />
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            disabled={!rows.length}
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() => {
+              downloadTablePdf({
+                filename: 'keygo-fines.pdf',
+                title: 'Fine & damage collection report',
+                subtitle: `${rows.length} fines · Due ${formatINR(sumOf('Due'))} · Collected ${formatINR(sumOf('Collected'))}`,
+                headers: ['Date', 'Customer', 'Booking', 'Type', 'Ref', 'Status', 'Amount'],
+                rows: rows.map((f) => [formatDate(f.date, false), f.customerName, f.bookingId ?? '—', f.type, f.txnRef ?? '—', f.status, formatINR(f.amount)]),
+                weights: [0.85, 1.3, 0.9, 1.1, 1.1, 0.85, 0.85],
+              });
+              showToast('Fines PDF downloaded');
+            }}
           />
           {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
         </ListToolbar>

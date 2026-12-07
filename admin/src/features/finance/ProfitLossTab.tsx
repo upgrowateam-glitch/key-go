@@ -1,20 +1,34 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { AlertTriangle } from 'lucide-react-native';
-import { Card, DataTable, Divider, Section, type Column } from '../../components/kit';
+import { AlertTriangle, Download } from 'lucide-react-native';
+import { Button, Card, DataTable, Divider, Section, type Column } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR } from '../../lib/format';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { makeFinanceStyles, PeriodBar } from './financeShared';
 import { CsvButton } from './tableTools';
-import { PERIOD_CAPTION, PERIOD_MONTHS, sumCategories, totalExpense, totalIncome, TREND_MONTHS, useLedger, type Period } from './useLedger';
+import {
+  inSelectedPeriod,
+  PERIOD_CAPTION,
+  sumCategories,
+  totalDepositsCollected,
+  totalDepositsRefunded,
+  totalExpense,
+  totalIncome,
+  TREND_CAPTION,
+  TREND_MONTHS,
+  useLedger,
+  type Period,
+} from './useLedger';
 
 const EXPENSE_LINES = ['Maintenance', 'Loan EMI', 'Fuel', 'Toll', 'Salary', 'Commission', 'Other'] as const;
 
 interface MonthRow {
   key: string;
   label: string;
+  year: string;
   income: number;
   expense: number;
   net: number;
@@ -24,25 +38,27 @@ export default function ProfitLossTab() {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeFinanceStyles);
   const local = useThemedStyles(makeStyles);
-  const { fastagLogs } = useApp();
+  const { fastagLogs, showToast } = useApp();
   const { entries, extrasLoading, error, reload } = useLedger();
   const [period, setPeriod] = useState<Period>('This month');
 
-  const inPeriod = useMemo(() => entries.filter((e) => PERIOD_MONTHS[period].includes(e.date.slice(0, 7))), [entries, period]);
+  const inPeriod = useMemo(() => entries.filter((e) => inSelectedPeriod(e.date, period)), [entries, period]);
   const income = totalIncome(inPeriod);
   const expense = totalExpense(inPeriod);
   const net = income - expense;
-  const unbilled = fastagLogs.filter((l) => !l.billedToCustomer && PERIOD_MONTHS[period].includes(l.dateTime.slice(0, 7))).reduce((s, l) => s + l.amount, 0);
+  const depositsIn = totalDepositsCollected(inPeriod);
+  const depositsOut = totalDepositsRefunded(inPeriod);
+  const unbilled = fastagLogs.filter((l) => !l.billedToCustomer && inSelectedPeriod(l.dateTime, period)).reduce((s, l) => s + l.amount, 0);
 
   const months: MonthRow[] = TREND_MONTHS.map((m) => {
     const list = entries.filter((e) => e.date.startsWith(m.key));
     const i = totalIncome(list);
     const x = totalExpense(list);
-    return { key: m.key, label: m.label, income: i, expense: x, net: i - x };
+    return { key: m.key, label: m.label, year: m.year, income: i, expense: x, net: i - x };
   });
 
   const columns: Column<MonthRow>[] = [
-    { key: 'label', label: 'Month', minWidth: 90, value: (r) => `${r.label} 2026` },
+    { key: 'label', label: 'Month', minWidth: 90, value: (r) => `${r.label} ${r.year}` },
     { key: 'income', label: 'Income', minWidth: 120, align: 'right', value: (r) => formatINR(r.income) },
     { key: 'expense', label: 'Expenses', minWidth: 120, align: 'right', value: (r) => formatINR(r.expense) },
     {
@@ -64,25 +80,58 @@ export default function ProfitLossTab() {
         title="Profit & loss statement"
         subtitle={PERIOD_CAPTION[period]}
         action={
-          <CsvButton
-            data={() => ({
-              filename: `keygo-profit-and-loss-${period.toLowerCase().replace(/ /g, '-')}.csv`,
-              headers: ['Line', 'Amount (INR)'],
-              rows: [
-                ['Rental income', sumCategories(inPeriod, ['Rental income'])],
-                ['Fine collection', sumCategories(inPeriod, ['Fine collection'])],
-                ['Total income', income],
-                ...EXPENSE_LINES.map((c): [string, number] => [c, -sumCategories(inPeriod, [c])]),
-                ['Total expenses', -expense],
-                [net < 0 ? 'Net loss' : 'Net profit', net],
-              ],
-            })}
-          />
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <CsvButton
+              data={() => ({
+                filename: `keygo-profit-and-loss-${period.toLowerCase().replace(/ /g, '-')}.csv`,
+                headers: ['Line', 'Amount (INR)'],
+                rows: [
+                  ['Rental income', sumCategories(inPeriod, ['Rental income'])],
+                  ['Additional charges & fines', sumCategories(inPeriod, ['Fine collection'])],
+                  ['Total income', income],
+                  ...EXPENSE_LINES.map((c): [string, number] => [c, -sumCategories(inPeriod, [c])]),
+                  ['Total expenses', -expense],
+                  [net < 0 ? 'Net loss' : 'Net profit', net],
+                  ['Security deposits collected (escrow, excluded)', depositsIn],
+                  ['Security deposits refunded (escrow, excluded)', depositsOut],
+                ],
+              })}
+            />
+            <Button
+              label="Download PDF"
+              size="sm"
+              variant="outline"
+              icon={(c) => <Download size={14} color={c} />}
+              onPress={() => {
+                downloadTablePdf({
+                  filename: `keygo-profit-and-loss-${period.toLowerCase().replace(/ /g, '-')}.pdf`,
+                  title: `Profit & loss statement · ${PERIOD_CAPTION[period]}`,
+                  subtitle: `Refundable deposits (${formatINR(depositsIn)} in / ${formatINR(depositsOut)} refunded) excluded from P&L`,
+                  stats: [
+                    { label: 'Operating income', value: formatINR(income) },
+                    { label: 'Operating expenses', value: formatINR(expense) },
+                    { label: net < 0 ? 'Net loss' : 'Net profit', value: formatINR(net, { sign: true }) },
+                  ],
+                  headers: ['Line item', 'Section', 'Amount'],
+                  rows: [
+                    ['Rental income', 'Income', formatINR(sumCategories(inPeriod, ['Rental income']))],
+                    ['Additional charges & fines', 'Income', formatINR(sumCategories(inPeriod, ['Fine collection']))],
+                    ...EXPENSE_LINES.map((c) => [c, 'Expense', `−${formatINR(sumCategories(inPeriod, [c]))}`]),
+                    [net < 0 ? 'Net loss' : 'Net profit', 'Result', formatINR(net, { sign: true })],
+                    ['Security deposits collected', 'Escrow (non-P&L)', formatINR(depositsIn)],
+                    ['Security deposits refunded', 'Escrow (non-P&L)', formatINR(depositsOut)],
+                  ],
+                  weights: [1.6, 1, 1],
+                });
+                showToast('Profit & Loss PDF downloaded');
+              }}
+            />
+          </View>
         }>
         <Card>
           <Text style={local.group}>Income</Text>
           <Line label="Rental income" value={sumCategories(inPeriod, ['Rental income'])} />
-          <Line label="Fine collection" value={sumCategories(inPeriod, ['Fine collection'])} />
+          <Line label="Additional charges & fine collection" value={sumCategories(inPeriod, ['Fine collection'])} />
           <Line label="Total income" value={income} strong />
           <Divider />
           <Text style={local.group}>Expenses</Text>
@@ -98,17 +147,22 @@ export default function ProfitLossTab() {
             </View>
             <Text style={[local.netValue, { color: net < 0 ? colors.danger : colors.success }]}>{formatINR(net, { sign: true })}</Text>
           </View>
+          <Divider />
+          <Text style={local.group}>Escrow (excluded from P&amp;L)</Text>
+          <Line label="Security deposits collected" value={depositsIn} />
+          <Line label="Security deposits refunded" value={depositsOut} negative />
+          <Line label="Net deposits held (period)" value={depositsIn - depositsOut} strong />
           {unbilled > 0 ? (
             <View style={styles.notice}>
               <AlertTriangle size={14} color={colors.warmText} />
               <Text style={styles.noticeText}>{formatINR(unbilled)} of FASTag tolls in this period are not yet billed to customers (recoverable).</Text>
             </View>
           ) : null}
-          <Text style={[styles.cardSub, { marginTop: 12 }]}>Security deposits and their refunds are held for customers, so they are not part of this statement.</Text>
+          <Text style={[styles.cardSub, { marginTop: 12 }]}>Refundable security deposits and their refunds are held in escrow for customers, so they are never treated as rental income or operating expense.</Text>
         </Card>
       </Section>
 
-      <Section title="Month by month" subtitle="July – September 2026">
+      <Section title="Month by month" subtitle={TREND_CAPTION}>
         <DataTable columns={columns} rows={months} rowKey={(r) => r.key} />
       </Section>
     </View>

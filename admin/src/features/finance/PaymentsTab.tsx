@@ -6,11 +6,12 @@ import { Badge, Button, Checkbox, ChipGroup, ConfirmDialog, DataTable, Divider, 
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { downloadPaymentReceiptPdf } from '../../lib/documentsPdf';
+import { downloadPaymentReceiptPdf, downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import {
     createRefund,
     dateError,
+    depositReceived,
     fetchPayments,
     fetchRefunds,
     findLikelyDuplicate,
@@ -73,7 +74,10 @@ export default function PaymentsTab() {
   const paged = usePaged(rows);
   const refundsPaged = usePaged(refunds);
 
-  const received = payments.filter((p) => p.status === 'Received').reduce((s, p) => s + p.amount, 0);
+  const rentalReceived = payments.filter((p) => p.status === 'Received' && p.stage !== 'deposit').reduce((s, p) => s + p.amount, 0);
+  const depositCollected = bookings.reduce((s, b) => s + depositReceived(b, payments), 0);
+  const refundedDeposits = refunds.filter((r) => r.status === 'Processed').reduce((s, r) => s + r.amount + r.withheld, 0);
+  const depositsHeldNet = Math.max(0, depositCollected - refundedDeposits);
   const outstanding = bookings.reduce((s, b) => s + outstandingFor(b, payments), 0);
   const pendingRefunds = refunds.filter((r) => r.status === 'Pending');
   const filtered = !!query.trim() || method !== 'All' || status !== 'All';
@@ -110,6 +114,13 @@ export default function PaymentsTab() {
       ),
     },
     { key: 'method', label: 'Method', minWidth: 110, flex: 0.8, value: (p) => p.method },
+    {
+      key: 'stage',
+      label: 'Type',
+      minWidth: 120,
+      flex: 0.9,
+      render: (p) => <Badge label={p.stage === 'deposit' ? 'Security deposit' : 'Rental fee'} tone={p.stage === 'deposit' ? 'info' : 'neutral'} />,
+    },
     { key: 'status', label: 'Status', minWidth: 100, flex: 0.8, render: (p) => <Badge label={p.status} tone={p.status === 'Received' ? 'success' : 'neutral'} /> },
     { key: 'amount', label: 'Amount', minWidth: 110, flex: 0.9, align: 'right', value: (p) => formatINR(p.amount) },
   ];
@@ -168,11 +179,12 @@ export default function PaymentsTab() {
 
   return (
     <View>
-      <Grid cols={cols(2, 4, 4)} style={{ marginTop: 8 }}>
-        <StatTile emphasis label="Payments received" value={formatINRCompact(received)} hint={`${payments.filter((p) => p.status === 'Received').length} recorded payments`} icon={(c) => <CreditCard size={16} color={c} />} />
-        <StatTile label="Outstanding" value={formatINRCompact(outstanding)} hint="Balance on billable bookings" tone={outstanding ? 'warning' : 'success'} />
+      <Grid cols={cols(2, 3, 5)} style={{ marginTop: 8 }}>
+        <StatTile emphasis label="Rental payments" value={formatINRCompact(rentalReceived)} hint={`${payments.filter((p) => p.status === 'Received' && p.stage !== 'deposit').length} rental receipts`} icon={(c) => <CreditCard size={16} color={c} />} />
+        <StatTile label="Deposits held" value={formatINRCompact(depositsHeldNet)} hint={`${formatINR(depositCollected)} collected · not income`} tone="info" />
+        <StatTile label="Outstanding" value={formatINRCompact(outstanding)} hint="Rental balance due" tone={outstanding ? 'warning' : 'success'} />
         <StatTile label="Refunds pending" value={pendingRefunds.length} hint={formatINR(pendingRefunds.reduce((s, r) => s + r.amount, 0))} tone={pendingRefunds.length ? 'warning' : 'success'} icon={(c) => <Undo2 size={16} color={c} />} />
-        <StatTile label="Refunded" value={formatINRCompact(refunds.filter((r) => r.status === 'Processed').reduce((s, r) => s + r.amount, 0))} hint="Security deposits returned" tone="info" />
+        <StatTile label="Refunded" value={formatINRCompact(refunds.filter((r) => r.status === 'Processed').reduce((s, r) => s + r.amount, 0))} hint="Security deposits returned" tone="neutral" />
       </Grid>
 
       {actionError ? <Text style={[styles.formError, { marginTop: 12 }]}>{actionError}</Text> : null}
@@ -191,9 +203,36 @@ export default function PaymentsTab() {
           <CsvButton
             data={() => ({
               filename: 'keygo-payments.csv',
-              headers: ['Date', 'Payment', 'Transaction ref', 'Booking', 'Customer', 'Method', 'Status', 'Ledger ref', 'Amount (INR)'],
-              rows: rows.map((p) => [p.date, p.id, p.txnRef, p.bookingId, p.customerName, p.method, p.status, p.ledgerRef, p.amount]),
+              headers: ['Date', 'Payment', 'Transaction ref', 'Booking', 'Customer', 'Type', 'Method', 'Status', 'Ledger ref', 'Amount (INR)'],
+              rows: rows.map((p) => [p.date, p.id, p.txnRef, p.bookingId, p.customerName, p.stage === 'deposit' ? 'Security deposit' : 'Rental fee', p.method, p.status, p.ledgerRef, p.amount]),
             })}
+          />
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            disabled={!rows.length}
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() => {
+              downloadTablePdf({
+                filename: 'keygo-payments.pdf',
+                title: 'Payments & deposit receipts',
+                subtitle: `${rows.length} records · Deposits held separately from rental income`,
+                headers: ['Date', 'Receipt / Ref', 'Booking', 'Customer', 'Type', 'Method', 'Status', 'Amount'],
+                rows: rows.map((p) => [
+                  formatDate(p.date, false),
+                  `${p.receiptNo ?? p.id} · ${p.txnRef}`,
+                  p.bookingId,
+                  p.customerName,
+                  p.stage === 'deposit' ? 'Security deposit' : 'Rental fee',
+                  p.method,
+                  p.status,
+                  formatINR(p.amount),
+                ]),
+                weights: [0.85, 1.4, 0.85, 1.2, 1, 0.8, 0.8, 0.9],
+              });
+              showToast('Payments PDF downloaded');
+            }}
           />
           {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
         </ListToolbar>
@@ -207,7 +246,40 @@ export default function PaymentsTab() {
         <Pager paged={paged} />
       </Section>
 
-      <Section title="Refunds" subtitle="Security deposits returned to customers" action={<Button label="New refund" size="sm" variant="outline" icon={(c) => <Undo2 size={14} color={c} />} onPress={() => setRefunding(true)} />}>
+      <Section
+        title="Refunds"
+        subtitle="Security deposits returned to customers"
+        action={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button
+              label="Download PDF"
+              size="sm"
+              variant="outline"
+              disabled={!refunds.length}
+              icon={(c) => <Download size={14} color={c} />}
+              onPress={() => {
+                downloadTablePdf({
+                  filename: 'keygo-refunds.pdf',
+                  title: 'Security deposit refunds',
+                  subtitle: `${refunds.length} refunds`,
+                  headers: ['Date', 'Booking', 'Customer', 'Reason', 'Ref', 'Refunded', 'Status'],
+                  rows: refunds.map((r) => [
+                    formatDate(r.date, false),
+                    r.bookingId,
+                    r.customerName,
+                    r.reason,
+                    r.txnRef ?? 'Pending',
+                    formatINR(r.amount),
+                    r.status,
+                  ]),
+                  weights: [0.85, 0.85, 1.1, 1.4, 1.1, 0.9, 0.8],
+                });
+                showToast('Refunds PDF downloaded');
+              }}
+            />
+            <Button label="New refund" size="sm" variant="outline" icon={(c) => <Undo2 size={14} color={c} />} onPress={() => setRefunding(true)} />
+          </View>
+        }>
         <DataTable columns={refundColumns} rows={refundsPaged.pageRows} rowKey={(r) => r.id} empty={<EmptyState compact title="No refunds" message="Deposit refunds appear here." />} />
         <Pager paged={refundsPaged} />
       </Section>
@@ -343,7 +415,16 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
   const styles = useThemedStyles(makeFinanceStyles);
   const { isPhone } = useResponsive();
   const { bookings, today } = useApp();
-  const due = useMemo(() => bookings.filter((b) => outstandingFor(b, payments) > 0), [bookings, payments]);
+  const [stage, setStage] = useState<'balance' | 'deposit'>('balance');
+  const due = useMemo(
+    () =>
+      bookings.filter((b) =>
+        stage === 'deposit'
+          ? (b.status === 'Confirmed' || b.status === 'Active') && b.depositAmount > 0 && depositReceived(b, payments) < b.depositAmount
+          : outstandingFor(b, payments) > 0
+      ),
+    [bookings, payments, stage]
+  );
   const [bookingId, setBookingId] = useState<string | null>(due[0]?.id ?? null);
   const [method, setMethod] = useState<PaymentMethod>('UPI');
   const [amountText, setAmountText] = useState(due[0] ? String(outstandingFor(due[0], payments)) : '');
@@ -355,7 +436,7 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
   const [saveError, setSaveError] = useState<string>();
 
   const booking = due.find((b) => b.id === bookingId);
-  const balance = booking ? outstandingFor(booking, payments) : 0;
+  const balance = booking ? (stage === 'deposit' ? Math.max(0, booking.depositAmount - depositReceived(booking, payments)) : outstandingFor(booking, payments)) : 0;
   const amount = Number(amountText);
   const refRequired = method !== 'Cash';
   const refTaken = txnRef.trim() ? findPaymentByRef(payments, txnRef) : undefined;
@@ -375,7 +456,8 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
 
   const pick = (b: Booking) => {
     setBookingId(b.id);
-    setAmountText(String(outstandingFor(b, payments)));
+    const nextDue = stage === 'deposit' ? Math.max(0, b.depositAmount - depositReceived(b, payments)) : outstandingFor(b, payments);
+    setAmountText(String(nextDue));
     setNotDuplicate(false);
   };
 
@@ -385,7 +467,7 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
     setSaving(true);
     setSaveError(undefined);
     try {
-      onSaved(await recordPayment({ booking, method, amount, date: date.trim(), txnRef }));
+      onSaved(await recordPayment({ booking, method, amount, date: date.trim(), txnRef, stage }));
     } catch (e) {
       setSaveError((e as Error).message);
       setSaving(false);
@@ -406,12 +488,33 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
         </>
       }>
       {saveError ? <Text style={styles.formError}>{saveError}</Text> : null}
-      <Text style={styles.label}>Booking with a balance due</Text>
+      <Text style={styles.label}>Payment category</Text>
+      <View style={{ marginBottom: 14 }}>
+        <SegmentedControl
+          options={['Rental balance', 'Security deposit'] as const}
+          value={stage === 'deposit' ? 'Security deposit' : 'Rental balance'}
+          onChange={(label) => {
+            const nextStage = label === 'Security deposit' ? 'deposit' : 'balance';
+            setStage(nextStage);
+            setBookingId(null);
+            setAmountText('');
+            setNotDuplicate(false);
+          }}
+        />
+        <Text style={[styles.cardSub, { marginTop: 4 }]}>
+          {stage === 'deposit' ? 'Held as a refundable security deposit (not counted as rental income).' : 'Recorded as rental fee income in Billing.'}
+        </Text>
+      </View>
+      <Text style={styles.label}>{stage === 'deposit' ? 'Booking with security deposit due' : 'Booking with rental balance due'}</Text>
       <View style={{ gap: 8, marginBottom: 14 }}>
         {due.length === 0 ? (
-          <EmptyState compact title="Nothing outstanding" message="Every billable booking is paid in full." />
+          <EmptyState compact title="Nothing outstanding" message={stage === 'deposit' ? 'All active/confirmed deposits are recorded.' : 'Every billable booking is paid in full.'} />
         ) : (
-          due.map((b) => <BookingOption key={b.id} booking={b} selected={bookingId === b.id} note={`${b.vehicleName} · ${formatINR(outstandingFor(b, payments))} due of ${formatINR(b.totalAmount)}`} onPress={() => pick(b)} />)
+          due.map((b) => {
+            const rem = stage === 'deposit' ? Math.max(0, b.depositAmount - depositReceived(b, payments)) : outstandingFor(b, payments);
+            const cap = stage === 'deposit' ? b.depositAmount : b.totalAmount;
+            return <BookingOption key={b.id} booking={b} selected={bookingId === b.id} note={`${b.vehicleName} · ${formatINR(rem)} due of ${formatINR(cap)}`} onPress={() => pick(b)} />;
+          })
         )}
         {submitted && errors.booking ? <Text style={styles.formError}>{errors.booking}</Text> : null}
       </View>

@@ -6,10 +6,22 @@ import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatINR, formatINRCompact } from '../../lib/format';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../../services/finance';
+import { ESCROW_CATEGORIES, EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../../services/finance';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { LedgerTable, makeFinanceStyles, PeriodBar } from './financeShared';
-import { PERIOD_CAPTION, PERIOD_MONTHS, sumCategories, totalExpense, totalIncome, TREND_MONTHS, useLedger, type Period } from './useLedger';
+import {
+  inSelectedPeriod,
+  PERIOD_CAPTION,
+  sumCategories,
+  totalDepositsCollected,
+  totalDepositsRefunded,
+  totalExpense,
+  totalIncome,
+  TREND_CAPTION,
+  TREND_MONTHS,
+  useLedger,
+  type Period,
+} from './useLedger';
 
 export default function OverviewTab() {
   const colors = useThemeColors();
@@ -20,11 +32,14 @@ export default function OverviewTab() {
   const { entries, extrasLoading, error, reload } = useLedger();
   const [period, setPeriod] = useState<Period>('This month');
 
-  const inPeriod = useMemo(() => entries.filter((e) => PERIOD_MONTHS[period].includes(e.date.slice(0, 7))), [entries, period]);
+  const inPeriod = useMemo(() => entries.filter((e) => inSelectedPeriod(e.date, period)), [entries, period]);
   const income = totalIncome(inPeriod);
   const expense = totalExpense(inPeriod);
   const net = income - expense;
   const margin = income > 0 ? (net / income) * 100 : 0;
+  const depositsIn = totalDepositsCollected(inPeriod);
+  const depositsOut = totalDepositsRefunded(inPeriod);
+  const netEscrow = depositsIn - depositsOut;
   const fuel = sumCategories(inPeriod, ['Fuel']);
   const toll = sumCategories(inPeriod, ['Toll']);
 
@@ -40,7 +55,7 @@ export default function OverviewTab() {
 
   // Tolls recorded on FASTag but not yet billed to a customer (recoverable) — within the selected months.
   const unbilledTolls = fastagLogs
-    .filter((l) => !l.billedToCustomer && PERIOD_MONTHS[period].includes(l.dateTime.slice(0, 7)))
+    .filter((l) => !l.billedToCustomer && inSelectedPeriod(l.dateTime, period))
     .reduce((s, l) => s + l.amount, 0);
 
   if (error || extrasLoading) return <ResourceState loading={extrasLoading} error={error} onRetry={reload} />;
@@ -52,7 +67,7 @@ export default function OverviewTab() {
 
       <Grid cols={cols(2, 3, 3)}>
         <StatTile label="Rental income" value={formatINRCompact(sumCategories(inPeriod, ['Rental income']))} hint={formatINR(sumCategories(inPeriod, ['Rental income']))} tone="success" icon={(c) => <TrendingUp size={16} color={c} />} />
-        <StatTile label="Fine collection" value={formatINRCompact(sumCategories(inPeriod, ['Fine collection']))} hint="Late returns, damage & fines" tone="info" icon={(c) => <ReceiptText size={16} color={c} />} />
+        <StatTile label="Additional & fines" value={formatINRCompact(sumCategories(inPeriod, ['Fine collection']))} hint="Damages, penalties & extras" tone="info" icon={(c) => <ReceiptText size={16} color={c} />} />
         <StatTile label="Maintenance" value={formatINRCompact(sumCategories(inPeriod, ['Maintenance']))} hint={formatINR(sumCategories(inPeriod, ['Maintenance']))} tone="warning" icon={(c) => <Wrench size={16} color={c} />} />
         <StatTile label="Loan EMI" value={formatINRCompact(sumCategories(inPeriod, ['Loan EMI']))} hint={formatINR(sumCategories(inPeriod, ['Loan EMI']))} tone="violet" icon={(c) => <Landmark size={16} color={c} />} />
         <StatTile label="Fuel + toll" value={formatINRCompact(fuel + toll)} hint={`Fuel ${formatINRCompact(fuel)} · Toll ${formatINRCompact(toll)}`} tone="warm" icon={(c) => <Fuel size={16} color={c} />} />
@@ -77,7 +92,7 @@ export default function OverviewTab() {
       <Grid cols={cols(1, 1, 2)} gap={16} style={{ marginTop: 12 }}>
         <Card>
           <Text style={styles.cardTitle}>Income vs expense</Text>
-          <Text style={styles.cardSub}>Monthly totals, July – September 2026</Text>
+          <Text style={styles.cardSub}>Monthly totals, {TREND_CAPTION}</Text>
           <View style={{ marginTop: 14 }}>
             <BarChart
               labels={TREND_MONTHS.map((m) => m.label)}
@@ -113,6 +128,15 @@ export default function OverviewTab() {
         </Card>
       </Grid>
 
+      {depositsIn > 0 || depositsOut > 0 ? (
+        <Card style={{ marginTop: 12 }}>
+          <Text style={styles.cardTitle}>Security deposits (escrow · excluded from profit &amp; income)</Text>
+          <Text style={styles.cardSub}>
+            Deposits collected {formatINR(depositsIn)} · Deposit refunds {formatINR(depositsOut)} · Net held {formatINR(netEscrow)}
+          </Text>
+        </Card>
+      ) : null}
+
       {unbilledTolls > 0 ? (
         <View style={styles.notice}>
           <AlertTriangle size={14} color={colors.warmText} />
@@ -121,7 +145,12 @@ export default function OverviewTab() {
       ) : null}
 
       <Section title="Transactions" subtitle={PERIOD_CAPTION[period]}>
-        <LedgerTable entries={inPeriod} categories={[...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES]} filename={`keygo-transactions-${period.toLowerCase().replace(/ /g, '-')}.csv`} />
+        <LedgerTable
+          entries={inPeriod}
+          categories={[...INCOME_CATEGORIES, ...ESCROW_CATEGORIES, ...EXPENSE_CATEGORIES]}
+          filename={`keygo-transactions-${period.toLowerCase().replace(/ /g, '-')}.csv`}
+          pdfTitle={`Billing ledger · ${PERIOD_CAPTION[period]}`}
+        />
       </Section>
     </View>
   );

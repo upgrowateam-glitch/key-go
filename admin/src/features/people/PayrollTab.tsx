@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { CheckCircle2, IndianRupee, RotateCcw, Timer, Wallet } from 'lucide-react-native';
+import { CheckCircle2, Download, IndianRupee, RotateCcw, Timer, Wallet } from 'lucide-react-native';
 import { Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Grid, Section, SegmentedControl, StatTile, type Column } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR, formatINRCompact } from '../../lib/format';
 import { useResource } from '../../services/mockClient';
 import { fetchPayouts, markPayoutPaid } from '../../services/people';
 import { useThemedStyles, type ThemeColors } from '../../theme';
+import { monthCaption } from '../finance/useLedger';
 import { CsvButton, FilterGroup, ListToolbar, Pager, SearchField, TotalRow, usePaged } from '../finance/tableTools';
 
 const KINDS = ['All', 'Staff'] as const;
@@ -44,6 +46,7 @@ export default function PayrollTab() {
   const [actionError, setActionError] = useState<string>();
 
   const month = today.slice(0, 7);
+  const monthName = monthCaption(month, true);
   const otRate = Number(otRateText);
   const otRateError = otRateText.trim() === '' || Number.isNaN(otRate) || otRate < 0 ? 'Enter a valid rate' : undefined;
   const safeRate = otRateError ? 0 : otRate;
@@ -155,7 +158,7 @@ export default function PayrollTab() {
   return (
     <View>
       <Grid cols={cols(2, 4, 4)} style={{ marginTop: 8 }}>
-        <StatTile emphasis label="Payroll (est.)" value={formatINRCompact(netAll)} hint="September, incl. estimates" icon={(c) => <IndianRupee size={16} color={c} />} />
+        <StatTile emphasis label="Payroll (est.)" value={formatINRCompact(netAll)} hint={`${monthName}, incl. estimates`} icon={(c) => <IndianRupee size={16} color={c} />} />
         <StatTile label="Paid" value={formatINRCompact(paidAll)} hint={`${all.filter((r) => r.paidRef).length} of ${all.length} people`} tone="success" icon={(c) => <CheckCircle2 size={16} color={c} />} />
         <StatTile label="Still to pay" value={formatINRCompact(netAll - paidAll)} tone="warning" icon={(c) => <Wallet size={16} color={c} />} />
         <StatTile label="Overtime" value={`${all.reduce((s, r) => s + r.otHours, 0)} h`} hint={formatINR(all.reduce((s, r) => s + r.otEstimate, 0))} tone="info" icon={(c) => <Timer size={16} color={c} />} />
@@ -190,6 +193,33 @@ export default function PayrollTab() {
               rows: rows.map((r) => [r.name, r.role, r.base, r.variable, r.otHours, r.otEstimate, r.deductions, r.net, r.paidRef ?? '']),
             })}
           />
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            disabled={!rows.length}
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() => {
+              downloadTablePdf({
+                filename: `keygo-payroll-${month}.pdf`,
+                title: `Staff payroll · ${monthName}`,
+                subtitle: `${rows.length} staff members · Total payable ${formatINR(total.net)}`,
+                headers: ['Name', 'Role', 'Base', 'Allowance', 'OT (est.)', 'Deductions', 'Net payable', 'Status'],
+                rows: rows.map((r) => [
+                  r.name,
+                  r.role,
+                  formatINR(r.base),
+                  formatINR(r.variable),
+                  `${formatINR(r.otEstimate)} (${r.otHours}h)`,
+                  r.deductions ? `−${formatINR(r.deductions)}` : formatINR(0),
+                  formatINR(r.net),
+                  r.paidRef ? `Paid (${r.paidRef})` : 'Unpaid',
+                ]),
+                weights: [1.3, 1, 0.9, 0.9, 1, 0.8, 0.9, 1.1],
+              });
+              showToast('Payroll PDF downloaded');
+            }}
+          />
           {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
         </ListToolbar>
         <DataTable
@@ -219,7 +249,7 @@ export default function PayrollTab() {
       <ConfirmDialog
         visible={!!paying}
         title={`Mark ${paying?.name ?? ''} as paid?`}
-        message={paying ? `Records ${formatINR(paying.net)} as September salary and adds it to Finance as an expense. This cannot be undone in the portal.` : undefined}
+        message={paying ? `Records ${formatINR(paying.net)} as ${monthName} salary and adds it to Billing as an expense. This cannot be undone in the portal.` : undefined}
         confirmLabel="Mark paid"
         onConfirm={confirmPay}
         onCancel={() => setPaying(null)}

@@ -9,7 +9,7 @@ import { formatINR, formatINRCompact } from '../../lib/format';
 import { addExpense, dateError, EXPENSE_CATEGORIES, removeLedgerEntry, type LedgerCategory, type LedgerEntry } from '../../services/finance';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import { LedgerTable, makeFinanceStyles, PeriodBar } from './financeShared';
-import { PERIOD_CAPTION, PERIOD_MONTHS, sumCategories, totalExpense, useLedger, type Period } from './useLedger';
+import { inSelectedPeriod, PERIOD_CAPTION, sumCategories, totalExpense, useLedger, type Period } from './useLedger';
 
 /** EMIs go through the Loan EMI tab and salaries through Payroll, so each keeps its own trail. */
 const MANUAL_CATEGORIES: LedgerCategory[] = ['Maintenance', 'Fuel', 'Toll', 'Commission', 'Other'];
@@ -25,7 +25,7 @@ export default function ExpensesTab() {
   const [removing, setRemoving] = useState<LedgerEntry | null>(null);
   const [actionError, setActionError] = useState<string>();
 
-  const expenses = useMemo(() => entries.filter((e) => e.direction === 'out' && PERIOD_MONTHS[period].includes(e.date.slice(0, 7))), [entries, period]);
+  const expenses = useMemo(() => entries.filter((e) => e.direction === 'out' && inSelectedPeriod(e.date, period)), [entries, period]);
   const total = totalExpense(expenses);
   const breakdown = EXPENSE_CATEGORIES.map((c, i) => ({ label: c, value: sumCategories(expenses, [c]), color: colors.chart[i % colors.chart.length] })).filter((i) => i.value > 0);
 
@@ -64,9 +64,16 @@ export default function ExpensesTab() {
         )}
       </Card>
 
-      <Section title="Expense entries" subtitle="Entries you add this session can be removed" action={<Button label="Add expense" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setAdding(true)} />}>
+      <Section title="Expense entries" subtitle="Maintenance, fuel, toll, EMI, salary & commission entries" action={<Button label="Add expense" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setAdding(true)} />}>
         {actionError ? <Text style={styles.formError}>{actionError}</Text> : null}
-        <LedgerTable entries={expenses} categories={EXPENSE_CATEGORIES} emptyLabel="expenses" filename="keygo-expenses.csv" onDelete={setRemoving} />
+        <LedgerTable
+          entries={expenses}
+          categories={EXPENSE_CATEGORIES}
+          emptyLabel="expenses"
+          filename="keygo-expenses.csv"
+          pdfTitle={`Operating expenses · ${PERIOD_CAPTION[period]}`}
+          onDelete={setRemoving}
+        />
       </Section>
 
       {adding ? (

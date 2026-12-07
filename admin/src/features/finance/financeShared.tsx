@@ -1,10 +1,11 @@
 import { useRouter } from '@/shims/expo-router';
-import { RotateCcw, Trash2, Wallet } from 'lucide-react-native';
+import { Download, RotateCcw, Trash2, Wallet } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Badge, Button, ChipGroup, DataTable, EmptyState, SegmentedControl, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR } from '../../lib/format';
 import type { LedgerCategory, LedgerEntry } from '../../services/finance';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -16,7 +17,7 @@ export function PeriodBar({ period, onChange }: { period: Period; onChange: (p: 
   const { isPhone } = useResponsive();
   return (
     <View style={[styles.filterRow, isPhone && { flexDirection: 'column', alignItems: 'stretch' }]}>
-      <SegmentedControl options={PERIODS} value={period} onChange={onChange} style={isPhone ? undefined : { minWidth: 380 }} />
+      <SegmentedControl options={PERIODS} value={period} onChange={onChange} style={isPhone ? undefined : { minWidth: 420 }} />
       <Text style={styles.caption}>{PERIOD_CAPTION[period]}</Text>
     </View>
   );
@@ -39,12 +40,14 @@ export function LedgerTable({
   entries,
   categories,
   filename,
+  pdfTitle,
   emptyLabel = 'transactions',
   onDelete,
 }: {
   entries: LedgerEntry[];
   categories: LedgerCategory[];
   filename: string;
+  pdfTitle?: string;
   emptyLabel?: string;
   onDelete?: (entry: LedgerEntry) => void;
 }) {
@@ -52,6 +55,7 @@ export function LedgerTable({
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { isPhone } = useResponsive();
+  const { showToast } = useApp();
   const vehicleLabel = useVehicleLabel();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'All' | LedgerCategory>('All');
@@ -77,15 +81,20 @@ export function LedgerTable({
     setQuery('');
   };
 
+  const entryKindLabel = (r: LedgerEntry) =>
+    r.category === 'Security deposit' ? 'Deposit (held)' : r.category === 'Deposit refund' ? 'Refund' : r.direction === 'in' ? 'Income' : 'Expense';
+  const entryKindTone = (r: LedgerEntry) =>
+    r.category === 'Security deposit' ? 'info' : r.category === 'Deposit refund' ? 'warning' : r.direction === 'in' ? 'success' : 'neutral';
+
   const columns: Column<LedgerEntry>[] = [
     { key: 'date', label: 'Date', minWidth: 110, flex: 0.9, value: (r) => formatDate(r.date) },
     { key: 'category', label: 'Category', minWidth: 130, flex: 1.1, value: (r) => r.category },
     {
       key: 'direction',
       label: 'Type',
-      minWidth: 100,
-      flex: 0.8,
-      render: (r) => <Badge label={r.direction === 'in' ? 'Income' : 'Expense'} tone={r.direction === 'in' ? 'success' : 'neutral'} />,
+      minWidth: 120,
+      flex: 0.9,
+      render: (r) => <Badge label={entryKindLabel(r)} tone={entryKindTone(r)} />,
     },
     { key: 'vehicle', label: 'Vehicle', minWidth: 180, flex: 1.6, value: (r) => vehicleLabel(r.vehicleId) },
     { key: 'reference', label: 'Reference', minWidth: 170, flex: 1.5, value: (r) => r.reference },
@@ -138,8 +147,33 @@ export function LedgerTable({
           data={() => ({
             filename,
             headers: ['Date', 'Category', 'Type', 'Vehicle', 'Reference', 'Amount (INR)'],
-            rows: rows.map((r) => [r.date, r.category, r.direction === 'in' ? 'Income' : 'Expense', vehicleLabel(r.vehicleId), r.reference, r.amount]),
+            rows: rows.map((r) => [r.date, r.category, entryKindLabel(r), vehicleLabel(r.vehicleId), r.reference, r.amount]),
           })}
+        />
+        <Button
+          label="Download PDF"
+          size="sm"
+          variant="outline"
+          disabled={!rows.length}
+          icon={(c) => <Download size={14} color={c} />}
+          onPress={() => {
+            downloadTablePdf({
+              filename: filename.replace(/\.csv$/i, '.pdf'),
+              title: pdfTitle ?? 'Billing ledger report',
+              subtitle: `${rows.length} entries · In ${formatINR(txnIn)} · Out ${formatINR(txnOut)}`,
+              headers: ['Date', 'Category', 'Type', 'Vehicle', 'Reference', 'Amount'],
+              rows: rows.map((r) => [
+                formatDate(r.date, false),
+                r.category,
+                entryKindLabel(r),
+                vehicleLabel(r.vehicleId),
+                r.reference,
+                `${r.direction === 'in' ? '+' : '−'}${formatINR(r.amount)}`,
+              ]),
+              weights: [0.9, 1.1, 0.9, 1.3, 1.5, 0.9],
+            });
+            showToast('PDF report downloaded');
+          }}
         />
         {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
       </ListToolbar>

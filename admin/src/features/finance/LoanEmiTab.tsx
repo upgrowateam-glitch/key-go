@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { CalendarClock, Landmark, Wallet } from 'lucide-react-native';
+import { CalendarClock, Download, Landmark, Wallet } from 'lucide-react-native';
 import { Badge, Button, Card, DataTable, EmptyState, Field, FormSheet, Grid, KeyValueGrid, ProgressBar, Section, StatTile, type Column, type Tone } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { daysBetween, formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { defaultNextDue, fetchLoans, payEmi, type EmiPayment } from '../../services/finance';
 import { useResource } from '../../services/mockClient';
@@ -153,7 +154,37 @@ export default function LoanEmiTab() {
         <StatTile label="EMIs paid (recorded)" value={allPayments.length} hint="See history below" tone="info" />
       </Grid>
 
-      <Section title="Loans" subtitle="Select a loan to see its details and filter the payment history">
+      <Section
+        title="Loans"
+        subtitle="Select a loan to see its details and filter the payment history"
+        action={
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            disabled={!rows.length}
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() => {
+              downloadTablePdf({
+                filename: 'keygo-vehicle-loans.pdf',
+                title: 'Vehicle loans & EMI schedule',
+                subtitle: `${open.length} open loans · Monthly EMI ${formatINR(monthly)}`,
+                headers: ['Vehicle', 'Lender', 'Account', 'EMI', 'Paid', 'Next due', 'Balance'],
+                rows: rows.map((r) => [
+                  `${r.vehicleName} (${r.vehicleNumber})`,
+                  r.bankName,
+                  r.accountNo,
+                  formatINR(r.emi),
+                  `${r.paid}/${r.tenure}`,
+                  r.closed ? 'Closed' : formatDate(r.nextDue, false),
+                  formatINR(r.balance),
+                ]),
+                weights: [1.5, 1.2, 1.1, 0.9, 0.7, 0.9, 1],
+              });
+              showToast('Loans PDF downloaded');
+            }}
+          />
+        }>
         <DataTable
           columns={columns}
           rows={rows}
@@ -189,13 +220,33 @@ export default function LoanEmiTab() {
         title="EMI payment history"
         subtitle={selected ? `${selected.vehicleName} only` : 'All loans'}
         action={
-          <CsvButton
-            data={() => ({
-              filename: 'keygo-emi-payments.csv',
-              headers: ['Paid on', 'Vehicle', 'Transaction ref', 'Amount (INR)'],
-              rows: history.map((p) => [p.date, vehicleOf(p.vehicleId), p.txnRef, p.amount]),
-            })}
-          />
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <CsvButton
+              data={() => ({
+                filename: 'keygo-emi-payments.csv',
+                headers: ['Paid on', 'Vehicle', 'Transaction ref', 'Amount (INR)'],
+                rows: history.map((p) => [p.date, vehicleOf(p.vehicleId), p.txnRef, p.amount]),
+              })}
+            />
+            <Button
+              label="Download PDF"
+              size="sm"
+              variant="outline"
+              disabled={!history.length}
+              icon={(c) => <Download size={14} color={c} />}
+              onPress={() => {
+                downloadTablePdf({
+                  filename: 'keygo-emi-payments.pdf',
+                  title: 'EMI payment history',
+                  subtitle: `${history.length} payments`,
+                  headers: ['Paid on', 'Vehicle', 'Transaction ref', 'Amount'],
+                  rows: history.map((p) => [formatDate(p.date, false), vehicleOf(p.vehicleId), p.txnRef, formatINR(p.amount)]),
+                  weights: [0.9, 1.4, 1.4, 1],
+                });
+                showToast('EMI history PDF downloaded');
+              }}
+            />
+          </View>
         }>
         <DataTable columns={historyColumns} rows={paged.pageRows} rowKey={(p) => p.id} empty={<EmptyState compact title="No EMIs recorded" message="Recorded EMIs appear here with their transaction reference." />} />
         <Pager paged={paged} />
