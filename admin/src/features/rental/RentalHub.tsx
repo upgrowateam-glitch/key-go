@@ -18,7 +18,6 @@ import {
     ProgressBar,
     Screen,
     Section,
-    SimulatedNote,
     SplitView,
     StatusBadge,
     Stepper,
@@ -65,7 +64,8 @@ export default function RentalHubScreen() {
   // Staff edits override the pre-filled values; untouched fields follow the latest records
   const [pendingAction, setPendingAction] = useState<'confirm' | 'cancel' | null>(null);
   const [edits, setEdits] = useState<{ fuel?: string; toll?: string; fine?: string; damage?: string }>({});
-  const fuel = edits.fuel ?? '';
+  const suggestedFuel = ret?.fuelShortfallCharge ?? (pickup && ret && pickup.fuelPercent > ret.fuelPercent ? Math.round(((pickup.fuelPercent - ret.fuelPercent) / 100) * 3000) : 0);
+  const fuel = edits.fuel ?? String(suggestedFuel);
   const toll = edits.toll ?? String(unbilledTolls);
   const fine = edits.fine ?? '0';
   const damage = edits.damage ?? String(ret?.estimatedDamageCost ?? 0);
@@ -213,10 +213,23 @@ export default function RentalHubScreen() {
                 value={fine}
                 onChangeText={setFine}
                 keyboardType="numeric"
-                hint={agreement?.fines.length ? `Agreement fines: ${agreement.fines.map((f) => `${f.label} ${formatINR(f.amount)}`).join(', ')}` : 'Late return, traffic challans, etc.'}
+                hint={agreement?.fines.length ? 'Tap a rule below to add, or enter an amount' : 'Late return, traffic challans, etc.'}
               />
               <Field label="Damage charges (₹)" value={damage} onChangeText={setDamage} keyboardType="numeric" hint={ret?.damageMarks.length ? `${ret.damageMarks.length} new damage mark(s) at return` : 'No new damage recorded'} />
             </FormRow>
+            {agreement?.fines.length ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4, marginBottom: 8 }}>
+                {agreement.fines.map((af) => (
+                  <Button
+                    key={af.id}
+                    label={`+ ${af.label} (${formatINR(af.amount)})`}
+                    size="sm"
+                    variant="outline"
+                    onPress={() => setFine(String((parseInt(fine.replace(/[^0-9]/g, ''), 10) || 0) + af.amount))}
+                  />
+                ))}
+              </View>
+            ) : null}
             <Divider />
             <Line label="Security deposit held" value={formatINR(booking.depositAmount)} />
             <Line label="Deductions" value={settlement.extras ? `− ${formatINR(settlement.extras)}` : formatINR(0)} />
@@ -228,7 +241,7 @@ export default function RentalHubScreen() {
                 onPress={settle}
               />
             </View>
-            <SimulatedNote>Refunds and payments are simulated — no money moves in the UI phase.</SimulatedNote>
+            <Text style={styles.cardSub}>Completing records deductions, logs any deposit refund in Billing → Payments &amp; Refunds, and releases the vehicle.</Text>
           </Card>
           </FormScope>
         );

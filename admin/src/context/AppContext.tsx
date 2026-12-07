@@ -32,6 +32,7 @@ import { serverDoc, type ServerDoc } from '../lib/serverState';
 import { hasPendingListSaves, useSyncedList } from '../lib/syncedList';
 import { TODAY } from '../lib/today';
 import { useAdminToken, useRealtimeSync } from '../services/realtime';
+import { addLedgerEntry, createRefund } from '../services/finance';
 import { loadWorkspace, type Workspace } from '../services/workspace';
 
 export type UserRole = 'customer' | 'operations';
@@ -590,9 +591,15 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const completeRental = (bookingId: string, s: SettlementInput) => {
     const b = bookings.find((x) => x.id === bookingId);
     if (!b) return;
+    if (!b.returnInspectionId) {
+      showToast('Complete the return inspection before closing this rental.');
+      return;
+    }
+    const extra = s.fuelCharges + s.tollCharges + s.fineCharges + s.damageCharges;
+    const refundAmt = Math.max(0, b.depositAmount - extra);
     patchBooking(bookingId, {
       status: 'Completed',
-      paymentStatus: 'Refunded',
+      paymentStatus: refundAmt > 0 ? 'Refunded' : 'Paid',
       fuelCharges: s.fuelCharges,
       tollCharges: s.tollCharges,
       fineCharges: s.fineCharges,
@@ -602,7 +609,6 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     });
     followBookings(b.vehicleId);
     setAgreements((prev) => prev.map((a) => (a.bookingId === bookingId ? { ...a, status: 'Closed' } : a)));
-    const extra = s.fuelCharges + s.tollCharges + s.fineCharges + s.damageCharges;
     setFinanceEntries((prev) => [
       { id: newId('FIN'), date: TODAY, category: 'Rental income', direction: 'in', amount: b.totalAmount, vehicleId: b.vehicleId, reference: b.id },
       ...(s.fineCharges + s.damageCharges > 0
@@ -610,8 +616,27 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         : []),
       ...prev,
     ]);
+    if (b.depositAmount > 0 && refundAmt > 0) {
+      void createRefund({
+        bookingId: b.id,
+        customerName: b.customerName,
+        amount: refundAmt,
+        withheld: Math.min(b.depositAmount, extra),
+        reason: extra > 0 ? 'Security deposit settlement after return charges' : 'Full security deposit refund',
+      }).catch(() => undefined);
+    }
+    if (s.fineCharges + s.damageCharges + s.fuelCharges > 0) {
+      void addLedgerEntry({
+        date: TODAY,
+        category: 'Fine collection',
+        direction: 'in',
+        amount: s.fineCharges + s.damageCharges + s.fuelCharges,
+        vehicleId: b.vehicleId,
+        reference: `${b.id} return settlement`,
+      }).catch(() => undefined);
+    }
     setFastagLogs((prev) => prev.map((l) => (l.bookingId === bookingId ? { ...l, billedToCustomer: true } : l)));
-    showToast(extra > 0 ? `Rental completed · ₹${extra.toLocaleString('en-IN')} deducted from deposit` : 'Rental completed · full deposit refunded');
+    showToast(extra > 0 ? `Rental completed · ₹${extra.toLocaleString('en-IN')} deducted from deposit` : 'Rental completed · deposit refund recorded');
   };
 
   const toggleKeylessUnlock = (bookingId: string) => {

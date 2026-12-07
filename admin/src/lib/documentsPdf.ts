@@ -1,7 +1,7 @@
-import { formatDate, formatINR } from './format';
+import { formatDate, formatINR, formatKm } from './format';
 import { PdfBuilder } from './pdf';
 import { companyStore } from '../services/settings';
-import type { AgreementFine, Booking, Customer, Vehicle } from '../types';
+import type { AgreementFine, Booking, Customer, InspectionRecord, Vehicle } from '../types';
 import type { PaymentRecord } from '../services/finance';
 
 const whenIst = (iso?: string) =>
@@ -222,4 +222,97 @@ export function downloadPaymentReceiptPdf(p: PaymentRecord, booking?: Booking, c
   ]);
 
   return pdf.save(`${receiptLabel}.pdf`);
+}
+
+/** Directly downloads a Pickup or Return inspection report (with comparison if Return) as `<id>.pdf`. */
+export function downloadInspectionPdf(opts: {
+  inspection: InspectionRecord;
+  booking?: Booking;
+  vehicle?: Vehicle;
+  pickupRecord?: InspectionRecord;
+  checklist?: Record<string, boolean>;
+  checklistItems?: readonly string[];
+}) {
+  const { inspection: r, booking: b, vehicle: v, pickupRecord, checklist, checklistItems } = opts;
+  const pdf = new PdfBuilder('KeyGo Car Rentals');
+
+  pdf.drawCompanyHeader({
+    companyLines: companyLines(),
+    title: `${r.type} inspection report`,
+    docId: r.id,
+    metaLines: [
+      { text: `Date: ${r.date}` },
+      { text: `Inspector: ${r.inspectorName}`, bold: true },
+    ],
+  });
+
+  pdf.drawBoxPair(
+    {
+      label: 'Vehicle',
+      title: v?.name ?? b?.vehicleName ?? r.vehicleNumber,
+      lines: [r.vehicleNumber, v ? `${v.type} · ${v.transmission} · ${v.fuel}` : ''].filter(Boolean),
+    },
+    {
+      label: 'Booking & customer',
+      title: b ? `${b.id} · ${b.customerName}` : r.bookingId,
+      lines: b ? [b.customerPhone, `${formatDate(b.pickupDate, false)} – ${formatDate(b.returnDate, false)}`] : [],
+    },
+  );
+
+  pdf.drawSectionTitle('Vehicle readings');
+  const readings: { label: string; value: string }[] = [
+    { label: 'Odometer reading', value: formatKm(r.odometerKm) },
+    { label: 'Fuel / charge level', value: `${r.fuelPercent}%` },
+    { label: 'Photos captured', value: `${r.photosCaptured.length} (${r.photosCaptured.join(', ') || 'None'})` },
+  ];
+  if (r.type === 'Return' && pickupRecord) {
+    readings.push(
+      { label: 'Pickup odometer', value: formatKm(pickupRecord.odometerKm) },
+      { label: 'Distance driven', value: formatKm(Math.max(0, r.odometerKm - pickupRecord.odometerKm)) },
+      { label: 'Pickup fuel', value: `${pickupRecord.fuelPercent}%` },
+      { label: 'Fuel change', value: r.fuelPercent >= pickupRecord.fuelPercent ? 'Matched or exceeded pickup' : `-${pickupRecord.fuelPercent - r.fuelPercent}% shortfall` },
+    );
+  }
+  pdf.drawKeyValueList(readings);
+
+  if (r.type === 'Return' && pickupRecord?.damageMarks.length) {
+    pdf.drawSectionTitle('Pre-existing damage (at pickup)');
+    pdf.drawTable(
+      ['Panel', 'Type', 'Severity'],
+      pickupRecord.damageMarks.map((m) => [m.zone, m.kind, m.severity]),
+      [2, 1, 1],
+    );
+  }
+
+  pdf.drawSectionTitle(r.type === 'Return' ? 'New damage recorded at return' : 'Existing damage recorded');
+  if (r.damageMarks.length) {
+    pdf.drawTable(
+      ['Panel', 'Type', 'Severity', 'Est. cost'],
+      r.damageMarks.map((m) => [m.zone, m.kind, m.severity, formatINR(m.estimatedCost)]),
+      [2, 1, 1, 1],
+    );
+  } else {
+    pdf.drawNotes(['No scratches, dents or damage recorded.']);
+  }
+
+  if (r.type === 'Return') {
+    const fuelCharge = r.fuelShortfallCharge ?? 0;
+    const totalInsp = r.estimatedDamageCost + fuelCharge;
+    pdf.drawSummaryRows([
+      { label: 'Estimated damage repair cost', value: formatINR(r.estimatedDamageCost) },
+      ...(fuelCharge > 0 ? [{ label: 'Suggested fuel shortfall charge', value: formatINR(fuelCharge) }] : []),
+      { label: 'Total inspection charges', value: formatINR(totalInsp), strong: true },
+    ]);
+  }
+
+  if (checklist && checklistItems?.length) {
+    pdf.drawSectionTitle('Condition checklist');
+    pdf.drawKeyValueList(checklistItems.map((item) => ({ label: item, value: checklist[item] ? 'OK' : 'Issue' })));
+  }
+
+  if (r.notes) {
+    pdf.drawNotes([`Inspector notes: ${r.notes}`]);
+  }
+
+  return pdf.save(`${r.id}-${r.type.toLowerCase()}.pdf`);
 }

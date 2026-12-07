@@ -301,6 +301,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       else if (previous) delete details[k];
     }
     if (pickupMoved && previous) delete details.reminderLog;
+    if (previous?.status === 'ACTIVE' && data.status === 'COMPLETED' && !details.returnInspectionId) {
+      throw new BadRequestException('Complete the return inspection before closing this rental.');
+    }
     data.details = details as Prisma.InputJsonValue;
     try {
       const saved = await this.prisma.booking.upsert({ where: { id }, create: { ...data, id }, update: data });

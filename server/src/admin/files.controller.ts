@@ -6,7 +6,8 @@ import type { Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Can, CurrentUser, StaffOnly, type AuthPayload } from '../auth/auth.decorators';
+import { CurrentUser, StaffOnly, type AuthPayload } from '../auth/auth.decorators';
+import { can } from '../auth/permissions';
 import { PrismaService } from '../prisma/prisma.service';
 
 const ALLOWED = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -32,11 +33,13 @@ export class FilesController {
   }
 
   @Post()
-  @Can('fleet', 'edit')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload one file (PDF, JPG, PNG or WebP, up to 10 MB) in the "file" field' })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_BYTES } }))
   async upload(@UploadedFile() file: Express.Multer.File | undefined, @CurrentUser() me: AuthPayload) {
+    if (!can(me.role, 'fleet', 'edit') && !can(me.role, 'inspections', 'edit')) {
+      throw new ForbiddenException('You do not have permission to upload vehicle or inspection photos.');
+    }
     if (!file) throw new BadRequestException('Attach a file in the "file" field.');
     if (!ALLOWED.includes(file.mimetype)) throw new BadRequestException('Only PDF, JPG, PNG or WebP files are accepted.');
     const id = randomUUID();
@@ -52,9 +55,11 @@ export class FilesController {
 
   @Delete(':id')
   @HttpCode(204)
-  @Can('fleet', 'edit')
   @ApiOperation({ summary: 'Delete a stored file' })
-  async remove(@Param('id') id: string) {
+  async remove(@Param('id') id: string, @CurrentUser() me: AuthPayload) {
+    if (!can(me.role, 'fleet', 'edit') && !can(me.role, 'inspections', 'edit')) {
+      throw new ForbiddenException('You do not have permission to delete stored files.');
+    }
     const file = await this.prisma.storedFile.findUnique({ where: { id } });
     if (!file) return;
     if (file.category === 'identity') throw new ForbiddenException('Identity documents are removed from the customer or driver page.');
@@ -63,9 +68,11 @@ export class FilesController {
   }
 
   @Get(':id')
-  @Can('fleet', 'view')
   @ApiOperation({ summary: 'Download a stored file' })
-  async download(@Param('id') id: string, @Res() res: Response) {
+  async download(@Param('id') id: string, @Res() res: Response, @CurrentUser() me: AuthPayload) {
+    if (!can(me.role, 'fleet', 'view') && !can(me.role, 'inspections', 'view') && !can(me.role, 'bookings', 'view')) {
+      throw new ForbiddenException('You do not have permission to open stored files.');
+    }
     const file = await this.prisma.storedFile.findUnique({ where: { id } });
     const full = file && join(this.root, file.path);
     if (!file || !full || !existsSync(full)) throw new NotFoundException('File not found.');

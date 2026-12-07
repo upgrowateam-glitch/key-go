@@ -42,7 +42,48 @@ export function formatBytes(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Any photo the browser can open; the crop step turns it into a JPG before upload. */
+/** Any photo the browser can open; we convert/resize it to a crisp JPEG before upload. */
 export const PHOTO_ACCEPT = 'image/*';
-/** Photos straight off a phone can be large; the crop step shrinks them to at most 2000 px. */
+/** Photos straight off a phone can be large; resized cleanly before upload. */
 export const PHOTO_MAX_INPUT_BYTES = 40 * 1024 * 1024;
+
+/** Resizes a camera/gallery photo to max 1600px JPEG so vehicle inspection photos upload fast. */
+export function compressPhotoFile(file: File, maxDim = 1600, quality = 0.84): Promise<File> {
+  if (typeof document === 'undefined' || !file.type.startsWith('image/')) return Promise.resolve(file);
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new window.Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            resolve(file);
+            return;
+          }
+          const name = file.name.replace(/\.[^.]+$/, '') || 'photo';
+          resolve(new File([blob], `${name}.jpg`, { type: 'image/jpeg' }));
+        },
+        'image/jpeg',
+        quality,
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+}

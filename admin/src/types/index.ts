@@ -331,8 +331,12 @@ export interface InspectionRecord {
   /** Human-readable damage summary (derived from damageMarks). */
   damagesMarked: string[];
   damageMarks: DamageMark[];
-  /** Photo angles captured (placeholders in the UI phase). */
+  /** Photo angles captured. */
   photosCaptured: string[];
+  /** Uploaded file IDs in `/admin/files/:id`, keyed by slot name (e.g. Front, Rear). */
+  photoFileIds?: Record<string, string>;
+  /** Suggested fuel shortfall charge (₹) recorded during return inspection. */
+  fuelShortfallCharge?: number;
   notes?: string;
   estimatedDamageCost: number;
   date: string;

@@ -107,13 +107,18 @@ export async function uploadFile(file: File): Promise<UploadedFile> {
 /** Deletes a stored file from the server. */
 export const deleteFile = (id: string) => api(`/admin/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-/** Opens a stored file in a new tab. Returns false when the file no longer exists. */
-export async function openFile(id: string): Promise<boolean> {
+export async function fetchFileBlobUrl(id: string): Promise<string | null> {
   const token = readToken();
   const res = await fetch(`${API_URL}/admin/files/${encodeURIComponent(id)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  if (res.status === 404) return false;
+  if (res.status === 404) return null;
   if (!res.ok) throw await errorFrom(res);
-  const url = URL.createObjectURL(await res.blob());
+  return URL.createObjectURL(await res.blob());
+}
+
+/** Opens a stored file in a new tab. Returns false when the file no longer exists. */
+export async function openFile(id: string): Promise<boolean> {
+  const url = await fetchFileBlobUrl(id);
+  if (!url) return false;
   window.open(url, '_blank', 'noopener');
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return true;

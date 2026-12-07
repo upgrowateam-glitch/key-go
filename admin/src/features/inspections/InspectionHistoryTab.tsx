@@ -1,10 +1,11 @@
 import { useRouter } from '@/shims/expo-router';
-import { Camera, ClipboardList, Gauge, ListChecks, Wrench } from 'lucide-react-native';
+import { Camera, ClipboardList, Download, Gauge, ListChecks, Wrench } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Badge, Button, Card, CarDamageDiagram, ChipGroup, EmptyState, Grid, ProgressBar, Section, SegmentedControl, StatTile, Tone } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadInspectionPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatKm } from '../../lib/format';
 import { CHECKLIST_ITEMS, getChecklist } from '../../services/inspections';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -20,7 +21,7 @@ type Sort = (typeof SORTS)[number];
 const SEVERITY_TONE: Record<DamageMark['severity'], Tone> = { Minor: 'highlight', Moderate: 'warning', Major: 'danger' };
 const TYPE_TONE: Record<InspectionRecord['type'], Tone> = { Pickup: 'violet', Return: 'warning' };
 
-function InspectionCard({ record: r, booking, vehicle }: { record: InspectionRecord; booking?: Booking; vehicle?: Vehicle }) {
+function InspectionCard({ record: r, booking, vehicle, pickupRecord }: { record: InspectionRecord; booking?: Booking; vehicle?: Vehicle; pickupRecord?: InspectionRecord }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
@@ -113,7 +114,25 @@ function InspectionCard({ record: r, booking, vehicle }: { record: InspectionRec
             <Text style={[styles.strong, r.estimatedDamageCost > 0 && { color: colors.danger }]}>{r.estimatedDamageCost > 0 ? formatINR(r.estimatedDamageCost) : 'None'}</Text>
           </View>
           {r.notes ? <Text style={styles.notes}>“{r.notes}”</Text> : null}
-          <Button label="Open full report" size="sm" variant="outline" onPress={() => router.push(`/bookings/${encodeURIComponent(r.bookingId)}/inspection?type=${r.type}`)} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Button label="Open full report" size="sm" variant="outline" onPress={() => router.push(`/bookings/${encodeURIComponent(r.bookingId)}/inspection?type=${r.type}`)} />
+            <Button
+              label="Download PDF"
+              size="sm"
+              variant="outline"
+              icon={(c) => <Download size={14} color={c} />}
+              onPress={() =>
+                downloadInspectionPdf({
+                  inspection: r,
+                  booking,
+                  vehicle,
+                  pickupRecord: r.type === 'Return' ? pickupRecord : undefined,
+                  checklist,
+                  checklistItems: CHECKLIST_ITEMS,
+                })
+              }
+            />
+          </View>
         </View>
 
         {isDesktop ? (
@@ -192,7 +211,8 @@ export default function InspectionHistoryTab() {
             {paged.pageRows.map((r) => {
               const b = bookingById.get(r.bookingId);
               const v = (b && vehicleById.get(b.vehicleId)) ?? vehicleByNumber.get(r.vehicleNumber);
-              return <InspectionCard key={r.id} record={r} booking={b} vehicle={v} />;
+              const pickupRecord = r.type === 'Return' ? inspections.find((p) => p.bookingId === r.bookingId && p.type === 'Pickup') : undefined;
+              return <InspectionCard key={r.id} record={r} booking={b} vehicle={v} pickupRecord={pickupRecord} />;
             })}
           </Grid>
         )}

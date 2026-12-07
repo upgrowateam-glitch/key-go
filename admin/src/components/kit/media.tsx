@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, GestureResponderEvent, Image, ImageSourcePropType, StyleProp, StyleSheet, Text, TouchableOpacity, View, ViewStyle, LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
-import { Camera, CheckCircle2, Eraser, Eye, ImageOff, MapPin, ScanLine, Trash2, Upload } from 'lucide-react-native';
+import { Camera, CheckCircle2, Eraser, Eye, ImageOff, MapPin, ScanLine, Trash2, Upload, X } from 'lucide-react-native';
+import { fetchFileBlobUrl, openFile } from '../../lib/api';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { CarZone, DamageMark, VerificationStatus } from '../../types';
 import { Badge, Tone } from './controls';
@@ -69,17 +70,112 @@ const photoStyles = StyleSheet.create({
   fill: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
 });
 
-// ---------------------------------------------------------------- Photo capture placeholders
+// ---------------------------------------------------------------- Photo capture & stored image previews
 
-/** Grid of photo slots. Tapping simulates capturing/uploading (no camera access in the UI phase). */
+/** Loads an authenticated `/admin/files/:id` image and displays a thumbnail that opens full-size on tap. */
+export function StoredPhotoThumb({
+  fileId,
+  label,
+  height = 88,
+  onPress,
+}: {
+  fileId?: string;
+  label?: string;
+  height?: number;
+  onPress?: () => void;
+}) {
+  const colors = useThemeColors();
+  const [uri, setUri] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!fileId) {
+      setUri(null);
+      setFailed(false);
+      return;
+    }
+    let live = true;
+    let created: string | null = null;
+    fetchFileBlobUrl(fileId)
+      .then((u) => {
+        created = u;
+        if (live) setUri(u);
+        else if (u) URL.revokeObjectURL(u);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [fileId]);
+
+  if (!fileId || failed) {
+    return (
+      <View
+        style={{
+          height,
+          borderRadius: 10,
+          backgroundColor: colors.bg2,
+          borderWidth: 1,
+          borderColor: colors.line,
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 3,
+          padding: 4,
+        }}>
+        <ImageOff size={16} color={colors.muted} />
+        {label ? (
+          <Text style={{ color: colors.muted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
+            {label}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={label ? `Open ${label} photo` : 'Open photo'}
+      onPress={onPress ?? (() => void openFile(fileId))}
+      style={{
+        height,
+        borderRadius: 10,
+        overflow: 'hidden',
+        backgroundColor: colors.bg2,
+        borderWidth: 1,
+        borderColor: colors.lineStrong,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}>
+      {uri ? (
+        <Image source={{ uri }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+      ) : (
+        <ActivityIndicator size="small" color={colors.primary} />
+      )}
+    </TouchableOpacity>
+  );
+}
+
+/** Grid of photo slots supporting real camera/file upload via `/admin/files` (with tap fallback when unconfigured). */
 export function PhotoCaptureGrid({
   slots,
   captured,
+  photoFileIds,
+  busySlot,
+  onPickPhoto,
+  onRemovePhoto,
   onToggle,
   columns = 3,
 }: {
   slots: string[];
   captured: string[];
+  photoFileIds?: Record<string, string>;
+  busySlot?: string | null;
+  onPickPhoto?: (slot: string) => void;
+  onRemovePhoto?: (slot: string) => void;
   onToggle: (slot: string) => void;
   columns?: number;
 }) {
@@ -89,19 +185,70 @@ export function PhotoCaptureGrid({
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5 }}>
       {slots.map((slot) => {
         const done = captured.includes(slot);
+        const fileId = photoFileIds?.[slot];
+        const busy = busySlot === slot;
         return (
           <View key={slot} style={{ width: `${100 / columns}%`, padding: 5 }}>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={`${slot} photo ${done ? 'captured' : 'not captured'}`}
-              onPress={() => onToggle(slot)}
-              style={[styles.photoSlot, done && { borderStyle: 'solid', borderColor: colors.secondary, backgroundColor: colors.secondarySoft }]}>
-              {done ? <CheckCircle2 size={22} color={colors.secondaryText} /> : <Camera size={22} color={colors.muted} />}
-              <Text style={[styles.photoLabel, done && { color: colors.secondaryText }]} numberOfLines={1}>
-                {slot}
-              </Text>
-              <Text style={styles.photoHint}>{done ? 'Captured' : 'Tap to capture'}</Text>
-            </TouchableOpacity>
+            {fileId ? (
+              <View style={[styles.photoSlot, { borderStyle: 'solid', borderColor: colors.secondary, padding: 0, overflow: 'hidden' }]}>
+                <View style={{ width: '100%', height: '100%' }}>
+                  <StoredPhotoThumb fileId={fileId} label={slot} height={96} />
+                </View>
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: 6,
+                    bottom: 6,
+                    paddingHorizontal: 6,
+                    paddingVertical: 2,
+                    borderRadius: 6,
+                    backgroundColor: 'rgba(11,58,44,0.82)',
+                  }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '700' }} numberOfLines={1}>
+                    {slot}
+                  </Text>
+                </View>
+                {onRemovePhoto ? (
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${slot} photo`}
+                    onPress={() => onRemovePhoto(slot)}
+                    style={{
+                      position: 'absolute',
+                      top: 5,
+                      right: 5,
+                      width: 22,
+                      height: 22,
+                      borderRadius: 11,
+                      backgroundColor: 'rgba(0,0,0,0.65)',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}>
+                    <X size={12} color="#FFFFFF" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`${slot} photo ${done ? 'captured' : 'not captured'}`}
+                disabled={busy}
+                onPress={() => (onPickPhoto ? onPickPhoto(slot) : onToggle(slot))}
+                style={[styles.photoSlot, done && { borderStyle: 'solid', borderColor: colors.secondary, backgroundColor: colors.secondarySoft }]}>
+                {busy ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : done ? (
+                  <CheckCircle2 size={22} color={colors.secondaryText} />
+                ) : (
+                  <Camera size={22} color={colors.muted} />
+                )}
+                <Text style={[styles.photoLabel, done && { color: colors.secondaryText }]} numberOfLines={1}>
+                  {slot}
+                </Text>
+                <Text style={styles.photoHint}>{busy ? 'Uploading…' : done ? 'Captured' : onPickPhoto ? 'Tap to capture' : 'Tap to mark'}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         );
       })}
