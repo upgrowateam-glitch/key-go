@@ -1,8 +1,8 @@
 import { useRouter } from '@/shims/expo-router';
-import { Car, CarFront, CircleCheck, KeyRound, Plus, Shapes, Tag, Wrench } from 'lucide-react-native';
+import { Bell, Car, CarFront, CircleCheck, KeyRound, Plus, Shapes, Tag, Wrench } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
     Badge,
     Button,
@@ -321,8 +321,15 @@ export default function FleetScreen() {
 function VehicleCard({ vehicle: v, category, today, onPress }: { vehicle: Vehicle; category: string; today: string; onPress: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const ins = v.status === 'Sold' ? null : expiryFlag(v.insuranceExpiry, today);
   const puc = v.status === 'Sold' ? null : expiryFlag(v.pucExpiry, today);
+  const alerts = [
+    ins ? { key: 'ins', text: `Insurance: ${ins.label}`, tone: ins.tone } : null,
+    puc ? { key: 'puc', text: `PUC: ${puc.label}`, tone: puc.tone } : null,
+  ].filter(Boolean) as { key: string; text: string; tone: Tone }[];
+  const hasDanger = alerts.some((a) => a.tone === 'danger');
+
   return (
     <Card onPress={onPress} padded={false} style={styles.vehicleCard}>
       <View style={[styles.photoStage, !v.imageAsset && { backgroundColor: colors.bg2 }]} accessibilityLabel={`${v.name}, ${v.vehicleNumber}, ${v.status}`}>
@@ -333,8 +340,40 @@ function VehicleCard({ vehicle: v, category, today, onPress }: { vehicle: Vehicl
           <View style={styles.codePill}>
             <Text style={styles.codeText}>{v.code ?? v.id}</Text>
           </View>
-          <StatusBadge status={v.status} />
+          <View style={styles.topRightBadges}>
+            {alerts.length ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={alerts.map((a) => a.text).join(', ')}
+                onHoverIn={() => setAlertsOpen(true)}
+                onHoverOut={() => setAlertsOpen(false)}
+                onPress={(e) => {
+                  e.stopPropagation?.();
+                  setAlertsOpen((o) => !o);
+                }}
+                style={[
+                  styles.alertBellBtn,
+                  {
+                    backgroundColor: hasDanger ? withAlpha(colors.danger, 0.12) : withAlpha(colors.warning, 0.14),
+                    borderColor: hasDanger ? withAlpha(colors.danger, 0.35) : withAlpha(colors.warning, 0.4),
+                  },
+                ]}>
+                <Bell size={12.5} color={hasDanger ? colors.danger : colors.warning} strokeWidth={2.3} />
+                <View style={[styles.alertBellCount, { backgroundColor: hasDanger ? colors.danger : colors.warning }]}>
+                  <Text style={styles.alertBellCountText}>{alerts.length}</Text>
+                </View>
+              </Pressable>
+            ) : null}
+            <StatusBadge status={v.status} />
+          </View>
         </View>
+        {alertsOpen && alerts.length ? (
+          <View style={styles.alertPopover}>
+            {alerts.map((a) => (
+              <Badge key={a.key} label={a.text} tone={a.tone} />
+            ))}
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.cardBody}>
@@ -376,13 +415,6 @@ function VehicleCard({ vehicle: v, category, today, onPress }: { vehicle: Vehicl
             </Text>
           </View>
         </View>
-
-        {ins || puc ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {ins ? <Badge label={`Insurance: ${ins.label}`} tone={ins.tone} /> : null}
-            {puc ? <Badge label={`PUC: ${puc.label}`} tone={puc.tone} /> : null}
-          </View>
-        ) : null}
       </View>
     </Card>
   );
@@ -418,7 +450,43 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 6,
+      zIndex: 5,
     },
+    topRightBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    alertBellBtn: {
+      height: 24,
+      minWidth: 26,
+      paddingHorizontal: 6,
+      borderRadius: 999,
+      borderWidth: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 4,
+    },
+    alertBellCount: {
+      minWidth: 14,
+      height: 14,
+      paddingHorizontal: 3.5,
+      borderRadius: 7,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    alertBellCountText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '800' },
+    alertPopover: {
+      position: 'absolute',
+      top: 36,
+      right: 8,
+      zIndex: 10,
+      padding: 8,
+      borderRadius: 10,
+      backgroundColor: withAlpha(colors.card, 0.97),
+      borderWidth: 1,
+      borderColor: colors.lineStrong,
+      gap: 5,
+      alignItems: 'flex-end',
+      boxShadow: `0px 8px 20px ${withAlpha(colors.shadow, 0.14)}`,
+    } as never,
     codePill: {
       paddingHorizontal: 7,
       paddingVertical: 2.5,
