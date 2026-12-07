@@ -24,7 +24,7 @@ export function Screen({ children, scroll = true, maxWidth = MAX_CONTENT_WIDTH, 
   const colors = useThemeColors();
   const { gutter } = useResponsive();
   const inner = (
-    <View style={[{ width: '100%', maxWidth, alignSelf: 'center', paddingHorizontal: gutter, paddingTop: 16 }, contentStyle]}>
+    <View style={[{ width: '100%', maxWidth, alignSelf: 'center', paddingHorizontal: gutter, paddingTop: 22 }, contentStyle]}>
       {children}
     </View>
   );
@@ -186,7 +186,7 @@ export function SimulatedNote({ children }: { children: ReactNode }) {
   const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.note} accessibilityRole="text">
-      <Info size={14} color={colors.info} />
+      <Info size={14} color={colors.muted} />
       <Text style={styles.noteText}>{children}</Text>
     </View>
   );
@@ -217,12 +217,12 @@ const makeStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 12,
-      marginBottom: 8,
+      marginBottom: 14,
     },
     backBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 12,
+      width: 36,
+      height: 36,
+      borderRadius: 10,
       backgroundColor: colors.card,
       borderWidth: 1,
       borderColor: colors.line,
@@ -230,24 +230,24 @@ const makeStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
     },
     eyebrow: {
-      color: colors.secondaryText,
+      color: colors.muted,
       fontSize: 11,
       fontWeight: '700',
-      letterSpacing: 1.2,
+      letterSpacing: 1,
       textTransform: 'uppercase',
-      marginBottom: 2,
+      marginBottom: 3,
     },
     title: {
       color: colors.txt,
-      fontSize: 24,
-      fontWeight: '800',
-      letterSpacing: -0.6,
+      fontSize: 22,
+      fontWeight: '700',
+      letterSpacing: -0.5,
     },
     subtitle: {
       color: colors.muted,
-      fontSize: 13,
-      marginTop: 2,
-      lineHeight: 18,
+      fontSize: 13.5,
+      marginTop: 3,
+      lineHeight: 19,
     },
     actions: {
       flexDirection: 'row',
@@ -257,12 +257,12 @@ const makeStyles = (colors: ThemeColors) =>
     },
     card: {
       backgroundColor: colors.card,
-      borderRadius: 16,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: colors.line,
       shadowColor: colors.shadow,
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.04,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.03,
       shadowRadius: 8,
       elevation: 1,
     },
@@ -274,20 +274,22 @@ const makeStyles = (colors: ThemeColors) =>
     },
     sectionTitle: {
       color: colors.txt,
-      fontSize: 17,
-      fontWeight: '800',
+      fontSize: 16,
+      fontWeight: '700',
       letterSpacing: -0.3,
     },
     sectionSub: {
       color: colors.muted,
-      fontSize: 12,
+      fontSize: 12.5,
       marginTop: 2,
     },
     note: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
-      backgroundColor: colors.infoGlow,
+      backgroundColor: colors.bg2,
+      borderWidth: 1,
+      borderColor: colors.line,
       borderRadius: 10,
       paddingHorizontal: 12,
       paddingVertical: 8,
@@ -295,10 +297,10 @@ const makeStyles = (colors: ThemeColors) =>
     },
     noteText: {
       flex: 1,
-      color: colors.info,
+      color: colors.muted,
       fontSize: 12,
-      fontWeight: '600',
-      lineHeight: 16,
+      fontWeight: '500',
+      lineHeight: 17,
     },
     actionBar: {
       backgroundColor: colors.card,

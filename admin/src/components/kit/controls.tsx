@@ -50,13 +50,13 @@ export function Button({
   const palette: Record<ButtonVariant, { bg: string; fg: string; border: string }> = {
     primary: { bg: colors.primary, fg: colors.onPrimary, border: colors.primary },
     secondary: { bg: colors.secondary, fg: colors.onSecondary, border: colors.secondary },
-    outline: { bg: colors.card, fg: colors.primaryText, border: colors.primaryBorder },
+    outline: { bg: colors.card, fg: colors.txt, border: colors.lineStrong },
     ghost: { bg: 'transparent', fg: colors.primaryText, border: 'transparent' },
     danger: { bg: colors.dangerGlow, fg: colors.danger, border: colors.status.sold.border },
     highlight: { bg: colors.highlight, fg: colors.onHighlight, border: colors.highlight },
   };
   const p = palette[variant];
-  const pad = size === 'sm' ? { paddingHorizontal: 12, paddingVertical: 7 } : size === 'lg' ? { paddingHorizontal: 20, paddingVertical: 14 } : { paddingHorizontal: 16, paddingVertical: 10 };
+  const pad = size === 'sm' ? { paddingHorizontal: 11, paddingVertical: 6.5 } : size === 'lg' ? { paddingHorizontal: 20, paddingVertical: 13 } : { paddingHorizontal: 15, paddingVertical: 9 };
   return (
     <TouchableOpacity
       accessibilityRole="button"
@@ -70,11 +70,11 @@ export function Button({
           backgroundColor: p.bg,
           borderColor: p.border,
           borderWidth: 1,
-          borderRadius: 12,
+          borderRadius: 10,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 8,
+          gap: 7,
           opacity: disabled ? 0.45 : 1,
           alignSelf: fullWidth ? 'stretch' : 'flex-start',
         },
@@ -82,7 +82,7 @@ export function Button({
         style,
       ]}>
       {icon ? icon(p.fg) : null}
-      <Text style={{ color: p.fg, fontSize: size === 'sm' ? 12 : 14, fontWeight: '700' }}>{label}</Text>
+      <Text style={{ color: p.fg, fontSize: size === 'sm' ? 12.5 : 13.5, fontWeight: '600' }}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -394,8 +394,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
             onPress={() => onChange(o)}
-            style={[styles.segmentItem, active && { backgroundColor: colors.primary }]}>
-            <Text style={[styles.segmentText, active && { color: colors.onPrimary }]}>{labels?.[o] ?? o}</Text>
+            style={[styles.segmentItem, active && styles.segmentItemActive]}>
+            <Text style={[styles.segmentText, active && { color: colors.txt, fontWeight: '700' }]}>{labels?.[o] ?? o}</Text>
           </TouchableOpacity>
         );
       })}
@@ -424,8 +424,8 @@ export function ChipGroup<T extends string>({ options, value, onChange, labels, 
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
         onPress={() => onChange(o)}
-        style={[styles.chip, active && { backgroundColor: colors.primary, borderColor: colors.primary }]}>
-        <Text style={[styles.chipText, active && { color: colors.onPrimary }]}>{labels?.[o] ?? o}</Text>
+        style={[styles.chip, active && { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+        <Text style={[styles.chipText, active && { color: colors.primaryText, fontWeight: '700' }]}>{labels?.[o] ?? o}</Text>
       </TouchableOpacity>
     );
   });
@@ -675,32 +675,43 @@ const makeStyles = (colors: ThemeColors) =>
     segment: {
       flexDirection: 'row',
       backgroundColor: colors.bg2,
-      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.line,
+      borderRadius: 10,
       padding: 3,
       alignSelf: 'flex-start',
       flexWrap: 'wrap',
+      gap: 2,
     },
     segmentItem: {
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      borderRadius: 9,
+      paddingHorizontal: 12,
+      paddingVertical: 6.5,
+      borderRadius: 7,
+    },
+    segmentItemActive: {
+      backgroundColor: colors.card,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.05,
+      shadowRadius: 3,
+      elevation: 1,
     },
     segmentText: {
-      color: colors.txt,
-      fontSize: 13,
+      color: colors.muted,
+      fontSize: 12.5,
       fontWeight: '600',
     },
     chip: {
-      paddingHorizontal: 14,
-      paddingVertical: 7,
+      paddingHorizontal: 12,
+      paddingVertical: 6.5,
       borderRadius: 999,
       backgroundColor: colors.card,
       borderWidth: 1,
       borderColor: colors.lineStrong,
     },
     chipText: {
-      color: colors.txt,
-      fontSize: 13,
+      color: colors.muted,
+      fontSize: 12.5,
       fontWeight: '600',
     },
     toggleRow: {

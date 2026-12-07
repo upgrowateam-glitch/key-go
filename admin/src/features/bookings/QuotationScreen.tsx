@@ -1,8 +1,8 @@
 'use client';
 
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
-import { ArrowLeft, Printer, RefreshCw, Send } from 'lucide-react-native';
-import { useState, type ReactNode } from 'react';
+import { ArrowLeft, Download, RefreshCw, Send } from 'lucide-react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Button, EmptyState } from '../../components/kit';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
@@ -18,14 +18,24 @@ import { WithStore } from '../notifications/listControls';
  * `#keygo-print-doc` so it fills the printable A4 page at (0, 0) without sidebar offset or clipping.
  */
 export default function QuotationScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, print } = useLocalSearchParams<{ id: string; print?: string }>();
   const router = useRouter();
   const colors = useThemeColors();
   const { bookings, vehicles, customers, sendQuote, renewQuote } = useApp();
   const [sending, setSending] = useState(false);
+  const autoPrinted = useRef(false);
   const when = (iso?: string) =>
     iso ? new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const b = bookings.find((x) => x.id === id);
+
+  useEffect(() => {
+    if (print !== '1' || !b || autoPrinted.current) return;
+    if (typeof window === 'undefined' || typeof window.print !== 'function') return;
+    autoPrinted.current = true;
+    const t = setTimeout(() => window.print(), 150);
+    return () => clearTimeout(t);
+  }, [print, b]);
+
   if (!b) {
     return <EmptyState title="Booking not found" message={`There is no booking ${id ?? ''}.`} action={<Button label="Back to bookings" onPress={() => router.push('/bookings' as any)} />} />;
   }
@@ -54,7 +64,7 @@ export default function QuotationScreen() {
             }}
           />
         ) : null}
-        <Button label="Print / Save as PDF" icon={(c) => <Printer size={14} color={c} />} onPress={() => window.print()} />
+        <Button label="Download PDF" icon={(c) => <Download size={14} color={c} />} onPress={() => window.print()} />
       </View>
 
       <WithStore store={companyStore}>

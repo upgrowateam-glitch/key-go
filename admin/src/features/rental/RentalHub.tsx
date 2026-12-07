@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
-import { Bell, CheckCircle2, ClipboardCheck, FileSignature, KeyRound, Printer, Receipt, RefreshCw, XCircle } from 'lucide-react-native';
+import { Bell, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, XCircle } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
@@ -265,6 +265,7 @@ export default function RentalHubScreen() {
           <>
             <StatusBadge status={booking.status} />
             {overdue ? <Badge label="Overdue" tone="danger" /> : null}
+            <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => router.push(`/bookings/${enc}/quotation?print=1` as any)} />
           </>
         }
       />

@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { Bell, CalendarCheck, Car, CheckCircle2, FileText, IndianRupee, Plus, RotateCcw, Search, Send } from 'lucide-react-native';
+import { Bell, CalendarCheck, Car, CheckCircle2, Download, FileText, IndianRupee, Plus, RotateCcw, Search, Send } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Badge, Button, Card, ChipGroup, Column, DataTable, EmptyState, Field, Grid, ListRow, Section, SimulatedNote, StatTile, StatusBadge } from '../../components/kit';
@@ -112,6 +112,7 @@ export function BookingListTab() {
   };
 
   const open = (b: Booking) => router.push(`/bookings/${encodeURIComponent(b.id)}` as any);
+  const downloadPdf = (b: Booking) => router.push(`/bookings/${encodeURIComponent(b.id)}/quotation?print=1` as any);
   const sendReminder = (b: Booking) => {
     const kind = b.status === 'Active' ? 'Return' : 'Pickup';
     sendTestMessage(kind === 'Return' ? 'return' : 'booking', 'WhatsApp', `${b.customerName} · ${b.customerPhone}`, reminderPreview(b));
@@ -232,7 +233,18 @@ export function BookingListTab() {
         </View>
       ),
     },
-    { key: 'open', label: '', flex: 0.6, minWidth: 90, render: (b) => <Button label="Open" variant="outline" size="sm" onPress={() => open(b)} /> },
+    {
+      key: 'open',
+      label: '',
+      flex: 0.9,
+      minWidth: 148,
+      render: (b) => (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Button label="Open" variant="outline" size="sm" onPress={() => open(b)} />
+          <Button label="PDF" variant="outline" size="sm" icon={(c) => <Download size={13} color={c} />} onPress={() => downloadPdf(b)} />
+        </View>
+      ),
+    },
   ];
 
   const empty = (
@@ -325,18 +337,34 @@ export function BookingListTab() {
         </View>
       </Card>
 
-      <Section title="Booking registry" subtitle="Open a booking to see its rental workflow">
-        {isDesktop ? (
-          <DataTable columns={columns} rows={paged.rows} rowKey={(b) => b.id} empty={empty} />
-        ) : filtered.length === 0 ? (
-          <Card>{empty}</Card>
-        ) : (
-          <Grid cols={cols(1, 2, 2)}>
-            {paged.rows.map((b) => (
-              <BookingCard key={b.id} booking={b} vehicle={vehicleById.get(b.vehicleId)} onPress={() => open(b)} onSendReminder={() => sendReminder(b)} />
-            ))}
-          </Grid>
-        )}
+      <Section
+        title="Booking registry"
+        subtitle="Open a booking to see its rental workflow"
+        action={
+          filtered.length > 0 ? (
+            <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => window.print()} />
+          ) : undefined
+        }>
+        <View nativeID="keygo-print-doc">
+          {isDesktop ? (
+            <DataTable columns={columns} rows={paged.rows} rowKey={(b) => b.id} empty={empty} />
+          ) : filtered.length === 0 ? (
+            <Card>{empty}</Card>
+          ) : (
+            <Grid cols={cols(1, 2, 2)}>
+              {paged.rows.map((b) => (
+                <BookingCard
+                  key={b.id}
+                  booking={b}
+                  vehicle={vehicleById.get(b.vehicleId)}
+                  onPress={() => open(b)}
+                  onDownloadPdf={() => downloadPdf(b)}
+                  onSendReminder={() => sendReminder(b)}
+                />
+              ))}
+            </Grid>
+          )}
+        </View>
         <ListPager paged={paged} />
         <SimulatedNote>Reminders are scheduled automatically 2 days before pickup. WhatsApp/SMS delivery is simulated in this build.</SimulatedNote>
       </Section>

@@ -1,7 +1,7 @@
 import React from 'react';
 import { allNames, masterLists } from '../../lib/catalog';
 import { StyleSheet, Text, View } from 'react-native';
-import { Bell, CheckCircle2, Send } from 'lucide-react-native';
+import { Bell, CheckCircle2, Download, Send } from 'lucide-react-native';
 import { Avatar, Badge, Button, Card, StatusBadge, Tone, VehiclePhoto } from '../../components/kit';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useApp } from '../../context/AppContext';
@@ -88,7 +88,19 @@ export function sendReminderLabel(b: Booking) {
 
 // ---------------------------------------------------------------- Phone / tablet card
 
-export function BookingCard({ booking, vehicle, onPress, onSendReminder }: { booking: Booking; vehicle?: Vehicle; onPress: () => void; onSendReminder: () => void }) {
+export function BookingCard({
+  booking,
+  vehicle,
+  onPress,
+  onDownloadPdf,
+  onSendReminder,
+}: {
+  booking: Booking;
+  vehicle?: Vehicle;
+  onPress: () => void;
+  onDownloadPdf?: () => void;
+  onSendReminder: () => void;
+}) {
   const styles = useThemedStyles(makeStyles);
   const b = booking;
   const reminderLabel = sendReminderLabel(b);
@@ -155,6 +167,7 @@ export function BookingCard({ booking, vehicle, onPress, onSendReminder }: { boo
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Button label="Open booking" variant="outline" size="sm" onPress={onPress} />
+        {onDownloadPdf ? <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={onDownloadPdf} /> : null}
         {reminderLabel ? (
           <Button
             label={`${reminderLabel} (preview)`}

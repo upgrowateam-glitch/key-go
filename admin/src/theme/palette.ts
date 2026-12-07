@@ -36,11 +36,11 @@ export function buildTheme(seed: ThemeSeed) {
   const onSecondaryText = readableOn(seed.secondary);
   const secondary = ensureContrast(seed.secondary, onSecondaryText, 4.5);
 
-  // Surfaces: a very pale tint of the secondary color keeps the page "soft off-white / pale green"
-  const bg = mix(secondary, '#FAFAF7', 0.92);
-  const bg2 = mix(secondary, white, 0.86);
-  const primarySoft = mix(primary, white, 0.9);
-  const secondarySoft = mix(secondary, white, 0.85);
+  // Surfaces: clean, airy off-white canvas with soft hairline borders so white cards stand out cleanly
+  const bg = mix(secondary, '#F8FAF8', 0.96);
+  const bg2 = mix(secondary, white, 0.92);
+  const primarySoft = mix(primary, white, 0.91);
+  const secondarySoft = mix(secondary, white, 0.89);
 
   // Text-safe variants guarantee ≥ 4.5:1 on the tinted backgrounds they sit on (and therefore on white)
   const primaryText = ensureContrast(primary, primarySoft, 4.5);
@@ -56,10 +56,10 @@ export function buildTheme(seed: ThemeSeed) {
     bg2,
     card: white,
     cardElevated: white,
-    line: withAlpha(BRAND.charcoal, 0.1),
-    lineStrong: withAlpha(BRAND.charcoal, 0.18),
+    line: withAlpha(BRAND.charcoal, 0.08),
+    lineStrong: withAlpha(BRAND.charcoal, 0.14),
     txt: BRAND.charcoal,
-    muted: '#5B6560',
+    muted: '#647069',
 
     // --- primary (main actions & navigation) ---
     primary,

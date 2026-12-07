@@ -274,7 +274,6 @@ function Navbar({ session, onMenu, unread, notify }: { session: StaffSession; on
 
 function PortalFrame({ session, children }: { session: StaffSession; children: ReactNode }) {
   const styles = useThemedStyles(makeStyles);
-  const colors = useThemeColors();
   const { isDesktop } = useResponsive();
   const [drawer, setDrawer] = useState(false);
   useModalLayer(drawer, { onEscape: () => setDrawer(false) });
@@ -288,11 +287,6 @@ function PortalFrame({ session, children }: { session: StaffSession; children: R
       <View style={{ flex: 1, flexDirection: 'row', minHeight: 0 }}>
         {isDesktop ? <Sidebar session={session} /> : null}
         <View style={[styles.content, isDesktop ? styles.contentDesktop : styles.contentCompact]}>
-          {/* Soft green wave in the top-right corner of the content panel */}
-          <Svg width={560} height={190} viewBox="0 0 560 190" style={styles.contentWave}>
-            <Path d="M120 0 C 210 70, 330 40, 420 90 C 480 124, 520 130, 560 118 L 560 0 Z" fill={colors.secondary} fillOpacity={0.1} />
-            <Path d="M260 0 C 330 48, 420 30, 480 64 C 515 84, 540 86, 560 80 L 560 0 Z" fill={colors.secondary} fillOpacity={0.12} />
-          </Svg>
           {allowed ? (
             children
           ) : (
@@ -424,10 +418,9 @@ const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     frame: { height: '100%', backgroundColor: colors.nav },
     content: { flex: 1, minWidth: 0, backgroundColor: colors.bg, overflow: 'hidden' },
-    contentDesktop: { borderTopLeftRadius: 28 },
-    contentCompact: { borderTopLeftRadius: 20, borderTopRightRadius: 20 },
-    contentWave: { position: 'absolute', top: 0, right: 0, pointerEvents: 'none' },
-    sidebarWave: { position: 'absolute', left: 0, right: 0, bottom: 64, pointerEvents: 'none' },
+    contentDesktop: { borderTopLeftRadius: 20 },
+    contentCompact: { borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+    sidebarWave: { position: 'absolute', left: 0, right: 0, bottom: 64, pointerEvents: 'none', opacity: 0.6 },
     accountMenu: {
       position: 'absolute',
       top: 62,
@@ -447,31 +440,31 @@ const makeStyles = (colors: ThemeColors) =>
     menuItemText: { color: colors.txt, fontSize: 14, fontWeight: '600' },
     header: {
       backgroundColor: colors.nav,
-      paddingHorizontal: 16,
-      paddingVertical: 12,
+      paddingHorizontal: 20,
+      paddingVertical: 10,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    iconBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.navLine, alignItems: 'center', justifyContent: 'center' },
-    rolePill: { height: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, borderRadius: 20, backgroundColor: colors.navLine, maxWidth: 260 },
-    roleText: { color: colors.onNav, fontSize: 13.5, fontWeight: '700', flexShrink: 1 },
+    iconBtn: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.navLine, alignItems: 'center', justifyContent: 'center' },
+    rolePill: { height: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 18, backgroundColor: colors.navLine, maxWidth: 260 },
+    roleText: { color: colors.onNav, fontSize: 13, fontWeight: '600', flexShrink: 1 },
     notifDot: { position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, backgroundColor: colors.highlight, borderWidth: 2, borderColor: colors.nav, alignItems: 'center', justifyContent: 'center' },
     notifCount: { color: colors.onHighlight, fontSize: 9, fontWeight: '800' },
-    sidebar: { width: 288, flexGrow: 0, flexShrink: 0, backgroundColor: colors.nav },
-    sidebarFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 14, borderTopWidth: 1, borderTopColor: colors.navLine },
-    footerName: { color: colors.onNav, fontSize: 13.5, fontWeight: '700' },
-    footerRole: { color: colors.navInactive, fontSize: 12, marginTop: 1 },
-    signOut: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.navLine },
-    signOutText: { color: colors.onNav, fontSize: 13, fontWeight: '700' },
-    item: { flexDirection: 'row', alignItems: 'center', gap: 11, borderRadius: 10, marginHorizontal: 10, marginVertical: 2, paddingHorizontal: 12, paddingVertical: 10 },
+    sidebar: { width: 244, flexGrow: 0, flexShrink: 0, backgroundColor: colors.nav },
+    sidebarFooter: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.navLine },
+    footerName: { color: colors.onNav, fontSize: 13, fontWeight: '600' },
+    footerRole: { color: colors.navInactive, fontSize: 11.5, marginTop: 1 },
+    signOut: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 9, backgroundColor: colors.navLine },
+    signOutText: { color: colors.onNav, fontSize: 12.5, fontWeight: '600' },
+    item: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 9, marginHorizontal: 10, marginVertical: 1.5, paddingHorizontal: 11, paddingVertical: 8.5 },
     // Sub-items sit under their group, along a thin guide line
-    subList: { marginLeft: 31, marginRight: 10, marginBottom: 6, borderLeftWidth: 1, borderLeftColor: withAlpha(colors.onNav, 0.14) },
-    subItem: { borderRadius: 8, marginLeft: 8, marginVertical: 1, paddingHorizontal: 12, paddingVertical: 8 },
-    subText: { color: colors.navInactive, fontSize: 13, fontWeight: '500' },
+    subList: { marginLeft: 29, marginRight: 10, marginBottom: 4, borderLeftWidth: 1, borderLeftColor: withAlpha(colors.onNav, 0.14) },
+    subItem: { borderRadius: 8, marginLeft: 8, marginVertical: 1, paddingHorizontal: 11, paddingVertical: 7 },
+    subText: { color: colors.navInactive, fontSize: 12.5, fontWeight: '500' },
     itemActive: { backgroundColor: colors.navLine },
-    activeBar: { position: 'absolute', left: 0, top: 8, bottom: 8, width: 3, borderRadius: 2, backgroundColor: colors.highlight },
-    itemText: { flex: 1, color: colors.navInactive, fontSize: 13.5, fontWeight: '600', letterSpacing: 0.1 },
+    activeBar: { position: 'absolute', left: 0, top: 7, bottom: 7, width: 3, borderRadius: 2, backgroundColor: colors.highlight },
+    itemText: { flex: 1, color: colors.navInactive, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 },
     itemTextActive: { color: colors.navActive, fontWeight: '700' },
     scrim: { flex: 1, backgroundColor: colors.overlay },
   });

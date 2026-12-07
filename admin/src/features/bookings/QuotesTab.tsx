@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { CalendarCheck, Clock3, FileText, IndianRupee, Plus, Printer, RefreshCw, Search, Send, TriangleAlert, X } from 'lucide-react-native';
+import { CalendarCheck, Clock3, Download, FileText, IndianRupee, Plus, RefreshCw, Search, Send, TriangleAlert, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Badge, Button, Card, ChipGroup, Column, ConfirmDialog, DataTable, EmptyState, Field, Grid, StatTile, StatusBadge } from '../../components/kit';
@@ -125,7 +125,7 @@ export function QuotesTab() {
             icon={(c) => <Send size={14} color={c} />}
             onPress={() => share(b)}
           />
-          <Button label="Print" variant="outline" size="sm" icon={(c) => <Printer size={14} color={c} />} onPress={() => router.push(`/bookings/${encodeURIComponent(b.id)}/quotation` as any)} />
+          <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => router.push(`/bookings/${encodeURIComponent(b.id)}/quotation?print=1` as any)} />
           <Button label="Cancel" variant="ghost" size="sm" icon={(c) => <X size={14} color={c} />} onPress={() => setCancelling(b)} />
         </View>
       ),

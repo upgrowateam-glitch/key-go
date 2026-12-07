@@ -35,7 +35,7 @@ function SectionTabs({ section: id, tabs, actions, pendingIntegration }: Section
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 48 }}>
-      <View style={{ width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center', paddingHorizontal: gutter, paddingTop: 16 }}>
+      <View style={{ width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center', paddingHorizontal: gutter, paddingTop: 22 }}>
         <PageHeader title={section.title} subtitle={section.description} actions={actions} />
         {pendingIntegration ? <SimulatedNote>{pendingIntegration}</SimulatedNote> : null}
         <PageTabs tabs={labels} value={active.label} onChange={change} />

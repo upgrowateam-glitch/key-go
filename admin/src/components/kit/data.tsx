@@ -105,7 +105,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, empty, footer 
       {rows.length === 0 ? (
         <View style={{ padding: 16 }}>{empty ?? <EmptyState title="No records" message="Nothing matches the current filters." compact />}</View>
       ) : (
-        rows.map((r, i) => {
+        rows.map((r) => {
           const content = columns.map((c) => (
             <View key={c.key} style={[styles.cell, cellStyle(c)]}>
               {c.render ? (
@@ -117,7 +117,7 @@ export function DataTable<T>({ columns, rows, rowKey, onRowPress, empty, footer 
               )}
             </View>
           ));
-          const rowStyle = [styles.tr, i % 2 === 1 && { backgroundColor: colors.bg }];
+          const rowStyle = [styles.tr];
           return onRowPress ? (
             <TouchableOpacity key={rowKey(r)} accessibilityRole="button" style={rowStyle} onPress={() => onRowPress(r)}>
               {content}
@@ -284,7 +284,7 @@ export function PageTabs<T extends string>({
   const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.tabsWrap}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsBar}>
         {tabs.map((t) => {
           const active = t === value;
           return (
@@ -293,8 +293,8 @@ export function PageTabs<T extends string>({
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               onPress={() => onChange(t)}
-              style={[styles.tab, active && { borderBottomColor: colors.primary }]}>
-              <Text style={[styles.tabText, active && { color: colors.primaryText, fontWeight: '800' }]}>{t}</Text>
+              style={[styles.tab, active && styles.tabActive]}>
+              <Text style={[styles.tabText, active && { color: colors.txt, fontWeight: '700' }]}>{t}</Text>
             </TouchableOpacity>
           );
         })}
@@ -339,10 +339,10 @@ export function Stepper({ steps, current }: { steps: readonly { key: string; lab
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     stat: {
-      borderRadius: 16,
+      borderRadius: 14,
       borderWidth: 1,
-      padding: 14,
-      minHeight: 104,
+      padding: 16,
+      minHeight: 96,
       justifyContent: 'space-between',
     },
     statLabel: {
@@ -358,14 +358,14 @@ const makeStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
     },
     statValue: {
-      fontSize: 24,
-      fontWeight: '800',
-      letterSpacing: -0.6,
+      fontSize: 22,
+      fontWeight: '700',
+      letterSpacing: -0.5,
       marginTop: 8,
     },
     statHint: {
-      fontSize: 11,
-      marginTop: 2,
+      fontSize: 11.5,
+      marginTop: 3,
     },
     tableWrap: {
       backgroundColor: colors.card,
@@ -376,26 +376,27 @@ const makeStyles = (colors: ThemeColors) =>
     },
     thead: {
       flexDirection: 'row',
-      backgroundColor: colors.secondarySoft,
+      backgroundColor: colors.bg,
       borderBottomWidth: 1,
       borderBottomColor: colors.line,
     },
     th: {
-      color: colors.txt,
+      color: colors.muted,
       fontSize: 11,
-      fontWeight: '800',
-      letterSpacing: 0.4,
+      fontWeight: '700',
+      letterSpacing: 0.5,
       textTransform: 'uppercase',
     },
     tr: {
       flexDirection: 'row',
+      backgroundColor: colors.card,
       borderBottomWidth: 1,
       borderBottomColor: colors.line,
       alignItems: 'center',
     },
     cell: {
-      paddingHorizontal: 12,
-      paddingVertical: 11,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
       justifyContent: 'center',
     },
     td: {
@@ -460,15 +461,32 @@ const makeStyles = (colors: ThemeColors) =>
       lineHeight: 18,
     },
     tabsWrap: {
-      borderBottomWidth: 1,
-      borderBottomColor: colors.line,
-      marginBottom: 16,
+      marginBottom: 18,
+    },
+    tabsBar: {
+      flexDirection: 'row',
+      gap: 4,
+      padding: 4,
+      borderRadius: 12,
+      backgroundColor: colors.bg2,
+      borderWidth: 1,
+      borderColor: colors.line,
     },
     tab: {
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      borderBottomWidth: 2,
-      borderBottomColor: 'transparent',
+      paddingHorizontal: 14,
+      paddingVertical: 7.5,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
+    tabActive: {
+      backgroundColor: colors.card,
+      borderColor: colors.line,
+      shadowColor: colors.shadow,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.04,
+      shadowRadius: 4,
+      elevation: 1,
     },
     tabText: {
       color: colors.muted,
