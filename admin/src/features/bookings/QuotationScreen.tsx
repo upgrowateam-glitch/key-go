@@ -1,12 +1,13 @@
 'use client';
 
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
-import { ArrowLeft, Download, RefreshCw, Send } from 'lucide-react-native';
+import { ArrowLeft, Download, Printer, RefreshCw, Send } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Button, EmptyState } from '../../components/kit';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
 import { useApp } from '../../context/AppContext';
+import { downloadBookingPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR } from '../../lib/format';
 import { companyStore } from '../../services/settings';
 import { useThemeColors } from '../../theme';
@@ -64,7 +65,8 @@ export default function QuotationScreen() {
             }}
           />
         ) : null}
-        <Button label="Download PDF" icon={(c) => <Download size={14} color={c} />} onPress={() => window.print()} />
+        <Button label="Print" variant="outline" icon={(c) => <Printer size={14} color={c} />} onPress={() => window.print()} />
+        <Button label="Download PDF" icon={(c) => <Download size={14} color={c} />} onPress={() => downloadBookingPdf(b, car, customer)} />
       </View>
 
       <WithStore store={companyStore}>

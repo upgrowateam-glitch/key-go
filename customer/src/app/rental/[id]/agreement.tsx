@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import { Download, FileText } from 'lucide-react-native';
 import { useApp } from '../../../context/AppContext';
+import { downloadCustomerAgreementPdf } from '../../../lib/pdf';
 import { boxShadow, useThemedStyles, type ThemeColors } from '../../../theme';
 import {
   Badge,
@@ -79,8 +80,16 @@ export default function AgreementScreen() {
   };
 
   const downloadPdf = () => {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
-    else showToast('PDF print/download is available on the web portal');
+    const ok = downloadCustomerAgreementPdf({
+      booking,
+      deposit: doc.deposit,
+      discount: doc.discount,
+      fines: doc.fines,
+      signer: doc.signer,
+      signature: doc.signature,
+      signedDate: doc.signedDate,
+    });
+    if (!ok) showToast('PDF download is available on the web portal');
   };
 
   const pdfActions = (

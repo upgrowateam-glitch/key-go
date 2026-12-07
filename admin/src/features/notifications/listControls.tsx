@@ -10,6 +10,7 @@ import { useThemeColors } from '../../theme';
 // ---------------------------------------------------------------- stores
 
 export interface Store<T> {
+  get: () => T;
   load: () => Promise<T>;
   save: (value: T) => void;
 }
@@ -21,6 +22,7 @@ export interface Store<T> {
 export function createStore<T>(key: string, defaultValue: T): Store<T> {
   const doc = serverDoc<T>(key, defaultValue);
   return {
+    get: () => doc.get(),
     load: () => mockRequest(() => doc.get()),
     save: (value) => {
       doc.set(value).catch(() => undefined);

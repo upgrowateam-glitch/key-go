@@ -6,6 +6,7 @@ import { BarChart, Button, Card, ChipGroup, Grid, SegmentedControl, StatTile } f
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { addDays, formatDate, formatINRCompact } from '../../lib/format';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type LedgerCategory, type LedgerEntry } from '../../services/finance';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -208,7 +209,28 @@ export function ReportFrame({ name, csv, children }: { name: string; csv: () => 
             {r.category !== 'All' ? ` · ${r.category} vehicles only (fleet-wide costs such as salaries are excluded)` : ''}
           </Text>
           <Button label="CSV" variant="outline" size="sm" icon={(c) => <FileSpreadsheet size={16} color={c} />} onPress={() => downloadCsv(csv())} accessibilityHint={`Download the ${name} report as a CSV file`} />
-          <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <FileDown size={16} color={c} />} onPress={() => window.print()} />
+          <Button
+            label="Download PDF"
+            variant="outline"
+            size="sm"
+            icon={(c) => <FileDown size={16} color={c} />}
+            onPress={() => {
+              const table = csv();
+              downloadTablePdf({
+                filename: table.filename.replace(/\.csv$/i, '') + '.pdf',
+                title: `${name} Report`,
+                subtitle: `${r.windowLabel}${r.category !== 'All' ? ` · ${r.category}` : ''}`,
+                stats: [
+                  { label: 'Income', value: formatINRCompact(totalIn) },
+                  { label: 'Expenses', value: formatINRCompact(totalOut) },
+                  { label: 'Trips', value: String(r.windowBookings.length) },
+                  { label: net < 0 ? 'Net loss' : 'Net profit', value: formatINRCompact(net) },
+                ],
+                headers: table.headers,
+                rows: table.rows,
+              });
+            }}
+          />
         </View>
       </Card>
 

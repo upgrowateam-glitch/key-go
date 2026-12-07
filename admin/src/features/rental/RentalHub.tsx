@@ -28,6 +28,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { findConflicts } from '../../lib/availability';
+import { downloadBookingPdf } from '../../lib/documentsPdf';
 import { daysBetween, formatDate, formatINR, formatKm } from '../../lib/format';
 import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState } from '../../lib/lifecycle';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -44,7 +45,7 @@ export default function RentalHubScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, role, today } = useApp();
+  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, role, today } = useApp();
   const [reminding, setReminding] = useState(false);
   const { cols } = useResponsive();
   const { session } = useStaffSession();
@@ -53,6 +54,7 @@ export default function RentalHubScreen() {
 
   const booking = bookings.find((b) => b.id === bookingId);
   const vehicle = vehicles.find((v) => v.id === booking?.vehicleId);
+  const customer = customers.find((c) => c.id === booking?.customerId);
   const pickup = inspections.find((i) => i.id === booking?.pickupInspectionId);
   const ret = inspections.find((i) => i.id === booking?.returnInspectionId);
   const agreement = agreements.find((a) => a.id === booking?.agreementId);
@@ -265,7 +267,7 @@ export default function RentalHubScreen() {
           <>
             <StatusBadge status={booking.status} />
             {overdue ? <Badge label="Overdue" tone="danger" /> : null}
-            <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => router.push(`/bookings/${enc}/quotation?print=1` as any)} />
+            <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => downloadBookingPdf(booking, vehicle, customer)} />
           </>
         }
       />

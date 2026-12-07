@@ -22,6 +22,7 @@ import {
     StatusBadge,
 } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
+import { downloadAgreementPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR } from '../../lib/format';
 import { activePenalties, activeTerms } from '../../services/agreements';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -84,8 +85,19 @@ export default function AgreementScreen() {
   };
 
   const downloadPdf = () => {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
-    else showToast('PDF download is available on web.');
+    const ok = downloadAgreementPdf({
+      filename: `${existing?.id ?? booking.id}-agreement.pdf`,
+      agreementId: existing?.id,
+      booking,
+      deposit: doc.deposit,
+      discount: doc.discount,
+      fines: doc.fines,
+      signer: doc.signer,
+      signature: doc.signature,
+      signedDate: doc.signedDate,
+      terms: terms.map((t) => t.body),
+    });
+    if (!ok) showToast('PDF download is available on web.');
   };
 
   const pdfActions = (

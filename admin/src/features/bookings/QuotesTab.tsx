@@ -6,6 +6,7 @@ import { Badge, Button, Card, ChipGroup, Column, ConfirmDialog, DataTable, Empty
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { findConflicts } from '../../lib/availability';
+import { downloadBookingPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import type { Booking } from '../../types';
@@ -29,7 +30,7 @@ export function QuotesTab() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { cols } = useResponsive();
-  const { bookings, today, confirmBooking, cancelBooking, renewQuote, sendQuote } = useApp();
+  const { bookings, vehicles, customers, today, confirmBooking, cancelBooking, renewQuote, sendQuote } = useApp();
   const [sending, setSending] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('Pickup date');
@@ -125,7 +126,19 @@ export function QuotesTab() {
             icon={(c) => <Send size={14} color={c} />}
             onPress={() => share(b)}
           />
-          <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => router.push(`/bookings/${encodeURIComponent(b.id)}/quotation?print=1` as any)} />
+          <Button
+            label="Download PDF"
+            variant="outline"
+            size="sm"
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() =>
+              downloadBookingPdf(
+                b,
+                vehicles.find((v) => v.id === b.vehicleId),
+                b.customerId ? customers.find((c) => c.id === b.customerId) : undefined,
+              )
+            }
+          />
           <Button label="Cancel" variant="ghost" size="sm" icon={(c) => <X size={14} color={c} />} onPress={() => setCancelling(b)} />
         </View>
       ),

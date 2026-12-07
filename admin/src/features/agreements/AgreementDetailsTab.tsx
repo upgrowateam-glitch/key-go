@@ -24,6 +24,7 @@ import {
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadAgreementPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR } from '../../lib/format';
 import { ESignStatus, loadAgreementDetail, logAgreementActivity, sendForESign, setESignStatus } from '../../services/agreements';
 import { useResource } from '../../services/mockClient';
@@ -139,13 +140,23 @@ export default function AgreementDetailsTab() {
     setPendingStatus(null);
   };
   const download = () => {
-    logAgreementActivity(a.id, 'Agreement copy downloaded').then(detail.setData, fail);
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print();
-    } else {
-      downloadFile(`${a.id}.txt`, agreementText(a, b));
-      showToast('Saved a text copy.');
+    logAgreementActivity(a.id, 'Agreement PDF downloaded').then(detail.setData, fail);
+    if (b) {
+      const ok = downloadAgreementPdf({
+        filename: `${a.id}.pdf`,
+        agreementId: a.id,
+        booking: b,
+        deposit: a.securityDeposit,
+        discount: a.discount,
+        fines: a.fines,
+        signer: docFor(a).signer,
+        signature: docFor(a).signature,
+        signedDate: a.signedDate,
+      });
+      if (ok) return;
     }
+    downloadFile(`${a.id}.txt`, agreementText(a, b));
+    showToast('Saved a text copy.');
   };
 
   return (

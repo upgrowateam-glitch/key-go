@@ -5,6 +5,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import { Badge, Button, Card, Column, DataTable, EmptyState, Grid, ListRow, Section, SimulatedNote, StatTile, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadBookingPdf, downloadTablePdf } from '../../lib/documentsPdf';
 import { daysBetween, formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import type { Booking } from '../../types';
@@ -39,7 +40,7 @@ export function BookingListTab() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { isDesktop, cols } = useResponsive();
-  const { bookings, vehicles, today, messageLog, sendTestMessage } = useApp();
+  const { bookings, vehicles, customers, today, messageLog, sendTestMessage } = useApp();
 
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('All');
@@ -49,6 +50,7 @@ export function BookingListTab() {
   const [sort, setSort] = useState<SortKey>('Newest');
 
   const vehicleById = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
+  const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const month = today.slice(0, 7);
 
   const kpis = useMemo(() => {
@@ -119,7 +121,25 @@ export function BookingListTab() {
   };
 
   const open = (b: Booking) => router.push(`/bookings/${encodeURIComponent(b.id)}` as any);
-  const downloadPdf = (b: Booking) => router.push(`/bookings/${encodeURIComponent(b.id)}/quotation?print=1` as any);
+  const downloadPdf = (b: Booking) =>
+    downloadBookingPdf(b, vehicleById.get(b.vehicleId), b.customerId ? customerById.get(b.customerId) : undefined);
+  const downloadRegistryPdf = () =>
+    downloadTablePdf({
+      filename: 'keygo-bookings.pdf',
+      title: 'Booking Registry',
+      subtitle: `Showing ${filtered.length} of ${bookings.length} bookings`,
+      headers: ['Booking', 'Customer', 'Vehicle', 'Pickup', 'Return', 'Amount', 'Status'],
+      rows: filtered.map((b) => [
+        b.id,
+        `${b.customerName}\n${b.customerPhone}`,
+        `${b.vehicleName}\n${b.vehicleNumber}`,
+        `${formatDate(b.pickupDate, false)}\n${b.pickupTime}`,
+        `${formatDate(b.returnDate, false)}\n${b.returnTime}`,
+        formatINR(b.totalAmount),
+        b.status,
+      ]),
+      weights: [1.1, 1.4, 1.5, 1.1, 1.1, 0.9, 0.9],
+    });
   const sendReminder = (b: Booking) => {
     const kind = b.status === 'Active' ? 'Return' : 'Pickup';
     sendTestMessage(kind === 'Return' ? 'return' : 'booking', 'WhatsApp', `${b.customerName} · ${b.customerPhone}`, reminderPreview(b));
@@ -339,7 +359,7 @@ export function BookingListTab() {
         subtitle="Open a booking to see its rental workflow"
         action={
           filtered.length > 0 ? (
-            <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => window.print()} />
+            <Button label="Download PDF" variant="outline" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={downloadRegistryPdf} />
           ) : undefined
         }>
         <View nativeID="keygo-print-doc">
