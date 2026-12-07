@@ -102,7 +102,7 @@ export const SIDEBAR: SidebarGroup[] = [
     ],
   },
   {
-    title: 'Finance',
+    title: 'Billing',
     icon: IndianRupee,
     items: [
       item('Transactions & Payments', ArrowLeftRight, '/finance', { tab: 'payments-and-refunds' }),

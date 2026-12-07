@@ -260,7 +260,7 @@ export default function OpsDashboardScreen() {
             </Grid>
 
             {money ? (
-            <Section title="Revenue vs expenses" subtitle="Last three months (₹ thousands)" action={<Button label="Finance" size="sm" variant="ghost" onPress={() => open('/finance')} />}>
+            <Section title="Revenue vs expenses" subtitle="Last three months (₹ thousands)" action={<Button label="Billing" size="sm" variant="ghost" onPress={() => open('/finance')} />}>
               <Card>
                 <BarChart
                   labels={TREND_MONTHS.map((m) => m.label)}
