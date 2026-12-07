@@ -21,11 +21,21 @@ export function expiryFlag(expiry: string, today: string): { label: string; tone
   return null;
 }
 
-export function VehicleThumb({ vehicle, width = 64, height = 42 }: { vehicle: Vehicle; width?: number; height?: number }) {
+export function VehicleThumb({ vehicle, width = 72, height = 38 }: { vehicle: Vehicle; width?: number; height?: number }) {
   const colors = useThemeColors();
   return (
     <View
-      style={{ width, height, borderRadius: 10, backgroundColor: colors.bg2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+      style={{
+        width,
+        height,
+        borderRadius: 9,
+        backgroundColor: colors.bg2,
+        borderWidth: 1,
+        borderColor: colors.line,
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+      }}
       accessibilityLabel={`${vehicle.name} photo`}>
       <VehiclePhoto source={vehicle.imageAsset} style={{ width, height }} radius={0} />
     </View>

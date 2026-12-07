@@ -14,9 +14,12 @@ import {
     PageHeader,
     ProgressBar,
     Screen,
+    SegmentedControl,
     StatTile,
     StatusBadge,
     Tone,
+    VEHICLE_PHOTO_ASPECT,
+    VehiclePhoto,
 } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { findSection } from '../../config/navigation';
@@ -26,13 +29,15 @@ import { formatDate, formatINR, formatKm } from '../../lib/format';
 import { categoryOf, loadFleetExtras, readFleetExtras, vehicleCategories } from '../../services/fleet';
 import { allNames, masterLists } from '../../lib/catalog';
 import { useResource } from '../../services/mockClient';
-import { useThemedStyles, type ThemeColors } from '../../theme';
+import { useThemeColors, useThemedStyles, withAlpha, type ThemeColors } from '../../theme';
 import { Vehicle, VehicleStatus } from '../../types';
 import { ListPager, usePaged } from './ListPager';
 import { expiryFlag, VehicleThumb } from './shared';
 import { VehicleForm } from './VehicleForm';
 import { FilterBar, FilterOptions, type ActiveFilter } from './FilterBar';
 
+const VIEW_MODES = ['Cards', 'Table'] as const;
+type ViewMode = (typeof VIEW_MODES)[number];
 const STATUS_FILTERS = ['All', 'Available', 'Reserved', 'On Rent', 'Maintenance', 'Sold'] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 type TypeFilter = string;
@@ -72,6 +77,7 @@ export default function FleetScreen() {
   const CATEGORY_FILTERS = useMemo(() => ['All categories', ...vehicleCategories()], []);
   const BRANCH_FILTERS = useMemo(() => ['All branches', ...Array.from(new Set(vehicles.map((v) => v.branch ?? 'No branch')))], [vehicles]);
   const [sort, setSort] = useState<SortKey>('Name');
+  const [view, setView] = useState<ViewMode>('Cards');
   const [formOpen, setFormOpen] = useState(false);
 
   const counts = useMemo(() => {
@@ -277,21 +283,30 @@ export default function FleetScreen() {
             </>
           }
         />
-        <Text style={[styles.resultText, { marginTop: 10 }]}>
-          Showing {filtered.length} of {vehicles.length} vehicles
-        </Text>
+        <View style={styles.resultsRow}>
+          <Text style={styles.resultText}>
+            Showing {filtered.length} of {vehicles.length} vehicles
+          </Text>
+          {!isPhone ? <SegmentedControl options={VIEW_MODES} value={view} onChange={setView} /> : null}
+        </View>
       </View>
 
-      <View style={{ marginTop: 16 }}>
-        {isPhone ? (
+      <View style={{ marginTop: 14 }}>
+        {isPhone || view === 'Cards' ? (
           filtered.length === 0 ? (
             <Card>{emptyNode}</Card>
           ) : (
-            <View style={{ gap: 10 }}>
+            <Grid cols={cols(1, 2, 3)} gap={16}>
               {paged.rows.map((v) => (
-                <VehicleCard key={v.id} vehicle={v} today={today} onPress={() => openVehicle(v)} />
+                <VehicleCard
+                  key={v.id}
+                  vehicle={v}
+                  category={categoryOf(data, v.id)}
+                  today={today}
+                  onPress={() => openVehicle(v)}
+                />
               ))}
-            </View>
+            </Grid>
           )
         ) : (
           <DataTable columns={columns} rows={paged.rows} rowKey={(v) => v.id} onRowPress={openVehicle} empty={emptyNode} />
@@ -304,41 +319,70 @@ export default function FleetScreen() {
   );
 }
 
-function VehicleCard({ vehicle: v, today, onPress }: { vehicle: Vehicle; today: string; onPress: () => void }) {
+function VehicleCard({ vehicle: v, category, today, onPress }: { vehicle: Vehicle; category: string; today: string; onPress: () => void }) {
+  const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const ins = v.status === 'Sold' ? null : expiryFlag(v.insuranceExpiry, today);
   const puc = v.status === 'Sold' ? null : expiryFlag(v.pucExpiry, today);
   return (
-    <Card onPress={onPress} style={{ padding: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }} accessibilityLabel={`${v.name}, ${v.vehicleNumber}, ${v.status}`}>
-        <VehicleThumb vehicle={v} width={84} height={56} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={styles.cellTitle} numberOfLines={1}>
-            {v.name}
-          </Text>
-          <Text style={styles.cellSub} numberOfLines={1}>
-            {v.vehicleNumber} · {v.type}
-          </Text>
-          <View style={{ marginTop: 6 }}>
-            <StatusBadge status={v.status} />
+    <Card onPress={onPress} padded={false} style={styles.vehicleCard}>
+      <View style={styles.photoStage} accessibilityLabel={`${v.name}, ${v.vehicleNumber}, ${v.status}`}>
+        <VehiclePhoto source={v.imageAsset} style={{ width: '100%', aspectRatio: VEHICLE_PHOTO_ASPECT }} radius={0} />
+        <View style={styles.photoBadges}>
+          <View style={styles.codePill}>
+            <Text style={styles.codeText}>{v.code ?? v.id}</Text>
+          </View>
+          <StatusBadge status={v.status} />
+        </View>
+      </View>
+
+      <View style={styles.cardBody}>
+        <View style={styles.titleRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.cardTitle} numberOfLines={1}>
+              {v.name}
+            </Text>
+            <Text style={styles.cellSub} numberOfLines={1}>
+              {v.vehicleNumber} · {v.type} · {category}
+            </Text>
+          </View>
+          <View style={{ alignItems: 'flex-end', flexShrink: 0 }}>
+            <Text style={[styles.rateValue, { color: colors.primaryText }]}>{formatINR(v.pricePerDay)}</Text>
+            <Text style={styles.rateUnit}>per day</Text>
           </View>
         </View>
-      </View>
-      <View style={styles.cardMeta}>
-        <Text style={styles.metaText}>{formatKm(v.odometerKm)}</Text>
-        <Text style={styles.metaDot}>·</Text>
-        <Text style={styles.metaText}>
-          {v.fuelLevelPercent}% {v.fuel === 'Electric' ? 'charge' : 'fuel'}
-        </Text>
-        <Text style={styles.metaDot}>·</Text>
-        <Text style={styles.metaText}>{formatINR(v.pricePerDay)}/day</Text>
-      </View>
-      {ins || puc ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-          {ins ? <Badge label={`Insurance: ${ins.label}`} tone={ins.tone} /> : null}
-          {puc ? <Badge label={`PUC: ${puc.label}`} tone={puc.tone} /> : null}
+
+        <View style={styles.cardMetrics}>
+          <View style={styles.metricCol}>
+            <Text style={styles.metricLabel}>Odometer</Text>
+            <Text style={styles.metricVal} numberOfLines={1}>
+              {formatKm(v.odometerKm)}
+            </Text>
+          </View>
+          <View style={styles.metricCol}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={styles.metricLabel}>{v.fuel === 'Electric' ? 'Charge' : 'Fuel'}</Text>
+              <Text style={styles.metricVal}>{v.fuelLevelPercent}%</Text>
+            </View>
+            <View style={{ marginTop: 4 }}>
+              <ProgressBar value={v.fuelLevelPercent / 100} tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'} height={4} />
+            </View>
+          </View>
+          <View style={styles.metricCol}>
+            <Text style={styles.metricLabel}>Insurance</Text>
+            <Text style={styles.metricVal} numberOfLines={1}>
+              {formatDate(v.insuranceExpiry, false) || '—'}
+            </Text>
+          </View>
         </View>
-      ) : null}
+
+        {ins || puc ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {ins ? <Badge label={`Insurance: ${ins.label}`} tone={ins.tone} /> : null}
+            {puc ? <Badge label={`PUC: ${puc.label}`} tone={puc.tone} /> : null}
+          </View>
+        ) : null}
+      </View>
     </Card>
   );
 }
@@ -349,8 +393,42 @@ const makeStyles = (colors: ThemeColors) =>
     cellSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
     cellText: { color: colors.txt, fontSize: 13 },
     filterLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 },
-    resultText: { color: colors.muted, fontSize: 12 },
-    cardMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line },
-    metaText: { color: colors.txt, fontSize: 12, fontWeight: '600' },
-    metaDot: { color: colors.muted, fontSize: 12 },
+    resultsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, flexWrap: 'wrap' },
+    resultText: { color: colors.muted, fontSize: 12.5, fontWeight: '500' },
+    vehicleCard: { overflow: 'hidden' },
+    photoStage: { position: 'relative', width: '100%', backgroundColor: colors.bg2, borderBottomWidth: 1, borderBottomColor: colors.line },
+    photoBadges: {
+      position: 'absolute',
+      top: 10,
+      left: 10,
+      right: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    codePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: withAlpha(colors.card, 0.92),
+      borderWidth: 1,
+      borderColor: colors.line,
+    },
+    codeText: { color: colors.txt, fontSize: 11, fontWeight: '700', letterSpacing: 0.3 },
+    cardBody: { padding: 16, gap: 12 },
+    titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+    cardTitle: { color: colors.txt, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+    rateValue: { fontSize: 15.5, fontWeight: '800', letterSpacing: -0.3 },
+    rateUnit: { color: colors.muted, fontSize: 11, marginTop: 1 },
+    cardMetrics: {
+      flexDirection: 'row',
+      gap: 12,
+      paddingTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: colors.line,
+    },
+    metricCol: { flex: 1, minWidth: 0 },
+    metricLabel: { color: colors.muted, fontSize: 11, fontWeight: '600', marginBottom: 2 },
+    metricVal: { color: colors.txt, fontSize: 12.5, fontWeight: '700' },
   });
