@@ -12,8 +12,13 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const config = app.get(ConfigService);
 
-  // Signatures and portal settings documents can be larger than the 100 KB default
-  app.useBodyParser('json', { limit: '5mb' });
+  // Signatures and portal settings documents can be larger than the 100 KB default; keep rawBody for Razorpay webhooks
+  app.useBodyParser('json', {
+    limit: '5mb',
+    verify: (req: { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      req.rawBody = buf;
+    },
+  });
   // Behind Traefik on the same machine: take the visitor's address from X-Forwarded-For (used to limit sign-in attempts)
   app.set('trust proxy', 'loopback');
 

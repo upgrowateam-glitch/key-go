@@ -482,3 +482,27 @@ export interface LoyaltyRewardTier {
   minTrips: number;
   reward: string;
 }
+
+export interface CustomerPayment {
+  id: string;
+  receiptNo?: string;
+  txnRef: string;
+  orderId?: string;
+  gateway?: 'Razorpay' | 'Manual';
+  mode?: 'razorpay' | 'test';
+  stage?: 'deposit' | 'balance';
+  bookingId: string;
+  customerId?: string;
+  customerName: string;
+  method: 'UPI' | 'Card' | 'Bank transfer' | 'Cash';
+  amount: number;
+  date: string;
+  status: 'Received' | 'Voided';
+  ledgerRef: string;
+}
+
+export interface PaymentGatewayConfig {
+  gateway: 'Razorpay';
+  mode: 'razorpay' | 'test';
+  keyId: string | null;
+}

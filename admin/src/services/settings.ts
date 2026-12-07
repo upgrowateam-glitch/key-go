@@ -139,6 +139,9 @@ export interface PaymentSettings {
   bankTransfer: boolean;
   gateway: 'Razorpay' | 'PayU' | 'Cashfree';
   merchantId: string;
+  razorpayKeyId?: string;
+  razorpayKeySecret?: string;
+  razorpayKeySecretSet?: boolean;
   gatewayConfigured: boolean;
   upiId: string;
   accountName: string;

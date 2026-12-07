@@ -3,17 +3,20 @@ import {
   Vehicle,
   Booking,
   Customer,
+  CustomerPayment,
   Agreement,
   AgreementFine,
   InspectionRecord,
   FASTagLog,
   NotificationItem,
   LoyaltyRewardTier,
+  PaymentGatewayConfig,
   RentalTerm,
   RentalPurpose,
   BookingClassification,
 } from '../types';
 import { api } from '../lib/api';
+import { startOnlinePayment, type OnlinePaymentResult } from '../lib/razorpay';
 import { computeQuote } from '../lib/pricing';
 import { addDays, daysBetween } from '../lib/format';
 import { TODAY } from '../lib/today';
@@ -79,8 +82,12 @@ interface AppContextType {
   resolveBookingId: (id: string) => string;
   confirmBooking: (bookingId: string) => void;
   cancelBooking: (bookingId: string) => void;
-  /** Records a payment (online gateway pending): the deposit confirms a quote, the balance settles a confirmed booking. */
+  /** Records a payment (test-mode fallback): the deposit confirms a quote, the balance settles a confirmed booking. */
   payBooking: (bookingId: string) => void;
+  /** Starts Razorpay online payment (or Test Mode when server keys aren't set), records receipt, and updates booking. */
+  payBookingOnline: (bookingId: string, methodHint?: string) => Promise<OnlinePaymentResult>;
+  payments: CustomerPayment[];
+  paymentGateway: PaymentGatewayConfig;
   signAgreement: (bookingId: string, input: SignAgreementInput) => Agreement;
   toggleKeylessUnlock: (bookingId: string) => void;
   /** Shows the server's copy of a booking after an extension request. */
@@ -158,6 +165,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const [inspections, setInspections] = useServerList<InspectionRecord>(seed.inspections);
   const [fastagLogs, setFastagLogs] = useServerList<FASTagLog>(seed.fastagLogs);
   const [notifications, setNotifications] = useServerList<NotificationItem>(seed.notifications);
+  const [payments, setPayments] = useServerList<CustomerPayment>(seed.payments ?? []);
+  const [paymentGateway, setPaymentGateway] = useState<PaymentGatewayConfig>(seed.paymentGateway ?? { gateway: 'Razorpay', mode: 'test', keyId: null });
   const [loyaltyTiers, setLoyaltyTiers] = useServerList<LoyaltyRewardTier>(seed.loyaltyTiers);
   const [standardFines, setStandardFines] = useServerList<AgreementFine>(seed.standardFines);
   const [refreshing, setRefreshing] = useState(false);
@@ -310,6 +319,18 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     sendBookingAction(bookingId, '/pay', undefined, () => putBooking(bookingId, b));
   };
 
+  const payBookingOnline = async (bookingId: string, methodHint?: string): Promise<OnlinePaymentResult> => {
+    const targetId = resolveBookingId(bookingId);
+    const result = await enqueue(bookingId, () => startOnlinePayment(targetId, methodHint));
+    if (result.cancelled) return result;
+    if (result.booking) putBooking(bookingId, result.booking);
+    if (result.payment) {
+      setPayments((prev) => [result.payment!, ...prev.filter((p) => p.id !== result.payment!.id)]);
+    }
+    await refreshWorkspace({ silent: true });
+    return result;
+  };
+
   const signAgreement = (bookingId: string, input: SignAgreementInput): Agreement => {
     const b = findBooking(bookingId)!;
     const agreement: Agreement = {
@@ -403,6 +424,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
           setInspections(ws.inspections);
           setFastagLogs(ws.fastagLogs);
           setNotifications(ws.notifications);
+          if (ws.payments) setPayments(ws.payments);
+          if (ws.paymentGateway) setPaymentGateway(ws.paymentGateway);
           setLoyaltyTiers(ws.loyaltyTiers);
           setStandardFines(ws.standardFines);
           if (opts?.notify) showToast('Updated');
@@ -425,6 +448,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       setInspections,
       setLoyaltyTiers,
       setNotifications,
+      setPayments,
       setStandardFines,
       setVehicles,
       showToast,
@@ -469,6 +493,9 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         confirmBooking,
         cancelBooking,
         payBooking,
+        payBookingOnline,
+        payments,
+        paymentGateway,
         signAgreement,
         toggleKeylessUnlock,
         showBooking,
@@ -503,6 +530,8 @@ export const SignedOutProvider: React.FC<{ children: ReactNode }> = ({ children 
       inspections: [],
       fastagLogs: [],
       notifications: [],
+      payments: [],
+      paymentGateway: { gateway: 'Razorpay', mode: 'test', keyId: null },
       loyaltyTiers: [],
       standardFines: [],
     }}>

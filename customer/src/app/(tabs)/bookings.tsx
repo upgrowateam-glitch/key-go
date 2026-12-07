@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, } from 'react-native';
+import { Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
   Unlock,
@@ -17,6 +17,7 @@ import {
   CalendarClock,
   History,
   LifeBuoy,
+  Download,
 } from 'lucide-react-native';
 import { callName } from '../../lib/names';
 import { useApp } from '../../context/AppContext';
@@ -35,7 +36,6 @@ import {
   GpsMapPlaceholder,
   FormSheet,
   Field,
-  FormRow,
   ChipGroup,
   SegmentedControl,
   SimulatedNote,
@@ -46,6 +46,8 @@ import {
 import { useResponsive } from '../../hooks/useResponsive';
 import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState } from '../../lib/lifecycle';
 import { addDays, daysBetween, formatDate, formatINR, formatKm } from '../../lib/format';
+import { amountDue as dueForBooking } from '../../lib/payments';
+import { downloadCustomerReceiptPdf } from '../../lib/pdf';
 import { Booking, Vehicle } from '../../types';
 import { extensionLabel, extensionSummary, quoteExtension, requestExtension, type ExtensionQuote, type ExtensionUnit } from '../../lib/extensions';
 
@@ -61,8 +63,6 @@ const TRIP_ROUTE = [
 
 const PAY_METHODS = ['UPI', 'Card', 'Net banking', 'Wallet'] as const;
 type PayMethod = (typeof PAY_METHODS)[number];
-const BANKS = ['HDFC', 'ICICI', 'SBI', 'Axis', 'Kotak'] as const;
-const WALLETS = ['Paytm', 'PhonePe', 'Amazon Pay', 'Mobikwik'] as const;
 const EXTEND_UNITS = ['Hours', 'Days'] as const;
 const EXTEND_MAX = { hours: 23, days: 60 } as const;
 const ROADSIDE_ISSUES = ['Flat tyre', 'Battery / won’t start', 'Accident', 'Locked out', 'Other'] as const;
@@ -78,11 +78,9 @@ type Sheet =
 export default function MyBookingsScreen() {
   const router = useRouter();
   const { isDesktop, cols } = useResponsive();
-  const { bookings, vehicles, customers, currentCustomerId, today } = useApp();
+  const { bookings, vehicles, customers, payments, currentCustomerId, today } = useApp();
 
   const [sheet, setSheet] = useState<Sheet>(null);
-  // Simulated payments & extension balances (no backend yet)
-  const [paidLocal, setPaidLocal] = useState<Record<string, number>>({});
 
   const me = customers.find((c) => c.id === currentCustomerId);
   const mine = useMemo(() => bookings.filter((b) => b.customerId === currentCustomerId), [bookings, currentCustomerId]);
@@ -96,13 +94,11 @@ export default function MyBookingsScreen() {
 
   const vehicleOf = (b: Booking) => vehicles.find((v) => v.id === b.vehicleId);
 
-  const amountDue = (b: Booking) => {
-    const base = b.paymentStatus === 'Unpaid' ? b.totalAmount + b.depositAmount : b.paymentStatus === 'Deposit paid' ? b.totalAmount : 0;
-    return Math.max(0, base - (paidLocal[b.id] ?? 0));
-  };
+  const amountDue = (b: Booking) => dueForBooking(b);
   const amountPaid = (b: Booking) => {
-    const base = b.paymentStatus === 'Paid' ? b.totalAmount + b.depositAmount : b.paymentStatus === 'Deposit paid' ? b.depositAmount : 0;
-    return base + (paidLocal[b.id] ?? 0);
+    const recorded = payments.filter((p) => p.bookingId === b.id && p.status === 'Received').reduce((s, p) => s + p.amount, 0);
+    if (recorded > 0) return recorded;
+    return b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.totalAmount + b.depositAmount : b.paymentStatus === 'Deposit paid' ? b.depositAmount : 0;
   };
 
   return (
@@ -181,7 +177,7 @@ export default function MyBookingsScreen() {
       </View>
 
       <View style={{ marginTop: 16 }}>
-        <SimulatedNote>Keyless unlock, GPS trip view, roadside requests and payments are simulated in this preview. Nothing is charged or dispatched.</SimulatedNote>
+        <SimulatedNote>Keyless unlock, GPS trip view and roadside requests are preview actions. Online payments record real transaction receipts in KeyGo.</SimulatedNote>
       </View>
 
       {sheet?.kind === 'extend' ? (
@@ -194,7 +190,6 @@ export default function MyBookingsScreen() {
           due={amountDue(sheet.booking)}
           paid={amountPaid(sheet.booking)}
           onClose={() => setSheet(null)}
-          onPaid={(amt) => setPaidLocal((prev) => ({ ...prev, [sheet.booking.id]: (prev[sheet.booking.id] ?? 0) + amt }))}
         />
       ) : null}
       {sheet?.kind === 'receipt' ? <ReceiptSheet booking={sheet.booking} onClose={() => setSheet(null)} /> : null}
@@ -634,23 +629,35 @@ function RoadsideSheet({ booking: b, vehicle, onClose }: { booking: Booking; veh
   );
 }
 
-function PaymentSheet({ booking: b, due, paid, onClose, onPaid }: { booking: Booking; due: number; paid: number; onClose: () => void; onPaid: (amt: number) => void }) {
+function PaymentSheet({ booking: b, due, paid, onClose }: { booking: Booking; due: number; paid: number; onClose: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
-  const { showToast } = useApp();
+  const { payBookingOnline, paymentGateway, showToast } = useApp();
   const [method, setMethod] = useState<PayMethod>('UPI');
-  const [upi, setUpi] = useState('');
-  const [cardNo, setCardNo] = useState('');
-  const [expiry, setExpiry] = useState('');
-  const [cvv, setCvv] = useState('');
-  const [cardName, setCardName] = useState('');
-  const [bank, setBank] = useState<(typeof BANKS)[number]>('HDFC');
-  const [wallet, setWallet] = useState<(typeof WALLETS)[number]>('Paytm');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const liveRazorpay = paymentGateway.mode === 'razorpay';
 
-  const pay = () => {
-    onPaid(due);
-    showToast('Payment simulated — no charge');
-    onClose();
+  const pay = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await payBookingOnline(b.id, method);
+      if (res.cancelled) {
+        showToast('Payment cancelled');
+        return;
+      }
+      showToast(
+        res.mode === 'razorpay'
+          ? `Payment of ${formatINR(due)} received${res.payment ? ` · Receipt ${res.payment.receiptNo ?? res.payment.txnRef}` : ''}`
+          : `Test payment of ${formatINR(due)} recorded${res.payment ? ` · Receipt ${res.payment.receiptNo ?? res.payment.txnRef}` : ''}`,
+      );
+      onClose();
+    } catch (e) {
+      setError((e as Error).message || 'Payment could not be completed.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -658,17 +665,22 @@ function PaymentSheet({ booking: b, due, paid, onClose, onPaid }: { booking: Boo
       visible
       title="Pay online"
       onClose={onClose}
-      onSubmit={pay}
-      submitDisabled={due <= 0}
+      onSubmit={() => void pay()}
+      submitDisabled={due <= 0 || busy}
       footer={
         <>
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label={due > 0 ? `Pay ${formatINR(due)}` : 'Nothing due'} disabled={due <= 0} onPress={pay} icon={(c) => <CreditCard size={16} color={c} />} />
+          <Button label="Cancel" variant="ghost" disabled={busy} onPress={onClose} />
+          <Button
+            label={busy ? 'Opening checkout…' : due > 0 ? `Pay ${formatINR(due)}` : 'Nothing due'}
+            disabled={due <= 0 || busy}
+            onPress={() => void pay()}
+            icon={(c) => <CreditCard size={16} color={c} />}
+          />
         </>
       }>
       <View style={styles.payBox}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.metaText}>Amount due</Text>
+          <Text style={styles.metaText}>{b.paymentStatus === 'Unpaid' ? 'Deposit due now' : 'Balance due'}</Text>
           <Text style={[styles.amount, { color: due > 0 ? colors.txt : colors.success }]}>{formatINR(due)}</Text>
         </View>
         <View style={{ flex: 1 }}>
@@ -680,40 +692,23 @@ function PaymentSheet({ booking: b, due, paid, onClose, onPaid }: { booking: Boo
         Booking {b.id} · trip total {formatINR(b.totalAmount)} + refundable deposit {formatINR(b.depositAmount)}
       </Text>
 
-      <Text style={styles.fieldLabel}>Payment method</Text>
+      <Text style={styles.fieldLabel}>Preferred method</Text>
       <ChipGroup options={PAY_METHODS} value={method} onChange={setMethod} />
-      <View style={{ marginTop: 16 }}>
-        {method === 'UPI' ? <Field label="UPI ID" value={upi} onChangeText={setUpi} placeholder="name@bank" hint="You'll approve the request in your UPI app (simulated)." /> : null}
-        {method === 'Card' ? (
-          <>
-            <Field label="Card number" value={cardNo} onChangeText={setCardNo} placeholder="4111 1111 1111 1111" keyboardType="number-pad" />
-            <FormRow cols={2}>
-              <Field label="Expiry" value={expiry} onChangeText={setExpiry} placeholder="MM/YY" />
-              <Field label="CVV" value={cvv} onChangeText={setCvv} placeholder="123" keyboardType="number-pad" />
-            </FormRow>
-            <Field label="Name on card" value={cardName} onChangeText={setCardName} placeholder="As printed on card" />
-          </>
-        ) : null}
-        {method === 'Net banking' ? (
-          <>
-            <Text style={styles.fieldLabel}>Choose your bank</Text>
-            <ChipGroup options={BANKS} value={bank} onChange={setBank} />
-          </>
-        ) : null}
-        {method === 'Wallet' ? (
-          <>
-            <Text style={styles.fieldLabel}>Choose a wallet</Text>
-            <ChipGroup options={WALLETS} value={wallet} onChange={setWallet} />
-          </>
-        ) : null}
-      </View>
-      <SimulatedNote>Payment UI preview only — no payment gateway is connected and nothing is charged.</SimulatedNote>
+      <Text style={[styles.metaText, { marginTop: 14 }]}>
+        {liveRazorpay
+          ? 'Opens Razorpay Checkout (UPI, Cards, NetBanking & Wallets) and saves a verified receipt.'
+          : 'Razorpay keys are not set yet — confirming runs server Test Mode and saves a real receipt.'}
+      </Text>
+      {error ? <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '600', marginTop: 10 }}>{error}</Text> : null}
     </FormSheet>
   );
 }
 
 function ReceiptSheet({ booking: b, onClose }: { booking: Booking; onClose: () => void }) {
   const styles = useThemedStyles(makeStyles);
+  const { payments, showToast } = useApp();
+  const bookingPayments = payments.filter((p) => p.bookingId === b.id);
+  const latestPayment = bookingPayments.find((p) => p.status === 'Received') ?? bookingPayments[0];
   const cancelled = b.status === 'Cancelled';
   const tolls = b.tollCharges ?? 0;
   const fines = b.fineCharges ?? 0;
@@ -724,7 +719,26 @@ function ReceiptSheet({ booking: b, onClose }: { booking: Booking; onClose: () =
   const balance = Math.max(0, extras - b.depositAmount);
 
   return (
-    <FormSheet visible title={`Receipt · ${b.id}`} onClose={onClose} onSubmit={onClose} footer={<Button label="Done" onPress={onClose} />}>
+    <FormSheet
+      visible
+      title={`Receipt · ${b.id}`}
+      onClose={onClose}
+      onSubmit={onClose}
+      footer={
+        <>
+          {latestPayment && Platform.OS === 'web' ? (
+            <Button
+              label="Download PDF"
+              variant="outline"
+              icon={(c) => <Download size={14} color={c} />}
+              onPress={() => {
+                if (!downloadCustomerReceiptPdf(latestPayment, b)) showToast('Receipt PDF downloaded');
+              }}
+            />
+          ) : null}
+          <Button label="Done" onPress={onClose} />
+        </>
+      }>
       <Text style={styles.sheetLead}>
         {b.vehicleName} · {formatDate(b.pickupDate)} – {formatDate(b.returnDate)} · {b.days} {b.days === 1 ? 'day' : 'days'}
       </Text>
@@ -739,6 +753,20 @@ function ReceiptSheet({ booking: b, onClose }: { booking: Booking; onClose: () =
       {b.discount > 0 ? <SheetLine label="Discounts" value={formatINR(-b.discount)} /> : null}
       <SheetLine label="Tax" value={formatINR(b.tax)} />
       <SheetLine label="Rental total" value={formatINR(b.totalAmount)} strong />
+
+      {bookingPayments.length > 0 ? (
+        <>
+          <Divider />
+          <Text style={styles.blockTitle}>Payment transactions</Text>
+          {bookingPayments.map((p) => (
+            <SheetLine
+              key={p.id}
+              label={`${p.receiptNo ?? p.txnRef} · ${p.method} · ${formatDate(p.date, false)}`}
+              value={formatINR(p.amount)}
+            />
+          ))}
+        </>
+      ) : null}
 
       {cancelled ? (
         <>

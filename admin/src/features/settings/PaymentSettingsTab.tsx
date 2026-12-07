@@ -37,11 +37,22 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
 
   const saveGateway = () => {
     setTouched(true);
-    if (!form.merchantId.trim()) return;
-    const next = { ...settings, gateway: form.gateway, merchantId: form.merchantId.trim(), gatewayConfigured: true };
+    const keyId = (form.razorpayKeyId ?? '').trim();
+    const keySecret = (form.razorpayKeySecret ?? '').trim();
+    const hasRazorpay = Boolean(keyId && (keySecret || settings.razorpayKeySecretSet));
+    if (!hasRazorpay && !form.merchantId.trim()) return;
+    const next: PaymentSettings = {
+      ...settings,
+      gateway: form.gateway,
+      merchantId: form.merchantId.trim() || keyId,
+      razorpayKeyId: keyId,
+      ...(keySecret ? { razorpayKeySecret: keySecret } : {}),
+      razorpayKeySecretSet: Boolean(keySecret || settings.razorpayKeySecretSet),
+      gatewayConfigured: true,
+    };
     save(next);
-    setForm((f) => ({ ...f, merchantId: next.merchantId, gatewayConfigured: true }));
-    showToast('Gateway details saved (simulated: nothing is connected)');
+    setForm((f) => ({ ...f, merchantId: next.merchantId, razorpayKeyId: keyId, razorpayKeySecret: '', gatewayConfigured: true }));
+    showToast(hasRazorpay ? 'Razorpay keys saved — online checkout active' : 'Gateway details saved');
   };
 
   return (
@@ -56,26 +67,50 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
         </Card>
       </Section>
 
-      <Section title="Payment gateway" subtitle="Online payments and refunds">
-        <SimulatedNote>Real payment gateway integration is pending. No payment is taken and no connection is made.</SimulatedNote>
+      <Section title="Payment gateway" subtitle="Online payments and refunds (Razorpay Checkout)">
+        {!(settings.razorpayKeyId && settings.razorpayKeySecretSet) ? (
+          <SimulatedNote>Add your Razorpay Key ID &amp; Key Secret below (Test or Live) to enable real Razorpay Checkout. Without keys, customer payments run in server Test Mode.</SimulatedNote>
+        ) : null}
         <Card style={{ marginTop: 8 }}>
           <View style={styles.rowHead}>
             <Text style={[styles.title, { flex: 1 }]}>{form.gateway}</Text>
-            <Badge label={settings.gatewayConfigured ? 'Details saved — not connected' : 'Not connected — simulated'} tone="warning" />
+            <Badge
+              label={
+                settings.razorpayKeyId && settings.razorpayKeySecretSet
+                  ? 'Razorpay active'
+                  : settings.gatewayConfigured
+                    ? 'Merchant saved — Test mode'
+                    : 'Test mode (no API keys)'
+              }
+              tone={settings.razorpayKeyId && settings.razorpayKeySecretSet ? 'success' : 'warning'}
+            />
           </View>
           <ChipGroup options={GATEWAYS} value={form.gateway} onChange={(gateway) => patch({ gateway })} />
           <View style={{ height: 14 }} />
           <FormScope onSubmit={saveGateway}>
           <Field
-            label="Merchant ID"
+            label="Razorpay Key ID"
+            value={form.razorpayKeyId ?? ''}
+            onChangeText={(razorpayKeyId) => patch({ razorpayKeyId })}
+            placeholder="rzp_test_xxxxxxxxxxxxxx"
+          />
+          <Field
+            label={settings.razorpayKeySecretSet ? 'Razorpay Key Secret (saved — leave blank to keep)' : 'Razorpay Key Secret'}
+            value={form.razorpayKeySecret ?? ''}
+            onChangeText={(razorpayKeySecret) => patch({ razorpayKeySecret })}
+            placeholder={settings.razorpayKeySecretSet ? '••••••••••••••••' : 'Enter secret key from Razorpay Dashboard'}
+            secureTextEntry
+          />
+          <Field
+            label="Merchant ID (optional)"
             value={form.merchantId}
             onChangeText={(merchantId) => patch({ merchantId })}
             placeholder="From your gateway dashboard"
-            error={touched && !form.merchantId.trim() && !settings.gatewayConfigured ? 'Merchant ID is required to save gateway details' : undefined}
+            error={touched && !form.merchantId.trim() && !(form.razorpayKeyId ?? '').trim() && !settings.gatewayConfigured ? 'Enter Razorpay Key ID or Merchant ID' : undefined}
           />
           <View style={styles.actions}>
             <Button label="Save gateway details" size="sm" onPress={saveGateway} />
-            {settings.gatewayConfigured ? <Button label="Clear" size="sm" variant="ghost" icon={(c) => <Unplug size={14} color={c} />} onPress={() => setClearing(true)} /> : null}
+            {settings.gatewayConfigured || settings.razorpayKeyId ? <Button label="Clear" size="sm" variant="ghost" icon={(c) => <Unplug size={14} color={c} />} onPress={() => setClearing(true)} /> : null}
           </View>
           </FormScope>
         </Card>
@@ -128,8 +163,8 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
         danger
         onCancel={() => setClearing(false)}
         onConfirm={() => {
-          save({ ...settings, merchantId: '', gatewayConfigured: false });
-          setForm((f) => ({ ...f, merchantId: '', gatewayConfigured: false }));
+          save({ ...settings, merchantId: '', razorpayKeyId: '', razorpayKeySecret: '', razorpayKeySecretSet: false, gatewayConfigured: false });
+          setForm((f) => ({ ...f, merchantId: '', razorpayKeyId: '', razorpayKeySecret: '', razorpayKeySecretSet: false, gatewayConfigured: false }));
           setClearing(false);
         }}
       />

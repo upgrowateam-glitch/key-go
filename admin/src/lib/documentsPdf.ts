@@ -2,6 +2,7 @@ import { formatDate, formatINR } from './format';
 import { PdfBuilder } from './pdf';
 import { companyStore } from '../services/settings';
 import type { AgreementFine, Booking, Customer, Vehicle } from '../types';
+import type { PaymentRecord } from '../services/finance';
 
 const whenIst = (iso?: string) =>
   iso
@@ -175,4 +176,50 @@ export function downloadTablePdf(opts: {
   }
   pdf.drawTable(opts.headers, opts.rows, opts.weights);
   return pdf.save(opts.filename);
+}
+
+/** Directly downloads a payment receipt as `<receiptNo>.pdf`. */
+export function downloadPaymentReceiptPdf(p: PaymentRecord, booking?: Booking, customer?: Customer) {
+  const pdf = new PdfBuilder('KeyGo Car Rentals');
+  const receiptLabel = p.receiptNo ?? p.id;
+
+  pdf.drawCompanyHeader({
+    companyLines: companyLines(),
+    title: 'Payment receipt',
+    docId: receiptLabel,
+    metaLines: [
+      { text: `Date: ${formatDate(p.date)}` },
+      { text: `Status: ${p.status}`, color: p.status === 'Received' ? '#0B3A2C' : '#B42318', bold: true },
+    ],
+  });
+
+  pdf.drawBoxPair(
+    {
+      label: 'Received from',
+      title: p.customerName,
+      lines: [customer?.phone ?? booking?.customerPhone ?? '', customer?.email ?? ''].filter(Boolean),
+    },
+    {
+      label: 'Booking',
+      title: booking ? `${booking.id} · ${booking.vehicleName}` : p.bookingId,
+      lines: booking ? [booking.vehicleNumber, `${formatDate(booking.pickupDate, false)} – ${formatDate(booking.returnDate, false)}`] : [],
+    },
+  );
+
+  pdf.drawSummaryRows([
+    { label: 'Receipt number', value: receiptLabel },
+    { label: 'Transaction reference', value: p.txnRef },
+    ...(p.orderId ? [{ label: 'Gateway order ID', value: p.orderId }] : []),
+    { label: 'Gateway / Mode', value: p.gateway === 'Razorpay' ? `Razorpay (${p.mode === 'razorpay' ? 'Checkout' : 'Test mode'})` : 'Branch / Manual' },
+    { label: 'Payment method', value: p.method },
+    ...(p.stage ? [{ label: 'Payment stage', value: p.stage === 'deposit' ? 'Refundable security deposit' : 'Rental balance' }] : []),
+    { label: 'Amount received', value: formatINR(p.amount), strong: true },
+  ]);
+
+  pdf.drawNotes([
+    'This computer-generated receipt confirms the transaction recorded in KeyGo.',
+    'Refundable security deposits are returned after vehicle return inspection less any applicable tolls, fuel or fines.',
+  ]);
+
+  return pdf.save(`${receiptLabel}.pdf`);
 }

@@ -1,11 +1,12 @@
 import { useRouter } from '@/shims/expo-router';
-import { AlertTriangle, CheckCircle2, Circle, CreditCard, Plus, RotateCcw, Undo2 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Circle, CreditCard, Download, Plus, RotateCcw, Undo2 } from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Badge, Button, Checkbox, ChipGroup, ConfirmDialog, DataTable, Divider, EmptyState, Field, FormRow, FormSheet, Grid, KeyValueGrid, Section, SegmentedControl, StatTile, type Column } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadPaymentReceiptPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import {
     createRefund,
@@ -36,9 +37,16 @@ export default function PaymentsTab() {
   const styles = useThemedStyles(makeFinanceStyles);
   const router = useRouter();
   const { cols, isPhone } = useResponsive();
-  const { bookings, showToast } = useApp();
+  const { bookings, customers, showToast } = useApp();
   const pay = useResource(fetchPayments);
   const ref = useResource(fetchRefunds);
+
+  // Refresh payments list automatically whenever bookings/settings update via WebSocket
+  useEffect(() => {
+    void pay.reload();
+    void ref.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings]);
   const [query, setQuery] = useState('');
   const [method, setMethod] = useState<'All' | PaymentMethod>('All');
   const [status, setStatus] = useState<(typeof STATUS)[number]>('All');
@@ -245,19 +253,36 @@ export default function PaymentsTab() {
         title={detail ? `Payment ${detail.id}` : 'Payment'}
         onClose={() => setDetail(null)}
         footer={
-          detail?.session && detail.status === 'Received' ? (
-            <Button label="Void payment" variant="danger" onPress={() => setVoiding(detail)} />
-          ) : undefined
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            {detail ? (
+              <Button
+                label="Download Receipt PDF"
+                variant="outline"
+                icon={(c) => <Download size={14} color={c} />}
+                onPress={() => {
+                  const b = bookings.find((x) => x.id === detail.bookingId);
+                  const cust = b?.customerId ? customers.find((c) => c.id === b.customerId) : undefined;
+                  downloadPaymentReceiptPdf(detail, b, cust);
+                }}
+              />
+            ) : null}
+            {detail?.session && detail.status === 'Received' ? (
+              <Button label="Void payment" variant="danger" onPress={() => setVoiding(detail)} />
+            ) : null}
+          </View>
         }>
         {detail ? (
           <View>
             <KeyValueGrid
               cols={2}
               items={[
+                { label: 'Receipt no', value: detail.receiptNo ?? detail.id },
                 { label: 'Transaction ref', value: detail.txnRef },
                 { label: 'Status', value: <Badge label={detail.status} tone={detail.status === 'Received' ? 'success' : 'neutral'} /> },
                 { label: 'Amount', value: formatINR(detail.amount) },
                 { label: 'Method', value: detail.method },
+                { label: 'Gateway', value: detail.gateway === 'Razorpay' ? `Razorpay (${detail.mode === 'razorpay' ? 'Checkout' : 'Test'})` : 'Manual' },
+                ...(detail.orderId ? [{ label: 'Order ID', value: detail.orderId }] : []),
                 { label: 'Date', value: formatDate(detail.date) },
                 { label: 'Customer', value: detail.customerName },
                 { label: 'Booking', value: detail.bookingId },

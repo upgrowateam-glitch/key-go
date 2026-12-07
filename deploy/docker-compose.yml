@@ -57,6 +57,9 @@ services:
       TRACCAR_URL: http://127.0.0.1:4180
       TRACCAR_EMAIL: ${TRACCAR_EMAIL:-}
       TRACCAR_PASSWORD: ${TRACCAR_PASSWORD:-}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
     volumes:
       - keygo-storage:/app/storage
     labels:

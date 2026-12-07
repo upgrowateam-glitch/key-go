@@ -14,6 +14,7 @@ import { normaliseLicence } from '../domain/licence';
 import { actorOf } from '../identity/audit.service';
 import { IdentityService } from '../identity/identity.service';
 import { ExtensionsService } from '../domain/extensions.service';
+import { PaymentsService } from '../domain/payments.service';
 
 class CreateBookingDto {
   /** Optional id chosen by the app, so it can show the booking before the server answers. */
@@ -55,6 +56,7 @@ export class MeController {
     private readonly bookings: BookingsService,
     private readonly identity: IdentityService,
     private readonly extensions: ExtensionsService,
+    private readonly payments: PaymentsService,
   ) {}
 
   /** The customer's own documents (status only; staff names left out). */
@@ -86,11 +88,13 @@ export class MeController {
     ]);
     const ids = new Set(bookings.map((b) => b.id as string));
     const mine = (r: Json) => ids.has(r.bookingId as string);
-    const [agreements, inspections, fastagLogs, notifications] = await Promise.all([
+    const [agreements, inspections, fastagLogs, notifications, payments, paymentGateway] = await Promise.all([
       this.store.listWhere('agreements', mine),
       this.store.listWhere('inspections', mine),
       this.store.listWhere('fastagLogs', mine),
       this.store.listWhere('notifications', (n) => n.customerId === me.sub),
+      this.payments.listForCustomer(me.sub, ids),
+      this.payments.publicConfig(),
     ]);
     return {
       customer: customerToApi(customer, await this.docs(me), { forCustomer: true }),
@@ -100,6 +104,8 @@ export class MeController {
       inspections,
       fastagLogs,
       notifications,
+      payments,
+      paymentGateway,
       loyaltyTiers,
       // Rules and lists the app needs to price trips the same way as the server
       pricing: await this.bookings.pricing(),
@@ -200,12 +206,14 @@ export class MeController {
 
   @Post('bookings/:id/pay')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Record a payment (online payment gateway pending): the deposit confirms a quote, the balance settles it' })
+  @ApiOperation({ summary: 'Record a payment (used when gateway is in test mode; live Razorpay requires /payment/order + /payment/verify)' })
   async pay(@CurrentUser() me: AuthPayload, @Param('id') id: string) {
-    const b = await this.ownBooking(me, id);
-    if (b.paymentStatus === 'UNPAID') return this.confirm(me, id);
-    if (b.paymentStatus !== 'DEPOSIT_PAID') throw new BadRequestException('Nothing is due on this booking.');
-    return this.bookings.patchBooking(id, { paymentStatus: 'Paid' });
+    const order = await this.payments.createOrder(me.sub, id);
+    if (order.mode === 'razorpay') {
+      throw new BadRequestException('Complete online payment via Razorpay checkout.');
+    }
+    const result = await this.payments.verifyAndRecord(me.sub, id, { orderId: order.orderId });
+    return result.booking;
   }
 
   @Post('bookings/:id/cancel')

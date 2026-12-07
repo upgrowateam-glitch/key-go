@@ -26,8 +26,14 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export interface PaymentRecord {
   id: string;
+  receiptNo?: string;
   txnRef: string;
+  orderId?: string;
+  gateway?: 'Razorpay' | 'Manual';
+  mode?: 'razorpay' | 'test';
+  stage?: 'deposit' | 'balance';
   bookingId: string;
+  customerId?: string;
   customerName: string;
   method: PaymentMethod;
   amount: number;
@@ -35,7 +41,7 @@ export interface PaymentRecord {
   status: 'Received' | 'Voided';
   /** Ledger entry this payment posted to. */
   ledgerRef: string;
-  /** Recorded in the portal (rather than taken from the booking's payment status), so it can be voided. */
+  /** Recorded in the portal or paid online, so receipts & audit trail stay intact. */
   session?: boolean;
 }
 
@@ -164,7 +170,9 @@ export const recordPayment = async (input: PaymentInput) => {
   });
   const created: PaymentRecord = {
     id: newId('PAY'),
+    receiptNo: `KG-INV-${String(payments.length + 1).padStart(4, '0')}`,
     txnRef,
+    gateway: 'Manual',
     bookingId: input.booking.id,
     customerName: input.booking.customerName,
     method: input.method,

@@ -65,6 +65,19 @@ class Env {
   @IsOptional()
   @IsString()
   TRACCAR_PASSWORD?: string;
+
+  /** Optional Razorpay API credentials (may also be saved in Admin -> Settings -> Payment Settings). */
+  @IsOptional()
+  @IsString()
+  RAZORPAY_KEY_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  RAZORPAY_KEY_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  RAZORPAY_WEBHOOK_SECRET?: string;
 }
 
 export function validateEnv(config: Record<string, unknown>) {

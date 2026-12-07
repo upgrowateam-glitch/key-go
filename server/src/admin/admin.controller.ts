@@ -11,6 +11,7 @@ import { actorOf, AuditService } from '../identity/audit.service';
 import { encrypt } from '../common/crypto';
 import { IdentityService } from '../identity/identity.service';
 import { checkName, StoreService } from '../domain/store.service';
+import { PaymentsService } from '../domain/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
@@ -60,6 +61,7 @@ export class AdminController {
     private readonly audit: AuditService,
     private readonly whatsapp: WhatsAppService,
     private readonly realtime: RealtimeService,
+    private readonly payments: PaymentsService,
   ) {}
 
   /** Identity documents of one customer (or all customers), for the customer views. */
@@ -89,13 +91,17 @@ export class AdminController {
     // Purchase price and loan details are for people who manage the fleet
     const fleetEditor = can(me.role, 'fleet', 'edit');
     const shownVehicles = fleetEditor ? vehicles : vehicles.map(({ purchaseCost: _cost, loanDetails: _loan, ...v }) => v);
+    const filteredSettings = Object.fromEntries(Object.entries(settings).filter(([key]) => canReadSetting(me, key)));
+    if ('settings.payments' in filteredSettings) {
+      filteredSettings['settings.payments'] = await this.payments.sanitizeSettingsForAdmin(filteredSettings['settings.payments']);
+    }
     return {
       vehicles: shownVehicles,
       bookings,
       customers: customers.map((c) => customerToApi(c, docs.get(c.id))),
       // Driver pay is served by its own routes (with the audit log), not as plain records
       records: Object.fromEntries(Object.entries(records).filter(([collection]) => see(areaOfCollection(collection)) && !PROTECTED_COLLECTIONS.has(collection))),
-      settings: Object.fromEntries(Object.entries(settings).filter(([key]) => canReadSetting(me, key))),
+      settings: filteredSettings,
     };
   }
 
@@ -237,7 +243,8 @@ export class AdminController {
   async getSetting(@Param('key') key: string, @CurrentUser() me: AuthPayload) {
     if (reservedSetting(checkName('setting', key))) throw new ForbiddenException('See Settings → Permissions.');
     if (!canReadSetting(me, key)) ensure(me, areaOfSetting(key), 'view');
-    return { key, value: await this.store.setting(key, null) };
+    const raw = await this.store.setting(key, null);
+    return { key, value: key === 'settings.payments' ? await this.payments.sanitizeSettingsForAdmin(raw) : raw };
   }
 
   @Put('settings/:key')
@@ -245,6 +252,8 @@ export class AdminController {
   async saveSetting(@Param('key') key: string, @Body() body: { value: unknown }, @CurrentUser() me: AuthPayload) {
     if (reservedSetting(checkName('setting', key))) throw new ForbiddenException('Change access in Settings → Permissions.');
     ensure(me, areaOfSetting(key), 'edit');
-    return { key, value: await this.store.saveSetting(key, body?.value ?? null, me.name) };
+    const nextValue = key === 'settings.payments' ? await this.payments.mergeSettingsBeforeSave(body?.value ?? null) : (body?.value ?? null);
+    const saved = await this.store.saveSetting(key, nextValue, me.name);
+    return { key, value: key === 'settings.payments' ? await this.payments.sanitizeSettingsForAdmin(saved) : saved };
   }
 }

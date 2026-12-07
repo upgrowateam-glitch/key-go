@@ -11,7 +11,7 @@ export default function AgreementsPage() {
   return (
     <SectionPage
       section="agreements"
-      pendingIntegration="E-signature and PDF generation are simulated. Aadhaar eSign and server-side PDFs are pending integration."
+      pendingIntegration="Agreements, drawn e-signatures, and direct PDF downloads are active. Aadhaar eSign integration is optional and pending."
       tabs={{
         'agreement-list': AgreementListTab,
         'agreement-details': AgreementDetailsTab,

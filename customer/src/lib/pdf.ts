@@ -1,5 +1,5 @@
 import { formatDate, formatINR } from './format';
-import type { AgreementFine, Booking } from '../types';
+import type { AgreementFine, Booking, CustomerPayment } from '../types';
 
 const PAGE_W_PT = 595.28;
 const PAGE_H_PT = 841.89;
@@ -210,6 +210,105 @@ export function downloadCustomerAgreementPdf(opts: {
   const a = document.createElement('a');
   a.href = url;
   a.download = `${b.id}-agreement.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+/** Downloads a KeyGo payment receipt PDF on web. Returns false on native. */
+export function downloadCustomerReceiptPdf(p: CustomerPayment, b?: Booking): boolean {
+  if (typeof document === 'undefined') return false;
+  const page = document.createElement('canvas');
+  page.width = PDF_W;
+  page.height = PDF_H;
+  const ctx = page.getContext('2d')!;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, PDF_W, PDF_H);
+
+  const receiptLabel = p.receiptNo ?? p.id;
+  let y = 104;
+
+  // Brand + title
+  ctx.fillStyle = '#0C3B2E';
+  ctx.beginPath();
+  ctx.roundRect(MARGIN, y - 40, 52, 52, 13);
+  ctx.fill();
+  ctx.fillStyle = '#0B3A2C';
+  ctx.font = `800 38px ${FONT_FAMILY}`;
+  ctx.fillText('KeyGo', MARGIN + 68, y);
+  ctx.font = `800 32px ${FONT_FAMILY}`;
+  ctx.textAlign = 'right';
+  ctx.fillText('Payment receipt', PDF_W - MARGIN, y - 6);
+  ctx.textAlign = 'left';
+  y += 38;
+  ctx.font = `500 22px ${FONT_FAMILY}`;
+  ctx.fillStyle = '#5B6560';
+  ctx.fillText(`Receipt ${receiptLabel} · ${formatDate(p.date)}`, MARGIN, y);
+  y += 28;
+  ctx.strokeStyle = '#0B3A2C';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(MARGIN, y);
+  ctx.lineTo(PDF_W - MARGIN, y);
+  ctx.stroke();
+  y += 42;
+
+  const drawRows = (title: string, rows: [string, string][]) => {
+    ctx.font = `800 20px ${FONT_FAMILY}`;
+    ctx.fillStyle = '#0B3A2C';
+    ctx.fillText(title.toUpperCase(), MARGIN, y);
+    y += 36;
+    for (const [k, v] of rows) {
+      ctx.font = `500 22px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#5B6560';
+      ctx.textAlign = 'left';
+      ctx.fillText(k, MARGIN, y);
+      ctx.font = `600 22px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#1F2421';
+      ctx.textAlign = 'right';
+      ctx.fillText(v, PDF_W - MARGIN, y, CONTENT_W * 0.65);
+      ctx.textAlign = 'left';
+      y += 14;
+      ctx.strokeStyle = '#EEF1EF';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(MARGIN, y);
+      ctx.lineTo(PDF_W - MARGIN, y);
+      ctx.stroke();
+      y += 34;
+    }
+    y += 16;
+  };
+
+  drawRows('Transaction details', [
+    ['Receipt number', receiptLabel],
+    ['Transaction ref', p.txnRef],
+    ...(p.orderId ? [['Order ID', p.orderId] as [string, string]] : []),
+    ['Customer', p.customerName],
+    ['Method', p.method],
+    ['Gateway', p.gateway === 'Razorpay' ? `Razorpay (${p.mode === 'razorpay' ? 'Online Checkout' : 'Test Mode'})` : 'Manual'],
+    ['Status', p.status],
+    ['Amount paid', formatINR(p.amount)],
+  ]);
+
+  if (b) {
+    drawRows('Booking summary', [
+      ['Booking ID', b.id],
+      ['Vehicle', `${b.vehicleName} · ${b.vehicleNumber}`],
+      ['Trip dates', `${formatDate(b.pickupDate, false)} – ${formatDate(b.returnDate, false)} (${b.days}d)`],
+      ['Rental total', formatINR(b.totalAmount)],
+      ['Security deposit', formatINR(b.depositAmount)],
+      ['Payment status', b.paymentStatus],
+    ]);
+  }
+
+  const blob = buildPdfBlob([page]);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${receiptLabel}.pdf`;
   document.body.appendChild(a);
   a.click();
   a.remove();

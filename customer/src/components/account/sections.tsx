@@ -13,6 +13,7 @@ import {
   ClipboardCheck,
   Copy,
   CreditCard,
+  Download,
   FileSignature,
   FileText,
   History,
@@ -30,6 +31,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { useContact, phoneDigits } from '../../hooks/useContact';
 import { formatDate, formatINR, formatKm } from '../../lib/format';
+import { downloadCustomerReceiptPdf } from '../../lib/pdf';
 import { ratesFor } from '../../data/pricing';
 import { changePassword, signOut, signOutEverywhere } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -603,28 +605,65 @@ function EmergencyBody() {
 // ---------------------------------------------------------------- Payments
 
 function PaymentsBody() {
-  const { mine } = useMe();
+  const { mine, payments } = useMe();
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const list = mine.filter((b) => b.status !== 'Cancelled' || b.paymentStatus !== 'Unpaid');
-  const paid = list.reduce((s, b) => s + paidOn(b), 0);
+  const paidFromTxns = payments.filter((p) => p.status === 'Received').reduce((s, p) => s + p.amount, 0);
+  const paid = paidFromTxns > 0 ? paidFromTxns : list.reduce((s, b) => s + paidOn(b), 0);
   const due = list.reduce((s, b) => s + dueOn(b), 0);
-  if (!list.length) return <Empty title="No payments yet" message="Payments for your bookings will be listed here." icon={(c) => <CreditCard size={22} color={c} />} />;
+  if (!list.length && !payments.length) {
+    return <Empty title="No payments yet" message="Payments for your bookings will be listed here." icon={(c) => <CreditCard size={22} color={c} />} />;
+  }
   return (
     <View style={{ gap: 14 }}>
       <Summary items={[{ label: 'Paid so far', value: formatINR(paid), tone: 'success' }, { label: 'Due now', value: formatINR(due), tone: due ? 'danger' : undefined }]} />
-      <List>
-        {list.map((b) => {
-          const d = dueOn(b);
-          return (
-            <BookingRow
-              key={b.id}
-              b={b}
-              sub={`${b.id} · paid ${formatINR(paidOn(b))}${d ? ` · due ${formatINR(d)}` : ''}`}
-              right={d ? <Button label="Pay" size="sm" variant="highlight" onPress={() => router.push(`/rental/${encodeURIComponent(b.id)}/pay` as never)} /> : <Badge label={b.paymentStatus} tone={b.paymentStatus === 'Refunded' ? 'info' : 'success'} />}
-            />
-          );
-        })}
-      </List>
+      {list.length ? (
+        <List>
+          {list.map((b) => {
+            const d = dueOn(b);
+            return (
+              <BookingRow
+                key={b.id}
+                b={b}
+                sub={`${b.id} · paid ${formatINR(paidOn(b))}${d ? ` · due ${formatINR(d)}` : ''}`}
+                right={d ? <Button label="Pay" size="sm" variant="highlight" onPress={() => router.push(`/rental/${encodeURIComponent(b.id)}/pay` as never)} /> : <Badge label={b.paymentStatus} tone={b.paymentStatus === 'Refunded' ? 'info' : 'success'} />}
+              />
+            );
+          })}
+        </List>
+      ) : null}
+      {payments.length ? (
+        <View style={{ gap: 8 }}>
+          <Text style={[styles.itemSub, { fontWeight: '700', textTransform: 'uppercase' }]}>Transaction history</Text>
+          <List>
+            {payments.map((p) => (
+              <View key={p.id} style={styles.item}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.itemTitle}>
+                    {p.receiptNo ?? p.txnRef} · {formatINR(p.amount)}
+                  </Text>
+                  <Text style={styles.itemSub}>
+                    {p.bookingId} · {p.method} · {p.txnRef} · {formatDate(p.date, false)}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Badge label={p.status} tone={p.status === 'Received' ? 'success' : 'neutral'} />
+                  {Platform.OS === 'web' ? (
+                    <Button
+                      label="PDF"
+                      size="sm"
+                      variant="outline"
+                      icon={(c) => <Download size={13} color={c} />}
+                      onPress={() => downloadCustomerReceiptPdf(p, mine.find((x) => x.id === p.bookingId))}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </List>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -651,7 +690,7 @@ function DepositBody() {
 }
 
 function InvoicesBody() {
-  const { mine, me } = useMe();
+  const { mine, me, payments } = useMe();
   const styles = useThemedStyles(makeStyles);
   const [open, setOpen] = useState<string | null>(null);
   const list = mine.filter((b) => paidOn(b) > 0);
@@ -659,6 +698,8 @@ function InvoicesBody() {
   return (
     <View style={{ gap: 10 }}>
       {list.map((b) => {
+        const txns = payments.filter((p) => p.bookingId === b.id);
+        const latestTxn = txns.find((p) => p.status === 'Received') ?? txns[0];
         const extras = (b.fuelCharges ?? 0) + (b.tollCharges ?? 0) + (b.fineCharges ?? 0) + (b.damageCharges ?? 0);
         const receipt = [
           `KeyGo receipt · ${b.id}`,
@@ -672,6 +713,7 @@ function InvoicesBody() {
           `Deposit: ${formatINR(b.depositAmount)}`,
           extras ? `Extra charges: ${formatINR(extras)}` : '',
           `Payment: ${b.paymentStatus}`,
+          ...(latestTxn ? [`Receipt: ${latestTxn.receiptNo ?? latestTxn.id} · Ref: ${latestTxn.txnRef}`] : []),
         ]
           .filter(Boolean)
           .join('\n');
@@ -696,7 +738,13 @@ function InvoicesBody() {
                 <Row label="Rental total" value={formatINR(b.totalAmount)} strong />
                 <Row label="Security deposit" value={formatINR(b.depositAmount)} />
                 {extras ? <Row label="Extra charges" value={formatINR(extras)} /> : null}
-                <View style={{ marginTop: 10 }}>
+                {txns.map((p) => (
+                  <Row key={p.id} label={`Txn ${p.receiptNo ?? p.txnRef} (${p.method})`} value={formatINR(p.amount)} />
+                ))}
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  {latestTxn && Platform.OS === 'web' ? (
+                    <Button label="Download PDF" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => downloadCustomerReceiptPdf(latestTxn, b)} />
+                  ) : null}
                   <Button label="Share receipt" size="sm" variant="outline" icon={(c) => <Share2 size={14} color={c} />} onPress={() => shareText(receipt, () => undefined)} />
                 </View>
               </>

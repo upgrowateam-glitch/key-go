@@ -1,7 +1,19 @@
 import { FLEET_PHOTOS } from '../data/fleetPhotos';
 import { applyPricingRules } from '../lib/pricing';
 import { api, API_URL } from '../lib/api';
-import type { Agreement, AgreementFine, Booking, Customer, FASTagLog, InspectionRecord, LoyaltyRewardTier, NotificationItem, Vehicle } from '../types';
+import type {
+  Agreement,
+  AgreementFine,
+  Booking,
+  Customer,
+  CustomerPayment,
+  FASTagLog,
+  InspectionRecord,
+  LoyaltyRewardTier,
+  NotificationItem,
+  PaymentGatewayConfig,
+  Vehicle,
+} from '../types';
 
 export interface Workspace {
   customer: Customer;
@@ -11,6 +23,8 @@ export interface Workspace {
   inspections: InspectionRecord[];
   fastagLogs: FASTagLog[];
   notifications: NotificationItem[];
+  payments?: CustomerPayment[];
+  paymentGateway?: PaymentGatewayConfig;
   loyaltyTiers: LoyaltyRewardTier[];
   /** Charges listed on every agreement, as set by KeyGo. */
   standardFines: AgreementFine[];
