@@ -48,9 +48,28 @@ export function nextAction(b: Booking): { label: string; href: string } | null {
   }
 }
 
-/** True when an active rental is past its return date. */
+/** Parses 'YYYY-MM-DD' + '10:00 AM' / '18:00' into an IST epoch timestamp (ms). */
+export function parseIstDateTime(date: string, time = '10:00 AM'): number {
+  const m = time.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  let hh = m ? parseInt(m[1], 10) : 10;
+  const mm = m ? parseInt(m[2], 10) : 0;
+  const meridiem = m?.[3]?.toUpperCase();
+  if (meridiem === 'PM' && hh < 12) hh += 12;
+  if (meridiem === 'AM' && hh === 12) hh = 0;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return Date.parse(`${date}T${pad(hh)}:${pad(mm)}:00+05:30`);
+}
+
+/** True when an active rental is past its scheduled return date and time. */
 export function isOverdue(b: Booking, today = TODAY) {
-  return b.status === 'Active' && daysBetween(b.returnDate, today) > 0;
+  if (b.status !== 'Active') return false;
+  const dayDiff = daysBetween(b.returnDate, today);
+  if (dayDiff > 0) return true;
+  if (dayDiff === 0) {
+    const dueMs = parseIstDateTime(b.returnDate, b.returnTime);
+    return Number.isFinite(dueMs) && Date.now() > dueMs;
+  }
+  return false;
 }
 
 /** Days of the rental elapsed so far (for active rentals). */

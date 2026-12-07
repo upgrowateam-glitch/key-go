@@ -6,7 +6,8 @@ import { Badge, Button, Card, ChipGroup, EmptyState, Grid, ProgressBar, Section,
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { daysBetween, formatDate, formatKm } from '../../lib/format';
-import { elapsedDays, isOverdue } from '../../lib/lifecycle';
+import { elapsedDays, isOverdue, rentalDurationLabel, returnStatusLabel } from '../../lib/lifecycle';
+import { ago, useGpsFeed, type CarPosition } from '../../services/gps';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Booking, Vehicle } from '../../types';
 import { FilterGroup, ListToolbar, Pager, usePaged } from '../agreements/listTools';
@@ -21,11 +22,13 @@ export default function ActiveRentalsTab() {
   const router = useRouter();
   const { cols, isPhone } = useResponsive();
   const { bookings, vehicles, today } = useApp();
+  const { feed } = useGpsFeed();
   const [filter, setFilter] = useState<Filter>('All');
   const [sort, setSort] = useState<Sort>('Return date');
   const [query, setQuery] = useState('');
 
   const vehicleById = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
+  const liveByVehicle = useMemo(() => new Map((feed?.cars ?? []).map((c) => [c.vehicleId, c])), [feed]);
   const active = useMemo(() => bookings.filter((b) => b.status === 'Active'), [bookings]);
   const overdueCount = active.filter((b) => isOverdue(b, today)).length;
   const totalKm = active.reduce((s, b) => s + (b.kmDriven ?? 0), 0);
@@ -68,7 +71,7 @@ export default function ActiveRentalsTab() {
           onPress={() => setFilter(overdueCount ? 'Overdue' : 'All')}
         />
         <StatTile label="Km driven (active)" value={formatKm(totalKm)} tone="info" icon={(c) => <Route size={16} color={c} />} />
-        <StatTile label="Fleet utilization" value={`${fleetAvg}%`} tone="primary" hint="Last 30 days · sample" icon={(c) => <Gauge size={16} color={c} />} onPress={() => router.replace('/tracking?tab=utilization')} />
+        <StatTile label="Fleet utilization" value={`${fleetAvg}%`} tone="primary" hint="Last 30 days" icon={(c) => <Gauge size={16} color={c} />} onPress={() => router.replace('/tracking?tab=utilization')} />
       </Grid>
 
       <Section title="Active rentals" subtitle={`${shown.length} of ${active.length} shown`}>
@@ -90,7 +93,14 @@ export default function ActiveRentalsTab() {
         ) : (
           <Grid cols={cols(1, 2, 2)}>
             {paged.pageRows.map((b) => (
-              <RentalCard key={b.id} booking={b} vehicle={vehicleById.get(b.vehicleId)} today={today} onOpen={() => router.push(`/bookings/${encodeURIComponent(b.id)}`)} />
+              <RentalCard
+                key={b.id}
+                booking={b}
+                vehicle={vehicleById.get(b.vehicleId)}
+                liveGps={liveByVehicle.get(b.vehicleId)}
+                today={today}
+                onOpen={() => router.push(`/bookings/${encodeURIComponent(b.id)}`)}
+              />
             ))}
           </Grid>
         )}
@@ -100,16 +110,23 @@ export default function ActiveRentalsTab() {
   );
 }
 
-function RentalCard({ booking: b, vehicle, today, onOpen }: { booking: Booking; vehicle?: Vehicle; today: string; onOpen: () => void }) {
+function RentalCard({ booking: b, vehicle, liveGps, today, onOpen }: { booking: Booking; vehicle?: Vehicle; liveGps?: CarPosition; today: string; onOpen: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const overdue = isOverdue(b, today);
   const elapsed = elapsedDays(b, today);
-  const lateBy = daysBetween(b.returnDate, today);
   const left = Math.max(0, daysBetween(today, b.returnDate));
+  const retStatus = returnStatusLabel(b, today);
+  const durationText = rentalDurationLabel(b);
+  const gpsLabel = liveGps
+    ? `${liveGps.status === 'online' ? 'Live' : 'Last seen'} · ${liveGps.speedKmh ?? 0} km/h${liveGps.lat != null ? ` (${liveGps.lat.toFixed(3)}, ${liveGps.lng?.toFixed(3)})` : ''}`
+    : vehicle
+      ? `${vehicle.gps.area} · ${vehicle.gps.speedKmh} km/h`
+      : 'No GPS fix';
+
   return (
     <Card onPress={onOpen}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }} accessibilityLabel={`Rental ${b.id}, ${b.customerName}, ${overdue ? 'overdue' : 'on time'}`}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }} accessibilityLabel={`Rental ${b.id}, ${b.customerName}, ${retStatus.label}`}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.cellTitle} numberOfLines={1}>
             {b.customerName}
@@ -118,16 +135,23 @@ function RentalCard({ booking: b, vehicle, today, onOpen }: { booking: Booking; 
             {b.id} · {b.vehicleName} · {b.vehicleNumber}
           </Text>
         </View>
-        {overdue ? <Badge label={`Overdue ${lateBy}d`} tone="danger" /> : <Badge label="On time" tone="success" />}
+        <Badge label={retStatus.label} tone={retStatus.tone} />
       </View>
 
-      <View style={{ marginTop: 14 }}>
+      <View style={{ marginTop: 10, gap: 3 }}>
+        <Text style={styles.metaLabel}>
+          Start: <Text style={{ color: colors.txt, fontWeight: '600' }}>{formatDate(b.pickupDate, false)} · {b.pickupTime}</Text> → End:{' '}
+          <Text style={{ color: colors.txt, fontWeight: '600' }}>{formatDate(b.returnDate, false)} · {b.returnTime}</Text>
+        </Text>
+      </View>
+
+      <View style={{ marginTop: 10 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
           <Text style={styles.metaLabel}>
-            {elapsed} of {b.days} day{b.days === 1 ? '' : 's'} elapsed
+            Day {elapsed} of {durationText}
           </Text>
           <Text style={[styles.metaLabel, overdue && { color: colors.danger, fontWeight: '700' }]}>
-            {overdue ? `Was due ${formatDate(b.returnDate, false)}` : left === 0 ? `Returns today ${b.returnTime}` : `Returns ${formatDate(b.returnDate, false)} · ${left}d left`}
+            {overdue ? `Was due ${formatDate(b.returnDate, false)} · ${b.returnTime}` : left === 0 ? `Due today · ${b.returnTime}` : `${left}d remaining`}
           </Text>
         </View>
         <ProgressBar value={b.days ? elapsed / b.days : 0} tone={overdue ? 'danger' : 'primary'} />
@@ -136,16 +160,16 @@ function RentalCard({ booking: b, vehicle, today, onOpen }: { booking: Booking; 
       <View style={styles.metaRow}>
         <View style={styles.metaItem}>
           <Route size={14} color={colors.muted} />
-          <Text style={styles.metaText}>{b.kmDriven != null ? formatKm(b.kmDriven) : '—'} driven</Text>
+          <Text style={styles.metaText}>{b.kmDriven != null ? formatKm(b.kmDriven) : '0 km'} driven</Text>
         </View>
         <View style={[styles.metaItem, { flexShrink: 1 }]}>
-          <MapPin size={14} color={colors.muted} />
+          <MapPin size={14} color={liveGps?.status === 'online' ? colors.primaryText : colors.muted} />
           <Text style={styles.metaText} numberOfLines={1}>
-            {vehicle ? `${vehicle.gps.area} · ${vehicle.gps.speedKmh} km/h` : 'No GPS fix'}
+            {gpsLabel}
           </Text>
         </View>
       </View>
-      <Text style={styles.updated}>{vehicle ? `GPS updated ${vehicle.gps.updatedAt}` : ''}</Text>
+      <Text style={styles.updated}>{liveGps ? `Live GPS · updated ${ago(liveGps.at)}` : vehicle ? `Sample GPS · ${vehicle.gps.updatedAt}` : ''}</Text>
     </Card>
   );
 }

@@ -1,11 +1,14 @@
+import { Download } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Card, ChipGroup, Column, DataTable, EmptyState, Grid, HBarChart, ProgressBar, Section, SegmentedControl, SimulatedNote, StatTile, StatusBadge } from '../../components/kit';
+import { Button, Card, ChipGroup, Column, DataTable, EmptyState, Grid, HBarChart, ProgressBar, Section, SegmentedControl, StatTile, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { addDays, daysBetween, formatDate } from '../../lib/format';
 import type { Booking, Vehicle } from '../../types';
 import { FilterGroup, ListToolbar, Pager, useCommonStyles, usePaged } from '../agreements/listTools';
+import { CsvButton } from '../finance/tableTools';
 
 /** Booking statuses that actually occupy the vehicle. */
 const OCCUPYING: Booking['status'][] = ['Confirmed', 'Active', 'Completed'];
@@ -98,8 +101,38 @@ export default function UtilizationTab() {
 
   return (
     <View>
-      <View style={{ marginBottom: 12 }}>
+      <View style={{ marginBottom: 12, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
         <SegmentedControl options={WINDOWS} value={windowDays} onChange={setWindowDays} labels={{ '7': 'Last 7 days', '30': 'Last 30 days', '90': 'Last 90 days' }} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <CsvButton
+            data={() => ({
+              filename: `keygo-utilization-${windowDays}d.csv`,
+              headers: ['Vehicle', 'Registration', 'Status', 'Booked days', 'Window (days)', 'Utilization (%)'],
+              rows: shown.map((u) => [u.vehicle.name, u.vehicle.vehicleNumber, u.vehicle.status, u.booked, days, u.pct]),
+            })}
+          />
+          <Button
+            label="Download PDF"
+            size="sm"
+            variant="outline"
+            icon={(c) => <Download size={14} color={c} />}
+            onPress={() =>
+              downloadTablePdf({
+                filename: `keygo-utilization-${windowDays}d.pdf`,
+                title: `Vehicle utilization report (${windowDays} days)`,
+                subtitle: `${formatDate(windowStart, false)} – ${formatDate(today)}`,
+                stats: [
+                  { label: 'Fleet average', value: `${fleetAvg}%` },
+                  { label: 'Vehicles in service', value: String(utilization.length) },
+                  { label: 'Idle vehicles', value: String(utilization.filter((u) => u.pct === 0).length) },
+                ],
+                headers: ['Vehicle', 'Number', 'Status', 'Booked days', 'Utilization'],
+                rows: shown.map((u) => [u.vehicle.name, u.vehicle.vehicleNumber, u.vehicle.status, `${u.booked} of ${days}`, `${u.pct}%`]),
+                weights: [1.8, 1.3, 1, 1, 1],
+              })
+            }
+          />
+        </View>
       </View>
       <Grid cols={cols(1, 3, 3)}>
         <StatTile label="Fleet average" value={`${fleetAvg}%`} tone="primary" hint={`${utilization.length} vehicles in service`} />
@@ -115,9 +148,9 @@ export default function UtilizationTab() {
             <EmptyState compact title="No vehicles in service" />
           )}
         </Card>
-        <SimulatedNote>
-          Sample calculation: days booked (confirmed, active or completed) that fall inside the last {days} days ÷ {days}, capped at 100%. Final utilization rules are pending business confirmation.
-        </SimulatedNote>
+        <Text style={[styles.sub, { marginTop: 8 }]}>
+          Calculated from confirmed, active and completed booking days inside {formatDate(windowStart, false)} – {formatDate(today)} ÷ {days} days (capped at 100%).
+        </Text>
       </Section>
 
       <Section title="By vehicle">

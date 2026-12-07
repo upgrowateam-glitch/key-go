@@ -48,9 +48,51 @@ export function nextAction(b: Booking): { label: string; href: string } | null {
   }
 }
 
-/** True when an active rental is past its return date. */
+/** Parses 'YYYY-MM-DD' + '10:00 AM' / '18:00' into an IST epoch timestamp (ms). */
+export function parseIstDateTime(date: string, time = '10:00 AM'): number {
+  const m = time.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  let hh = m ? parseInt(m[1], 10) : 10;
+  const mm = m ? parseInt(m[2], 10) : 0;
+  const meridiem = m?.[3]?.toUpperCase();
+  if (meridiem === 'PM' && hh < 12) hh += 12;
+  if (meridiem === 'AM' && hh === 12) hh = 0;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return Date.parse(`${date}T${pad(hh)}:${pad(mm)}:00+05:30`);
+}
+
+/** True when an active rental is past its scheduled return date and time. */
 export function isOverdue(b: Booking, today = TODAY) {
-  return b.status === 'Active' && daysBetween(b.returnDate, today) > 0;
+  if (b.status !== 'Active') return false;
+  const dayDiff = daysBetween(b.returnDate, today);
+  if (dayDiff > 0) return true;
+  if (dayDiff === 0) {
+    const dueMs = parseIstDateTime(b.returnDate, b.returnTime);
+    return Number.isFinite(dueMs) && Date.now() > dueMs;
+  }
+  return false;
+}
+
+/** Compact overdue string: e.g. 'Overdue 2d' or 'Overdue 4h'. */
+export function overdueLabel(b: Booking, today = TODAY): string {
+  const dayDiff = daysBetween(b.returnDate, today);
+  if (dayDiff > 0) return `Overdue ${dayDiff}d`;
+  const hrs = Math.max(1, Math.round((Date.now() - parseIstDateTime(b.returnDate, b.returnTime)) / 3_600_000));
+  return `Overdue ${hrs}h`;
+}
+
+/** Current return status of a rental. */
+export function returnStatusLabel(b: Booking, today = TODAY): { label: string; tone: 'success' | 'warning' | 'danger' | 'info' } {
+  if (b.status === 'Completed') return { label: 'Returned · Closed', tone: 'success' };
+  if (b.returnInspectionId) return { label: 'Inspected · Ready to settle', tone: 'warning' };
+  if (isOverdue(b, today)) return { label: overdueLabel(b, today), tone: 'danger' };
+  if (b.returnDate === today) return { label: `Due today · ${b.returnTime}`, tone: 'warning' };
+  return { label: 'Out on trip', tone: 'info' };
+}
+
+/** Total rental duration string including approved hour extensions. */
+export function rentalDurationLabel(b: Booking): string {
+  const base = `${b.days} day${b.days === 1 ? '' : 's'}`;
+  return b.extraHours ? `${base} + ${b.extraHours}h` : base;
 }
 
 /** Days of the rental elapsed so far (for active rentals). */

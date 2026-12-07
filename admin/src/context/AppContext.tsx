@@ -125,6 +125,7 @@ interface AppContextType {
   cancelBooking: (bookingId: string) => void;
   signAgreement: (bookingId: string, input: SignAgreementInput) => Agreement;
   recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => InspectionRecord;
+  updateTripOdometer: (bookingId: string, odometerKm: number) => void;
   completeRental: (bookingId: string, settlement: SettlementInput) => void;
   toggleKeylessUnlock: (bookingId: string) => void;
   extendRental: (bookingId: string, extraDays: number) => void;
@@ -588,6 +589,20 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     return record;
   };
 
+  const updateTripOdometer = (bookingId: string, odometerKm: number) => {
+    const b = bookingsRef.current.find((x) => x.id === bookingId);
+    if (!b) return;
+    const start = b.startOdometerKm ?? vehiclesRef.current.find((v) => v.id === b.vehicleId)?.odometerKm ?? odometerKm;
+    if (odometerKm < start) {
+      showToast(`Odometer must be at least ${start.toLocaleString('en-IN')} km (pickup reading)`);
+      return;
+    }
+    const kmDriven = odometerKm - start;
+    patchBooking(bookingId, { kmDriven });
+    updateVehicle(b.vehicleId, { odometerKm });
+    showToast(`Odometer updated · ${kmDriven.toLocaleString('en-IN')} km driven`);
+  };
+
   const completeRental = (bookingId: string, s: SettlementInput) => {
     const b = bookings.find((x) => x.id === bookingId);
     if (!b) return;
@@ -830,6 +845,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         cancelBooking,
         signAgreement,
         recordInspection,
+        updateTripOdometer,
         completeRental,
         toggleKeylessUnlock,
         extendRental,

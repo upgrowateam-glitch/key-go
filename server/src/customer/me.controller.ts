@@ -15,6 +15,7 @@ import { actorOf } from '../identity/audit.service';
 import { IdentityService } from '../identity/identity.service';
 import { ExtensionsService } from '../domain/extensions.service';
 import { PaymentsService } from '../domain/payments.service';
+import { TraccarService } from '../gps/traccar.service';
 
 class CreateBookingDto {
   /** Optional id chosen by the app, so it can show the booking before the server answers. */
@@ -57,6 +58,7 @@ export class MeController {
     private readonly identity: IdentityService,
     private readonly extensions: ExtensionsService,
     private readonly payments: PaymentsService,
+    private readonly traccar: TraccarService,
   ) {}
 
   /** The customer's own documents (status only; staff names left out). */
@@ -253,6 +255,24 @@ export class MeController {
     if (b.status !== 'ACTIVE' && b.status !== 'CONFIRMED') throw new BadRequestException('The digital key works only during your rental.');
     const current = bookingToApi(b);
     return this.bookings.patchBooking(id, { keylessUnlocked: !current.keylessUnlocked });
+  }
+
+  @Get('bookings/:id/gps')
+  @ApiOperation({ summary: 'Live Traccar GPS position for an active rental belonging to the signed-in customer' })
+  async bookingGps(@CurrentUser() me: AuthPayload, @Param('id') id: string) {
+    const b = await this.ownBooking(me, id);
+    if (b.status !== 'ACTIVE') return { connected: false, position: null };
+    if (!this.traccar.configured) return { connected: false, position: null };
+    const vehicle = await this.bookings.vehicleWithRates(b.vehicleId);
+    const deviceKey = (vehicle.gpsDeviceId ?? '').trim().toLowerCase();
+    if (!deviceKey) return { connected: true, position: null };
+    try {
+      const all = await this.traccar.positions();
+      const match = all.find((p) => p.deviceId.trim().toLowerCase() === deviceKey) ?? null;
+      return { connected: true, position: match };
+    } catch {
+      return { connected: false, position: null };
+    }
   }
 
   @Post('bookings/:id/agreement')

@@ -28,11 +28,13 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { findConflicts } from '../../lib/availability';
 import { downloadBookingPdf } from '../../lib/documentsPdf';
-import { daysBetween, formatDate, formatINR, formatKm } from '../../lib/format';
-import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState } from '../../lib/lifecycle';
+import { formatDate, formatINR, formatKm } from '../../lib/format';
+import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState, rentalDurationLabel, returnStatusLabel } from '../../lib/lifecycle';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
+import { LiveMap } from '../../components/portal/LiveMap';
 import { useStaffSession } from '../../components/portal/PortalShell';
 import { canAccess } from '../../services/auth';
+import { ago, useGpsFeed } from '../../services/gps';
 import { extensionLabel, extensionSummary } from '../../services/extensions';
 import { ExtendRentalSheet } from './ExtendRentalSheet';
 import { ExtensionsCard } from './ExtensionsCard';
@@ -44,8 +46,10 @@ export default function RentalHubScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, role, today } = useApp();
+  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, updateTripOdometer, role, today } = useApp();
+  const { feed: gpsFeed } = useGpsFeed();
   const [reminding, setReminding] = useState(false);
+  const [odoInput, setOdoInput] = useState('');
   const { cols } = useResponsive();
   const { session } = useStaffSession();
   const canEditBookings = canAccess(session, 'bookings', 'edit');
@@ -155,30 +159,80 @@ export default function RentalHubScreen() {
         );
       case 4: {
         const elapsed = elapsedDays(booking, today);
+        const retStatus = returnStatusLabel(booking, today);
+        const startOdo = booking.startOdometerKm ?? pickup?.odometerKm ?? vehicle?.odometerKm ?? 0;
+        const currentOdo = startOdo + (booking.kmDriven ?? 0);
+        const livePos = vehicle ? gpsFeed?.cars.find((c) => c.vehicleId === vehicle.id) : undefined;
         return (
           <Card>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={styles.cardTitle}>Rental in progress</Text>
-              {overdue ? <Badge label={`Overdue by ${daysBetween(booking.returnDate, today)} day(s)`} tone="danger" /> : <Badge label="On time" tone="success" />}
+              <Badge label={retStatus.label} tone={retStatus.tone} />
             </View>
             <KeyValueGrid
               cols={cols(2, 4, 4)}
               items={[
-                { label: 'Duration', value: `Day ${Math.min(elapsed, booking.days)} of ${booking.days}` },
-                { label: 'Km driven', value: formatKm(booking.kmDriven ?? 0) },
+                { label: 'Duration', value: `Day ${Math.min(elapsed, booking.days)} of ${rentalDurationLabel(booking)}` },
+                { label: 'Km driven', value: `${formatKm(booking.kmDriven ?? 0)} (${formatKm(currentOdo)})` },
+                { label: 'Pickup', value: `${formatDate(booking.pickupDate, false)} · ${booking.pickupTime}` },
                 { label: 'Return due', value: `${formatDate(booking.returnDate, false)} · ${booking.returnTime}` },
-                { label: 'Tolls so far', value: formatINR(tolls.reduce((s, l) => s + l.amount, 0)) },
               ]}
             />
             <ProgressBar value={elapsed / Math.max(1, booking.days)} tone={overdue ? 'danger' : 'primary'} />
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+              <View style={{ flex: 1, minWidth: 180 }}>
+                <Field
+                  label="Update running odometer (km)"
+                  value={odoInput}
+                  onChangeText={setOdoInput}
+                  keyboardType="numeric"
+                  placeholder={`Current: ${currentOdo}`}
+                  style={{ marginBottom: 0 }}
+                />
+              </View>
+              <Button
+                label="Log KM"
+                size="sm"
+                variant="outline"
+                disabled={!odoInput.trim()}
+                onPress={() => {
+                  const n = parseInt(odoInput.replace(/[^0-9]/g, ''), 10);
+                  if (!Number.isFinite(n) || n <= 0) return;
+                  updateTripOdometer(booking.id, n);
+                  setOdoInput('');
+                }}
+              />
+            </View>
             {vehicle ? (
               <View style={{ marginTop: 14 }}>
-                <GpsMapPlaceholder
-                  height={180}
-                  markers={[{ id: vehicle.id, label: `${vehicle.gps.area} · ${vehicle.gps.speedKmh} km/h`, x: 0.62, y: 0.4, tone: overdue ? 'danger' : 'primary' }]}
-                  route={[{ x: 0.1, y: 0.85 }, { x: 0.3, y: 0.7 }, { x: 0.42, y: 0.55 }, { x: 0.62, y: 0.4 }]}
-                  caption={`Simulated GPS · updated ${vehicle.gps.updatedAt}`}
-                />
+                {livePos && livePos.lat !== null && livePos.lng !== null ? (
+                  <View style={{ gap: 6 }}>
+                    <LiveMap
+                      height={190}
+                      markers={[
+                        {
+                          id: vehicle.id,
+                          lat: livePos.lat,
+                          lng: livePos.lng,
+                          title: `${vehicle.vehicleNumber} · ${vehicle.name}`,
+                          detail: `${livePos.speedKmh ?? 0} km/h · ${ago(livePos.at)}`,
+                          tone: overdue ? 'danger' : livePos.status === 'online' ? 'primary' : 'muted',
+                        },
+                      ]}
+                    />
+                    <Text style={styles.cardSub}>
+                      Live GPS · {livePos.speedKmh ?? 0} km/h · {livePos.ignition === null ? '' : livePos.ignition ? 'Ignition on · ' : 'Parked · '}
+                      updated {ago(livePos.at)}
+                    </Text>
+                  </View>
+                ) : (
+                  <GpsMapPlaceholder
+                    height={180}
+                    markers={[{ id: vehicle.id, label: `${vehicle.gps.area} · ${vehicle.gps.speedKmh} km/h`, x: 0.62, y: 0.4, tone: overdue ? 'danger' : 'primary' }]}
+                    route={[{ x: 0.1, y: 0.85 }, { x: 0.3, y: 0.7 }, { x: 0.42, y: 0.55 }, { x: 0.62, y: 0.4 }]}
+                    caption={`Sample GPS · link vehicle GPS device ID in Traccar for live tracking`}
+                  />
+                )}
               </View>
             ) : null}
             <View style={styles.actionsRow}>
