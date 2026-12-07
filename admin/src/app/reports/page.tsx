@@ -7,7 +7,10 @@ import IncomeExpenseTab from '../../features/reports/IncomeExpenseTab';
 import MaintenanceTab from '../../features/reports/MaintenanceTab';
 import PeriodReportsTab from '../../features/reports/PeriodReportsTab';
 import { ReportsProvider } from '../../features/reports/reportsShared';
+import SalaryCommissionReportTab from '../../features/reports/SalaryCommissionReportTab';
+import StaffAttendanceReportTab from '../../features/reports/StaffAttendanceReportTab';
 import SummaryTab from '../../features/reports/SummaryTab';
+import UtilizationTab from '../../features/reports/UtilizationTab';
 import VehicleTab from '../../features/reports/VehicleTab';
 
 export default function ReportsPage() {
@@ -15,7 +18,7 @@ export default function ReportsPage() {
     <ReportsProvider>
       <SectionPage
         section="reports"
-        pendingIntegration="Every figure is worked out from the records saved in KeyGo. CSV is a real download; PDF is simulated."
+        pendingIntegration="Figures are calculated live from KeyGo database records. Both CSV and PDF downloads generate real files."
         tabs={{
           summary: SummaryTab,
           'vehicle-wise': VehicleTab,
@@ -24,6 +27,9 @@ export default function ReportsPage() {
           maintenance: MaintenanceTab,
           fastag: FastagTab,
           'period-reports': PeriodReportsTab,
+          'vehicle-utilization': UtilizationTab,
+          'staff-attendance': StaffAttendanceReportTab,
+          'salary-and-commission': SalaryCommissionReportTab,
         }}
       />
     </ReportsProvider>

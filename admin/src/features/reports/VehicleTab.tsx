@@ -9,7 +9,7 @@ import { formatDate, formatINR, formatINRCompact, formatKm } from '../../lib/for
 import { useThemeColors, useThemedStyles } from '../../theme';
 import type { Booking } from '../../types';
 import { Pager, usePaged } from '../finance/tableTools';
-import { sumCategories, TREND_MONTHS } from '../finance/useLedger';
+import { sumCategories, TREND_CAPTION, TREND_MONTHS } from '../finance/useLedger';
 import { incomeCategories, makeReportStyles, ReportFrame, useReports } from './reportsShared';
 import { buildVehicleRow } from './SummaryTab';
 
@@ -90,7 +90,7 @@ export default function VehicleTab() {
       <Grid cols={cols(1, 1, 2)} gap={16}>
         <Card>
           <Text style={styles.cardTitle}>Monthly income</Text>
-          <Text style={styles.muted}>Rentals + fines, July – September 2026</Text>
+          <Text style={styles.muted}>Rentals + fines · {TREND_CAPTION}</Text>
           <View style={{ marginTop: 14 }}>
             <BarChart labels={TREND_MONTHS.map((m) => m.label)} series={[{ name: 'Income', values: monthly }]} height={160} showValues formatValue={formatINRCompact} />
           </View>

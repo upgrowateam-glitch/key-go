@@ -12,7 +12,7 @@ import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type LedgerCategory, type Ledger
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Booking, FASTagLog, MaintenanceRecord, Vehicle } from '../../types';
 import { downloadCsv, type CsvData } from '../finance/tableTools';
-import { sumCategories, TREND_MONTHS, useLedger } from '../finance/useLedger';
+import { sumCategories, TREND_CAPTION, TREND_MONTHS, useLedger } from '../finance/useLedger';
 
 export const PERIODS = ['Daily', 'Weekly', 'Monthly'] as const;
 export type ReportPeriod = (typeof PERIODS)[number];
@@ -42,7 +42,7 @@ function buildBuckets(period: ReportPeriod, today: string, short: boolean): Buck
       return { label: short ? `W${i + 1}` : `${formatDate(start, false)}–${parseInt(end.slice(8), 10)}`, longLabel: `${formatDate(start, false)} – ${formatDate(end, false)}`, start, end };
     });
   }
-  return TREND_MONTHS.map((m) => ({ label: m.label, longLabel: `${m.label} 2026`, start: `${m.key}-01`, end: `${m.key}-31` }));
+  return TREND_MONTHS.map((m) => ({ label: m.label, longLabel: `${m.label} ${m.year}`, start: `${m.key}-01`, end: `${m.key}-31` }));
 }
 
 export const inRange = (iso: string, start: string, end: string) => {
@@ -97,7 +97,7 @@ export function ReportsProvider({ children }: { children: ReactNode }) {
   const buckets = useMemo(() => buildBuckets(period, today, isPhone), [period, today, isPhone]);
   const windowStart = buckets[0].start;
   const windowEnd = buckets[buckets.length - 1].end;
-  const windowLabel = period === 'Monthly' ? 'July – September 2026' : `${formatDate(windowStart, windowStart.slice(0, 4) !== windowEnd.slice(0, 4))} – ${formatDate(windowEnd)}`;
+  const windowLabel = period === 'Monthly' ? TREND_CAPTION : `${formatDate(windowStart, windowStart.slice(0, 4) !== windowEnd.slice(0, 4))} – ${formatDate(windowEnd)}`;
 
   const scopedVehicles = useMemo(() => vehicles.filter((v) => category === 'All' || v.type === category), [vehicles, category]);
   const scopedIds = useMemo(() => new Set(scopedVehicles.map((v) => v.id)), [scopedVehicles]);
@@ -244,7 +244,13 @@ export function ReportFrame({ name, csv, children }: { name: string; csv: () => 
 
       <Card style={{ marginBottom: 20 }}>
         <Text style={styles.cardTitle}>Income vs expense trend</Text>
-        <Text style={styles.muted}>{r.period === 'Daily' ? 'Last 7 days of September 2026' : r.period === 'Weekly' ? 'Last 4 weeks (7-day periods ending 26 Sep)' : 'Monthly, July – September 2026'}</Text>
+        <Text style={styles.muted}>
+          {r.period === 'Daily'
+            ? `Daily totals · ${r.windowLabel}`
+            : r.period === 'Weekly'
+              ? `Weekly totals · ${r.windowLabel}`
+              : `Monthly · ${r.windowLabel}`}
+        </Text>
         <View style={{ marginTop: 14 }}>
           <BarChart
             labels={r.buckets.map((b) => b.label)}

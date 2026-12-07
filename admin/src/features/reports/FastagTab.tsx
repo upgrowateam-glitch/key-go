@@ -6,8 +6,9 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { formatDate, formatINR } from '../../lib/format';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import type { FASTagLog } from '../../types';
+import { useTolls } from '../fastag/useTolls';
 import { FilterGroup, ListToolbar, Pager, SearchField, usePaged } from '../finance/tableTools';
-import { makeReportStyles, ReportFrame, sumAmount, useReports } from './reportsShared';
+import { inRange, makeReportStyles, ReportFrame, sumAmount, useReports } from './reportsShared';
 
 const BILLING = ['All', 'Billed', 'Unbilled'] as const;
 
@@ -15,7 +16,19 @@ export default function FastagTab() {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeReportStyles);
   const { cols } = useResponsive();
-  const { windowTolls, windowLabel, vehicleByNumber } = useReports();
+  const { buckets, category, scopedVehicles, windowLabel, vehicleByNumber } = useReports();
+  const { logs: allTollLogs } = useTolls();
+  const scopedIds = useMemo(() => new Set(scopedVehicles.map((v) => v.id)), [scopedVehicles]);
+  const windowStart = buckets[0].start;
+  const windowEnd = buckets[buckets.length - 1].end;
+  const windowTolls = useMemo(
+    () =>
+      allTollLogs.filter((l) => {
+        const v = vehicleByNumber.get(l.vehicleNumber);
+        return (category === 'All' || (!!v && scopedIds.has(v.id))) && inRange(l.dateTime, windowStart, windowEnd);
+      }),
+    [allTollLogs, vehicleByNumber, category, scopedIds, windowStart, windowEnd]
+  );
   const [query, setQuery] = useState('');
   const [billing, setBilling] = useState<(typeof BILLING)[number]>('All');
   const total = sumAmount(windowTolls);

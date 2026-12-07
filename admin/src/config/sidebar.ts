@@ -129,6 +129,8 @@ export const SIDEBAR: SidebarGroup[] = [
       item('Vehicle Reports', CarFront, '/reports', { tab: 'vehicle-wise' }),
       item('Customer Reports', UserSearch, '/reports', { tab: 'customer-wise' }),
       item('Financial Reports', IndianRupee, '/reports', { tab: 'income-and-expense' }),
+      item('Vehicle Utilization', Timer, '/reports', { tab: 'vehicle-utilization' }),
+      item('Staff & Payroll Reports', Users, '/reports', { tab: 'staff-attendance' }),
     ],
   },
   {
@@ -136,6 +138,7 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: Settings,
     items: [
       item('WhatsApp & SMS', MessageCircle, '/notifications', { tab: 'whatsapp-and-sms-settings' }),
+      item('Integrations', Workflow, '/settings', { tab: 'integrations' }),
       item('Settings', Settings, '/settings'),
       item('Master Data', Shapes, '/settings', { tab: 'master-data' }),
       item('Roles & Permissions', ShieldCheck, '/settings', { tab: 'users-and-roles' }),

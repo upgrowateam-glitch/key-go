@@ -22,6 +22,7 @@ import { WhatsAppService } from './whatsapp/whatsapp.service';
 import { MeController } from './customer/me.controller';
 import { PublicController } from './customer/public.controller';
 import { BookingsService } from './domain/bookings.service';
+import { IntegrationsController } from './admin/integrations.controller';
 import { PaymentsService } from './domain/payments.service';
 import { StoreService } from './domain/store.service';
 import { PaymentsController } from './customer/payments.controller';
@@ -32,7 +33,7 @@ import { BookingFlowController } from './admin/booking-flow.controller';
 
 /** The REST API used by the admin portal (/admin) and the customer app (/me, /public). */
 @Module({
-  controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController],
+  controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController, IntegrationsController],
   providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService],
 })
 export class ApiModule {}

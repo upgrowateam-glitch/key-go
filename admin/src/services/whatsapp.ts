@@ -16,3 +16,4 @@ export const fetchWhatsApp = () => api<WhatsAppState>('/admin/whatsapp');
 export const connectWhatsApp = () => api<WhatsAppState>('/admin/whatsapp/connect', { method: 'POST' });
 export const disconnectWhatsApp = () => api<WhatsAppState>('/admin/whatsapp/disconnect', { method: 'POST' });
 export const sendWhatsAppTest = (phone: string) => api<{ to: string }>('/admin/whatsapp/test', { method: 'POST', body: { phone } });
+export const sendWhatsAppText = (phone: string, message: string) => api<{ to: string }>('/admin/whatsapp/send', { method: 'POST', body: { phone, message } });

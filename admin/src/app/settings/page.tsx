@@ -12,6 +12,7 @@ import PaymentSettingsTab from '../../features/settings/PaymentSettingsTab';
 import NotificationSettingsTab from '../../features/settings/NotificationSettingsTab';
 import TermsTab from '../../features/settings/TermsTab';
 import ThemeTab from '../../features/settings/ThemeTab';
+import IntegrationsTab from '../../features/settings/IntegrationsTab';
 
 export default function SettingsPage() {
   return (
@@ -29,6 +30,7 @@ export default function SettingsPage() {
         'notification-settings': NotificationSettingsTab,
         'terms-and-conditions': TermsTab,
         theme: ThemeTab,
+        integrations: IntegrationsTab,
       }}
     />
   );

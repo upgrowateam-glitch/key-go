@@ -1,19 +1,22 @@
 import React, { ReactNode, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Search } from 'lucide-react-native';
+import { Search, Send } from 'lucide-react-native';
 import { Badge, Button, Card, ChipGroup, ConfirmDialog, EmptyState, Field, Grid, ListRow, StatTile, toneColors, type Tone } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import { daysBetween, formatDate, formatINR } from '../../lib/format';
 import { isOverdue, reminderState } from '../../lib/lifecycle';
-import type { MaintenanceReminder, MaintenanceReminderType, NotificationType, Vehicle } from '../../types';
+import { defaultNextDue, fetchLoans, fetchPayments, outstandingFor } from '../../services/finance';
+import { effectiveReminderStatus } from '../../services/maintenance';
+import { useResource } from '../../services/mockClient';
+import { sendWhatsAppText } from '../../services/whatsapp';
+import type { Booking, MaintenanceReminder, MaintenanceReminderType, NotificationType, Vehicle } from '../../types';
 import { dueBadge, makeStyles, TYPE_META } from './shared';
 
-const EMI_DUE_DATE = '2026-10-01';
 const RENEWAL_WINDOW_DAYS = 60;
 
-const REMINDER_FILTERS = ['All', 'Booking', 'Pickup', 'Return', 'Insurance', 'PUC', 'Service', 'EMI'] as const;
+const REMINDER_FILTERS = ['All', 'Booking', 'Pickup', 'Return', 'Overdue', 'Payment', 'Insurance', 'PUC', 'Service', 'EMI'] as const;
 type ReminderFilter = (typeof REMINDER_FILTERS)[number];
 
 interface RenewalItem {
@@ -24,15 +27,54 @@ interface RenewalItem {
 }
 
 export default function RemindersTab() {
-  const { bookings, vehicles, maintenanceReminders, today, completeReminder } = useApp();
+  const { bookings, vehicles, maintenanceReminders, notificationSettings, today, completeReminder, sendReminder, sendCustomerCommunication, showToast } = useApp();
   const { cols } = useResponsive();
   const colors = useThemeColors();
+  const payRes = useResource(fetchPayments);
+  const loanRes = useResource(fetchLoans);
   const [filter, setFilter] = useState<ReminderFilter>('All');
   const [query, setQuery] = useState('');
   const [completing, setCompleting] = useState<MaintenanceReminder | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const q = query.trim().toLowerCase();
   const hit = (...parts: (string | undefined)[]) => !q || parts.join(' ').toLowerCase().includes(q);
   const show = (key: ReminderFilter) => filter === 'All' || filter === key;
+
+  const channelFor = (type: NotificationType): 'WhatsApp' | 'SMS' => {
+    const setting = notificationSettings.find((s) => s.type === type);
+    return setting?.sms && !setting?.whatsapp ? 'SMS' : 'WhatsApp';
+  };
+
+  const notifyCustomer = async (
+    key: string,
+    b: Booking,
+    type: 'booking' | 'return' | 'insurance' | 'emission' | 'service' | 'emi',
+    title: string,
+    message: string,
+  ) => {
+    setBusyId(key);
+    const ch = channelFor(type);
+    const setting = notificationSettings.find((s) => s.type === type);
+    let sentLiveWa = false;
+    if (b.customerPhone && (setting?.whatsapp ?? true)) {
+      try {
+        await sendWhatsAppText(b.customerPhone, message);
+        sentLiveWa = true;
+      } catch {
+        // WhatsApp session may be unlinked — fall back cleanly to in-app + Delivery History log
+      }
+    }
+    sendCustomerCommunication({
+      customerId: b.customerId,
+      recipient: b.customerPhone || b.customerName,
+      channel: ch,
+      type,
+      title,
+      message,
+    });
+    setBusyId(null);
+    showToast(sentLiveWa ? `${title} sent via WhatsApp & Customer App` : `${title} sent to Customer App & logged (${ch})`);
+  };
 
   const bookingReminders = useMemo(
     () =>
@@ -91,26 +133,44 @@ export default function RemindersTab() {
     .filter((b) => (b.status === 'Quoted' || b.status === 'Pending') && hit(b.customerName, b.vehicleName, b.id))
     .sort((a, b) => (a.pickupDate < b.pickupDate ? -1 : 1));
   const pickups = bookingReminders.filter((x) => hit(x.b.customerName, x.b.vehicleName, x.b.id));
-  const dueReturns = returns.filter((b) => hit(b.customerName, b.vehicleName, b.id, b.vehicleNumber));
+  const dueReturns = returns.filter((b) => !isOverdue(b, today) && hit(b.customerName, b.vehicleName, b.id, b.vehicleNumber));
+  const overdueReturns = returns.filter((b) => isOverdue(b, today) && hit(b.customerName, b.vehicleName, b.id, b.vehicleNumber));
+
+  const payments = payRes.data ?? [];
+  const duePayments = bookings
+    .map((b) => ({ b, due: outstandingFor(b, payments) }))
+    .filter((x) => x.due > 0 && hit(x.b.customerName, x.b.vehicleName, x.b.id, x.b.vehicleNumber))
+    .sort((a, z) => z.due - a.due);
 
   const service = maintenanceReminders
     .filter((r) => (r.type === 'Oil change' || r.type === 'Brake pad' || r.type === 'Service') && r.status !== 'Done')
+    .map((r) => ({ ...r, status: effectiveReminderStatus(r, vehicleById.get(r.vehicleId), today) }))
     .filter((r) => hit(r.type, vehicleById.get(r.vehicleId)?.name, vehicleById.get(r.vehicleId)?.vehicleNumber))
-    .sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
-  const emiVehicles = vehicles.filter((v) => v.loanDetails && v.status !== 'Sold' && hit(v.name, v.vehicleNumber, v.loanDetails.bankName));
-  const emiTotal = emiVehicles.reduce((s, v) => s + (v.loanDetails?.emiAmount ?? 0), 0);
+  const loanTerms = loanRes.data?.terms ?? [];
+  const defaultEmiDue = defaultNextDue();
+  const emiVehicles = vehicles
+    .filter((v) => v.loanDetails && v.status !== 'Sold' && v.loanDetails.paidMonths < v.loanDetails.tenureMonths && hit(v.name, v.vehicleNumber, v.loanDetails.bankName))
+    .map((v) => ({
+      v,
+      dueDate: loanTerms.find((t) => t.vehicleId === v.id)?.nextDue ?? defaultEmiDue,
+    }))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const emiTotal = emiVehicles.reduce((s, x) => s + (x.v.loanDetails?.emiAmount ?? 0), 0);
 
   return (
     <View>
-      <Grid cols={cols(2, 4, 7)}>
+      <Grid cols={cols(2, 5, 9)}>
         <StatTile label="Booking" value={confirmations.length} tone="primary" icon={(c) => TYPE_META.booking.icon(c)} />
-        <StatTile label="Pickup" value={pickups.length} tone="primary" icon={(c) => TYPE_META.booking.icon(c)} />
+        <StatTile label="Pickup (T-2)" value={pickups.length} tone="primary" icon={(c) => TYPE_META.booking.icon(c)} />
         <StatTile label="Returns" value={dueReturns.length} tone="violet" icon={(c) => TYPE_META.return.icon(c)} />
+        <StatTile label="Overdue" value={overdueReturns.length} tone={overdueReturns.length ? 'danger' : 'success'} icon={(c) => TYPE_META.alert.icon(c)} />
+        <StatTile label="Payment due" value={duePayments.length} tone={duePayments.length ? 'warning' : 'success'} icon={(c) => TYPE_META.booking.icon(c)} />
         <StatTile label="Insurance" value={insurance.length} tone="info" icon={(c) => TYPE_META.insurance.icon(c)} />
         <StatTile label="PUC" value={emission.length} tone="success" icon={(c) => TYPE_META.emission.icon(c)} />
         <StatTile label="Service" value={service.length} tone="warning" icon={(c) => TYPE_META.service.icon(c)} />
-        <StatTile label="EMI due 1 Oct" value={emiVehicles.length} tone="warm" icon={(c) => TYPE_META.emi.icon(c)} />
+        <StatTile label="EMI" value={emiVehicles.length} tone="warm" icon={(c) => TYPE_META.emi.icon(c)} />
       </Grid>
 
       <Field label="Search" value={query} onChangeText={setQuery} placeholder="Search customer, vehicle or booking" left={<Search size={16} color={colors.muted} />} style={{ marginBottom: 10 }} />
@@ -119,41 +179,169 @@ export default function RemindersTab() {
       </View>
 
       <Grid cols={cols(1, 1, filter === 'All' ? 2 : 1)} gap={16}>
-        {show('Booking') ? <ReminderCard title="Booking reminders" subtitle="Quotes and pending bookings waiting for confirmation" type="booking" count={confirmations.length}>
+        {show('Booking') ? <ReminderCard title="Booking confirmation" subtitle="Quotes & pending bookings awaiting confirmation" type="booking" count={confirmations.length}>
           {confirmations.map((b) => (
             <ListRow
               key={b.id}
               title={`${b.customerName} · ${b.vehicleName}`}
               subtitle={`${b.id} · ${b.status}\nPickup ${formatDate(b.pickupDate)}, ${b.pickupTime}`}
-              right={<Badge label={b.status} tone="warning" />}
+              right={
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Badge label={b.status} tone="warning" />
+                  <Button
+                    label="Notify"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyId === `conf-${b.id}`}
+                    icon={(c) => <Send size={12} color={c} />}
+                    onPress={() =>
+                      notifyCustomer(
+                        `conf-${b.id}`,
+                        b,
+                        'booking',
+                        'Booking update',
+                        `Hi ${b.customerName.split(' ')[0]}, your KeyGo booking ${b.id} (${b.vehicleName}) for ${formatDate(b.pickupDate)} is ready for confirmation.`
+                      )
+                    }
+                  />
+                </View>
+              }
             />
           ))}
         </ReminderCard> : null}
 
-        {show('Pickup') ? <ReminderCard title="Pickup reminders" subtitle="Pickup reminder is sent 2 days before pickup (T-2)" type="booking" count={pickups.length}>
+        {show('Pickup') ? <ReminderCard title="Two-day pickup reminders" subtitle="Pickup reminder is sent 2 days before pickup (T-2)" type="booking" count={pickups.length}>
           {pickups.map(({ b, state }) => (
             <ListRow
               key={b.id}
               title={`${b.customerName} · ${b.vehicleName}`}
               subtitle={`${b.id} · Pickup ${formatDate(b.pickupDate)}, ${b.pickupTime}\nT-2 reminder ${b.reminderScheduledFor ? formatDate(b.reminderScheduledFor) : '—'}`}
-              right={<Badge label={state === 'sent' ? 'Sent' : 'Scheduled'} tone={state === 'sent' ? 'success' : 'info'} />}
+              right={
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Badge label={state === 'sent' ? 'Sent' : 'Scheduled'} tone={state === 'sent' ? 'success' : 'info'} />
+                  <Button
+                    label="Send now"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyId === `pickup-${b.id}`}
+                    icon={(c) => <Send size={12} color={c} />}
+                    onPress={async () => {
+                      setBusyId(`pickup-${b.id}`);
+                      try {
+                        await sendReminder(b.id);
+                      } catch {
+                        await notifyCustomer(
+                          `pickup-${b.id}`,
+                          b,
+                          'booking',
+                          'Pickup reminder',
+                          `Hi ${b.customerName.split(' ')[0]}, reminder: your ${b.vehicleName} (${b.id}) pickup is on ${formatDate(b.pickupDate)} at ${b.pickupTime}.`
+                        );
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                  />
+                </View>
+              }
             />
           ))}
         </ReminderCard> : null}
 
-        {show('Return') ? <ReminderCard title="Return reminders" subtitle="Active rentals and their return times" type="return" count={dueReturns.length}>
+        {show('Return') ? <ReminderCard title="Return reminders" subtitle="Upcoming active rentals due back" type="return" count={dueReturns.length}>
           {dueReturns.map((b) => {
-            const overdue = isOverdue(b, today);
-            const badge = overdue ? { label: 'Overdue', tone: 'danger' as Tone } : dueBadge(today, b.returnDate);
+            const badge = dueBadge(today, b.returnDate);
             return (
               <ListRow
                 key={b.id}
                 title={`${b.customerName} · ${b.vehicleName}`}
                 subtitle={`${b.id} · ${b.vehicleNumber}\nReturn ${formatDate(b.returnDate)}, ${b.returnTime}`}
-                right={<Badge label={badge.label} tone={badge.tone} />}
+                right={
+                  <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                    <Badge label={badge.label} tone={badge.tone} />
+                    <Button
+                      label="Remind"
+                      size="sm"
+                      variant="outline"
+                      disabled={busyId === `ret-${b.id}`}
+                      icon={(c) => <Send size={12} color={c} />}
+                      onPress={() =>
+                        notifyCustomer(
+                          `ret-${b.id}`,
+                          b,
+                          'return',
+                          'Return reminder',
+                          `Hi ${b.customerName.split(' ')[0]}, your ${b.vehicleName} (${b.id}) is due back on ${formatDate(b.returnDate)} at ${b.returnTime}.`
+                        )
+                      }
+                    />
+                  </View>
+                }
               />
             );
           })}
+        </ReminderCard> : null}
+
+        {show('Overdue') ? <ReminderCard title="Overdue reminders" subtitle="Active rentals past scheduled return date/time" type="alert" count={overdueReturns.length}>
+          {overdueReturns.map((b) => (
+            <ListRow
+              key={b.id}
+              title={`${b.customerName} · ${b.vehicleName}`}
+              subtitle={`${b.id} · ${b.vehicleNumber}\nWas due ${formatDate(b.returnDate)} at ${b.returnTime}`}
+              right={
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Badge label="Overdue" tone="danger" />
+                  <Button
+                    label="Alert customer"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyId === `ov-${b.id}`}
+                    icon={(c) => <Send size={12} color={c} />}
+                    onPress={() =>
+                      notifyCustomer(
+                        `ov-${b.id}`,
+                        b,
+                        'return',
+                        'Overdue rental return',
+                        `Urgent: Your ${b.vehicleName} (${b.id}) return was scheduled for ${formatDate(b.returnDate)} at ${b.returnTime}. Please return or extend immediately.`
+                      )
+                    }
+                  />
+                </View>
+              }
+            />
+          ))}
+        </ReminderCard> : null}
+
+        {show('Payment') ? <ReminderCard title="Payment reminders" subtitle="Billable bookings with unpaid rental balance" type="booking" count={duePayments.length}>
+          {duePayments.map(({ b, due }) => (
+            <ListRow
+              key={b.id}
+              title={`${b.customerName} · ${formatINR(due)} due`}
+              subtitle={`${b.id} · ${b.vehicleName}\nTotal ${formatINR(b.totalAmount)} · ${b.status}`}
+              right={
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Badge label="Payment due" tone="warning" />
+                  <Button
+                    label="Send payment link"
+                    size="sm"
+                    variant="outline"
+                    disabled={busyId === `pay-${b.id}`}
+                    icon={(c) => <Send size={12} color={c} />}
+                    onPress={() =>
+                      notifyCustomer(
+                        `pay-${b.id}`,
+                        b,
+                        'booking',
+                        'Payment reminder',
+                        `Hi ${b.customerName.split(' ')[0]}, balance of ${formatINR(due)} is due for booking ${b.id} (${b.vehicleName}). Pay conveniently inside your KeyGo app.`
+                      )
+                    }
+                  />
+                </View>
+              }
+            />
+          ))}
         </ReminderCard> : null}
 
         {show('Insurance') ? <ReminderCard title="Insurance renewal" subtitle={`Policies expired or expiring within ${RENEWAL_WINDOW_DAYS} days`} type="insurance" count={insurance.length}>
@@ -207,17 +395,17 @@ export default function RemindersTab() {
 
         {show('EMI') ? <ReminderCard
           title="Loan EMI"
-          subtitle={`Next EMI due ${formatDate(EMI_DUE_DATE)} · total ${formatINR(emiTotal)}`}
+          subtitle={`Total open EMIs ${formatINR(emiTotal)}`}
           type="emi"
           count={emiVehicles.length}>
-          {emiVehicles.map((v) => {
+          {emiVehicles.map(({ v, dueDate }) => {
             const loan = v.loanDetails!;
-            const badge = dueBadge(today, EMI_DUE_DATE);
+            const badge = dueBadge(today, dueDate);
             return (
               <ListRow
                 key={v.id}
                 title={`${v.name} · ${formatINR(loan.emiAmount)}`}
-                subtitle={`${loan.bankName} · ${loan.accountNo}\n${loan.paidMonths}/${loan.tenureMonths} paid · due ${formatDate(EMI_DUE_DATE)}`}
+                subtitle={`${loan.bankName} · ${loan.accountNo}\n${loan.paidMonths}/${loan.tenureMonths} paid · due ${formatDate(dueDate)}`}
                 right={<Badge label={badge.label} tone={badge.tone} />}
               />
             );
