@@ -1,8 +1,7 @@
-import React, { ReactNode, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Search } from 'lucide-react-native';
-import { Button, Field, type Column } from '../../components/kit';
-import { useResponsive } from '../../hooks/useResponsive';
+import React, { Children, createContext, isValidElement, ReactNode, useContext, useEffect, useState } from 'react';
+import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ChevronLeft, ChevronRight, FileSpreadsheet, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Button, type Column } from '../../components/kit';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 
 /** Client-side paging for lists that can grow. Returns to page one whenever the row count changes. */
@@ -32,19 +31,136 @@ export function Pager({ paged }: { paged: { page: number; pageCount: number; set
   );
 }
 
-export function SearchField({ value, onChange, placeholder, label = 'Search' }: { value: string; onChange: (v: string) => void; placeholder: string; label?: string }) {
+const ToolbarContext = createContext<{ hasFilters: boolean; open: boolean; active: boolean; toggle: () => void } | null>(null);
+
+export function SearchField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string; label?: string }) {
   const colors = useThemeColors();
-  return <Field label={label} value={value} onChangeText={onChange} placeholder={placeholder} left={<Search size={15} color={colors.muted} />} style={{ marginBottom: 0 }} />;
+  const toolbar = useContext(ToolbarContext);
+  const showBtn = Boolean(toolbar?.hasFilters);
+  const highlighted = Boolean(toolbar?.open || toolbar?.active);
+
+  return (
+    <View
+      style={{
+        height: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingLeft: 14,
+        paddingRight: showBtn ? 6 : 12,
+        borderRadius: 11,
+        backgroundColor: colors.card,
+        borderWidth: 1,
+        borderColor: highlighted ? colors.primaryBorder : colors.lineStrong,
+      }}>
+      <Search size={16} color={colors.muted} />
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        accessibilityLabel={placeholder}
+        returnKeyType="search"
+        style={[
+          { flex: 1, minWidth: 0, height: '100%', color: colors.txt, fontSize: 14 },
+          Platform.OS === 'web' && ({ outlineStyle: 'none' } as never),
+        ]}
+      />
+      {value ? (
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onChange('')} hitSlop={6}>
+          <X size={15} color={colors.muted} />
+        </TouchableOpacity>
+      ) : null}
+      {showBtn && toolbar ? (
+        <>
+          <View style={{ width: 1, height: 22, backgroundColor: colors.line }} />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Toggle filters"
+            onPress={toolbar.toggle}
+            style={{
+              height: 32,
+              minWidth: 34,
+              paddingHorizontal: 9,
+              borderRadius: 8,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              backgroundColor: highlighted ? colors.primarySoft : 'transparent',
+            }}>
+            <SlidersHorizontal size={16} color={highlighted ? colors.primaryText : colors.txt} />
+            {toolbar.active ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary }} /> : null}
+          </TouchableOpacity>
+        </>
+      ) : null}
+    </View>
+  );
 }
 
-/** Search box on the left, filter groups beside it. Stacks on phones. */
+/** Search box with filter controls hidden behind the inline filter icon inside the search bar. */
 export function ListToolbar({ search, children }: { search?: ReactNode; children?: ReactNode }) {
-  const { isPhone } = useResponsive();
+  const colors = useThemeColors();
+  const [open, setOpen] = useState(false);
+
+  if (!search) {
+    return (
+      <View style={{ gap: 12, marginBottom: 12, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        {children}
+      </View>
+    );
+  }
+
+  const actions: ReactNode[] = [];
+  const filterItems: ReactNode[] = [];
+  let hasReset = false;
+
+  Children.toArray(children).forEach((child) => {
+    if (isValidElement(child) && child.type === CsvButton) {
+      actions.push(child);
+    } else {
+      if (isValidElement<{ label?: string }>(child) && child.props?.label === 'Reset') {
+        hasReset = true;
+      }
+      filterItems.push(child);
+    }
+  });
+
+  const hasFilters = filterItems.length > 0;
+
   return (
-    <View style={[{ gap: 12, marginBottom: 12 }, !isPhone && { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end' }]}>
-      {search ? <View style={isPhone ? undefined : { flexGrow: 1, flexBasis: 240, maxWidth: 360 }}>{search}</View> : null}
-      {children}
-    </View>
+    <ToolbarContext.Provider value={{ hasFilters, open, active: hasReset, toggle: () => setOpen((v) => !v) }}>
+      <View style={{ marginBottom: 12 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+          <View style={{ flexGrow: 1, flexBasis: 240 }}>{search}</View>
+          {actions}
+        </View>
+        {open && hasFilters ? (
+          <View
+            style={{
+              marginTop: 10,
+              padding: 16,
+              borderRadius: 14,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.line,
+              gap: 12,
+            }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, alignItems: 'flex-end' }}>
+              {filterItems}
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => setOpen(false)}
+                style={{ paddingHorizontal: 16, paddingVertical: 8, borderRadius: 9, backgroundColor: colors.primary }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+      </View>
+    </ToolbarContext.Provider>
   );
 }
 

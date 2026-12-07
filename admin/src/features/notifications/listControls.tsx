@@ -1,7 +1,7 @@
 import React, { ReactNode, useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react-native';
-import { Button, ChipGroup, Field } from '../../components/kit';
+import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Button, ChipGroup } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { serverDoc } from '../../lib/serverState';
 import { mockRequest, useResource } from '../../services/mockClient';
@@ -96,18 +96,93 @@ export function useListControls<T>(rows: T[], { search, sorts, pageSize = 8 }: L
 type ListControls = Pick<ReturnType<typeof useListControls<unknown>>, 'query' | 'setQuery' | 'sort' | 'setSort' | 'sortKeys'>;
 type PagerControls = Pick<ReturnType<typeof useListControls<unknown>>, 'page' | 'setPage' | 'pageCount' | 'pageSize' | 'total'>;
 
-/** Search box, optional filter chips and sort chips for a list. */
+/** Search box with an inline filter icon that expands/collapses filter and sort chips. */
 export function ListToolbar({ controls, placeholder, filters }: { controls: ListControls; placeholder: string; filters?: ReactNode }) {
   const colors = useThemeColors();
+  const [open, setOpen] = useState(false);
+  const hasFilters = Boolean(filters) || controls.sortKeys.length > 1;
+
   return (
     <View style={{ marginBottom: 12 }}>
-      <Field label="Search" value={controls.query} onChangeText={controls.setQuery} placeholder={placeholder} left={<Search size={16} color={colors.muted} />} style={{ marginBottom: 10 }} />
-      {filters ? <View style={{ marginBottom: 8 }}>{filters}</View> : null}
-      {controls.sortKeys.length > 1 ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>Sort</Text>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <ChipGroup options={controls.sortKeys} value={controls.sort} onChange={controls.setSort} scroll />
+      <View
+        style={{
+          height: 44,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingLeft: 14,
+          paddingRight: hasFilters ? 6 : 12,
+          borderRadius: 11,
+          backgroundColor: colors.card,
+          borderWidth: 1,
+          borderColor: open ? colors.primaryBorder : colors.lineStrong,
+        }}>
+        <Search size={16} color={colors.muted} />
+        <TextInput
+          value={controls.query}
+          onChangeText={controls.setQuery}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+          accessibilityLabel={placeholder}
+          returnKeyType="search"
+          style={[
+            { flex: 1, minWidth: 0, height: '100%', color: colors.txt, fontSize: 14 },
+            Platform.OS === 'web' && ({ outlineStyle: 'none' } as never),
+          ]}
+        />
+        {controls.query ? (
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => controls.setQuery('')} hitSlop={6}>
+            <X size={15} color={colors.muted} />
+          </TouchableOpacity>
+        ) : null}
+        {hasFilters ? (
+          <>
+            <View style={{ width: 1, height: 22, backgroundColor: colors.line }} />
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Toggle filters"
+              onPress={() => setOpen((v) => !v)}
+              style={{
+                height: 32,
+                minWidth: 34,
+                paddingHorizontal: 9,
+                borderRadius: 8,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: open ? colors.primarySoft : 'transparent',
+              }}>
+              <SlidersHorizontal size={16} color={open ? colors.primaryText : colors.txt} />
+            </TouchableOpacity>
+          </>
+        ) : null}
+      </View>
+
+      {open && hasFilters ? (
+        <View
+          style={{
+            marginTop: 10,
+            padding: 16,
+            borderRadius: 14,
+            backgroundColor: colors.card,
+            borderWidth: 1,
+            borderColor: colors.line,
+            gap: 12,
+          }}>
+          {filters}
+          {controls.sortKeys.length > 1 ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 }}>Sort</Text>
+              <ChipGroup options={controls.sortKeys} value={controls.sort} onChange={controls.setSort} scroll />
+            </View>
+          ) : null}
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line }}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => setOpen(false)}
+              style={{ paddingHorizontal: 16, paddingVertical: 8, borderRadius: 9, backgroundColor: colors.primary }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Done</Text>
+            </TouchableOpacity>
           </View>
         </View>
       ) : null}

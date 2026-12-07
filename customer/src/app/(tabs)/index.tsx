@@ -15,6 +15,7 @@ import {
   CarFront,
   Car,
   Gem,
+  SlidersHorizontal,
 } from 'lucide-react-native';
 import { useApp } from '../../context/AppContext';
 import { boxShadow, useThemeColors, useThemedStyles, BRAND, type ThemeColors } from '../../theme';
@@ -71,6 +72,7 @@ export default function HomeScreen() {
   const { vehicles, selectedCategory, setSelectedCategory, bookingDraft, showToast } = useApp();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [activeTrendingIndex, setActiveTrendingIndex] = useState(0);
 
   // Customers never see vehicles that have left the fleet
@@ -287,8 +289,8 @@ export default function HomeScreen() {
         title={q ? `Search results (${filteredVehicles.length})` : 'Pick your ride'}
         subtitle="Search and filter the full catalog"
         action={hasFilters ? <Button label="Reset" variant="ghost" size="sm" onPress={clearAllFilters} /> : undefined}>
-        <View style={[styles.catalogControls, !isPhone && { flexDirection: 'row', alignItems: 'center' }]}>
-          <View style={[styles.searchBar, !isPhone && { flex: 1, maxWidth: 440 }]}>
+        <View style={styles.catalogControls}>
+          <View style={[styles.searchBar, (filtersOpen || category !== 'All') && { borderColor: colors.primaryBorder }]}>
             <View style={styles.searchIcon}>
               <Search size={17} color={colors.primaryText} />
             </View>
@@ -311,30 +313,55 @@ export default function HomeScreen() {
                 <Text style={styles.searchCountText}>{customerFleet.length} cars</Text>
               </View>
             )}
+            <View style={styles.searchDivider} />
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={`Filter by category${category !== 'All' ? `, ${category} selected` : ''}`}
+              onPress={() => setFiltersOpen((o) => !o)}
+              style={[styles.searchFilterBtn, (filtersOpen || category !== 'All') && { backgroundColor: colors.primarySoft }]}>
+              <SlidersHorizontal size={17} color={filtersOpen || category !== 'All' ? colors.primaryText : colors.txt} />
+              {category !== 'All' ? <View style={styles.searchFilterDot} /> : null}
+            </TouchableOpacity>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={!isPhone ? { flex: 1 } : undefined} contentContainerStyle={styles.catChips}>
-            {CATEGORIES.map((c) => {
-              const active = c === category;
-              const Icon = CATEGORY_ICONS[c] ?? Car;
-              const count = categoryCount(c);
-              return (
-                <TouchableOpacity
-                  key={c}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${c}, ${count} cars`}
-                  accessibilityState={{ selected: active }}
-                  activeOpacity={0.85}
-                  onPress={() => setSelectedCategory(c)}
-                  style={[styles.catChip, active && styles.catChipActive]}>
-                  <Icon size={15} color={active ? colors.highlight : colors.primaryText} />
-                  <Text style={[styles.catChipText, active && { color: colors.onPrimary }]}>{c}</Text>
-                  <View style={[styles.catCount, active && { backgroundColor: colors.highlight }]}>
-                    <Text style={[styles.catCountText, active && { color: colors.onHighlight }]}>{count}</Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+          {filtersOpen ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.catChips}>
+              {CATEGORIES.map((c) => {
+                const active = c === category;
+                const Icon = CATEGORY_ICONS[c] ?? Car;
+                const count = categoryCount(c);
+                return (
+                  <TouchableOpacity
+                    key={c}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${c}, ${count} cars`}
+                    accessibilityState={{ selected: active }}
+                    activeOpacity={0.85}
+                    onPress={() => {
+                      setSelectedCategory(c);
+                      setFiltersOpen(false);
+                    }}
+                    style={[styles.catChip, active && styles.catChipActive]}>
+                    <Icon size={15} color={active ? colors.highlight : colors.primaryText} />
+                    <Text style={[styles.catChipText, active && { color: colors.onPrimary }]}>{c}</Text>
+                    <View style={[styles.catCount, active && { backgroundColor: colors.highlight }]}>
+                      <Text style={[styles.catCountText, active && { color: colors.onHighlight }]}>{count}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          ) : category !== 'All' ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`Clear ${category} filter`}
+                onPress={() => setSelectedCategory('All')}
+                style={styles.activeFilterPill}>
+                <Text style={styles.activeFilterPillText}>{category}</Text>
+                <X size={13} color={colors.primaryText} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
 
         {filteredVehicles.length > 0 ? (
@@ -613,6 +640,43 @@ const makeStyles = (colors: ThemeColors) =>
       color: colors.onHighlight,
       fontSize: 12,
       fontWeight: '800',
+    },
+    searchDivider: {
+      width: 1,
+      height: 24,
+      backgroundColor: colors.line,
+    },
+    searchFilterBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    searchFilterDot: {
+      position: 'absolute',
+      top: 6,
+      right: 6,
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: colors.primary,
+    },
+    activeFilterPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: colors.primarySoft,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+    },
+    activeFilterPillText: {
+      color: colors.primaryText,
+      fontSize: 12.5,
+      fontWeight: '700',
     },
     catChips: {
       gap: 8,

@@ -1,7 +1,7 @@
-import React, { ReactNode, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { RotateCcw, Search } from 'lucide-react-native';
-import { Button, Card, Field } from '../../components/kit';
+import React, { Children, ReactNode, useEffect, useState } from 'react';
+import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Button } from '../../components/kit';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 
 export const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -59,7 +59,7 @@ export function Pager({ paged }: { paged: Pick<ReturnType<typeof usePaged>, 'pag
   );
 }
 
-/** Search box plus any filter and sort controls, with a reset link when something is active. */
+/** Search box with an inline filter icon that expands/collapses filter and sort options. */
 export function ListToolbar({
   query,
   onQuery,
@@ -74,12 +74,97 @@ export function ListToolbar({
   children?: ReactNode;
 }) {
   const colors = useThemeColors();
+  const styles = useCommonStyles();
+  const [open, setOpen] = useState(false);
+  const hasFilters = Children.toArray(children).length > 0;
+  const filtersActive = Boolean(onReset);
+
   return (
-    <Card style={{ gap: 12, marginBottom: 12 }}>
-      <Field label="Search" value={query} onChangeText={onQuery} placeholder={placeholder} left={<Search size={16} color={colors.muted} />} style={{ marginBottom: 0 }} />
-      {children}
-      {onReset ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={onReset} /> : null}
-    </Card>
+    <View style={{ marginBottom: 12 }}>
+      <View
+        style={{
+          height: 44,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingLeft: 14,
+          paddingRight: hasFilters ? 6 : 12,
+          borderRadius: 11,
+          backgroundColor: colors.card,
+          borderWidth: 1,
+          borderColor: open || filtersActive ? colors.primaryBorder : colors.lineStrong,
+        }}>
+        <Search size={16} color={colors.muted} />
+        <TextInput
+          value={query}
+          onChangeText={onQuery}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+          accessibilityLabel={placeholder}
+          returnKeyType="search"
+          style={[
+            { flex: 1, minWidth: 0, height: '100%', color: colors.txt, fontSize: 14 },
+            Platform.OS === 'web' && ({ outlineStyle: 'none' } as never),
+          ]}
+        />
+        {query ? (
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => onQuery('')} hitSlop={6}>
+            <X size={15} color={colors.muted} />
+          </TouchableOpacity>
+        ) : null}
+        {hasFilters ? (
+          <>
+            <View style={{ width: 1, height: 22, backgroundColor: colors.line }} />
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Toggle filters"
+              onPress={() => setOpen((v) => !v)}
+              style={{
+                height: 32,
+                minWidth: 34,
+                paddingHorizontal: 9,
+                borderRadius: 8,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                backgroundColor: open || filtersActive ? colors.primarySoft : 'transparent',
+              }}>
+              <SlidersHorizontal size={16} color={open || filtersActive ? colors.primaryText : colors.txt} />
+              {filtersActive ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary }} /> : null}
+            </TouchableOpacity>
+          </>
+        ) : null}
+      </View>
+
+      {open && hasFilters ? (
+        <View
+          style={{
+            marginTop: 10,
+            padding: 16,
+            borderRadius: 14,
+            backgroundColor: colors.card,
+            borderWidth: 1,
+            borderColor: colors.line,
+            gap: 12,
+          }}>
+          {children}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: onReset ? 'space-between' : 'flex-end', paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.line }}>
+            {onReset ? (
+              <TouchableOpacity accessibilityRole="button" onPress={onReset}>
+                <Text style={[styles.sub, { marginTop: 0, fontWeight: '600' }]}>Clear all</Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => setOpen(false)}
+              style={{ paddingHorizontal: 16, paddingVertical: 8, borderRadius: 9, backgroundColor: colors.primary }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+    </View>
   );
 }
 

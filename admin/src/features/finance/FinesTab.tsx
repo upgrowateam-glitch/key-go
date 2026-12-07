@@ -123,6 +123,9 @@ export default function FinesTab() {
           <FilterGroup label="Status">
             <SegmentedControl options={STATUSES} value={status} onChange={setStatus} />
           </FilterGroup>
+          <FilterGroup label="Type">
+            <ChipGroup options={['All', ...FINE_TYPES] as ('All' | FineType)[]} value={type} onChange={setType} scroll={isPhone} />
+          </FilterGroup>
           <FilterGroup label="Sort by">
             <SegmentedControl options={SORTS} value={sort} onChange={setSort} />
           </FilterGroup>
@@ -135,9 +138,6 @@ export default function FinesTab() {
           />
           {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
         </ListToolbar>
-        <View style={{ marginBottom: 12 }}>
-          <ChipGroup options={['All', ...FINE_TYPES] as ('All' | FineType)[]} value={type} onChange={setType} scroll={isPhone} />
-        </View>
         <DataTable
           columns={columns}
           rows={paged.pageRows}

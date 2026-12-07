@@ -1,15 +1,16 @@
 import { useRouter } from '@/shims/expo-router';
-import { CalendarCheck, Clock3, Download, FileText, IndianRupee, Plus, RefreshCw, Search, Send, TriangleAlert, X } from 'lucide-react-native';
+import { CalendarCheck, Clock3, Download, FileText, IndianRupee, Plus, RefreshCw, Send, TriangleAlert, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Badge, Button, Card, ChipGroup, Column, ConfirmDialog, DataTable, EmptyState, Field, Grid, StatTile, StatusBadge } from '../../components/kit';
+import { Badge, Button, ChipGroup, Column, ConfirmDialog, DataTable, EmptyState, Grid, StatTile, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { findConflicts } from '../../lib/availability';
 import { downloadBookingPdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
-import { useThemeColors, useThemedStyles } from '../../theme';
+import { useThemedStyles } from '../../theme';
 import type { Booking } from '../../types';
+import { FilterGroup, ListToolbar } from '../agreements/listTools';
 import { ListPager, usePaged } from '../fleet/ListPager';
 import { makeStyles } from './shared';
 
@@ -26,7 +27,6 @@ const validLabel = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 export function QuotesTab() {
-  const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { cols } = useResponsive();
@@ -158,13 +158,15 @@ export function QuotesTab() {
           icon={(c) => <TriangleAlert size={16} color={c} />}
         />
       </Grid>
-      <Card style={{ gap: 12, marginBottom: 12 }}>
-        <Field label="Search" value={query} onChangeText={setQuery} placeholder="Quote ID, customer, phone, vehicle or plate" left={<Search size={16} color={colors.muted} />} style={{ marginBottom: 0 }} />
-        <View>
-          <Text style={styles.filterLabel}>Sort by</Text>
+      <ListToolbar
+        query={query}
+        onQuery={setQuery}
+        placeholder="Quote ID, customer, phone, vehicle or plate"
+        onReset={sort !== 'Pickup date' ? () => setSort('Pickup date') : undefined}>
+        <FilterGroup label="Sort by">
           <ChipGroup options={SORT_KEYS} value={sort} onChange={setSort} scroll />
-        </View>
-      </Card>
+        </FilterGroup>
+      </ListToolbar>
       <DataTable
         columns={columns}
         rows={paged.rows}

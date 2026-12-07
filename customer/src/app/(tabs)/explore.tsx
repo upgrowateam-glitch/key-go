@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Platform, View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Search, X, Filter, LayoutGrid, List } from 'lucide-react-native';
+import { Search, X, Filter, LayoutGrid, List, SlidersHorizontal } from 'lucide-react-native';
 import { useApp } from '../../context/AppContext';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { CarCard, customerAvailability } from '../../components/ui/CarCard';
@@ -41,6 +41,7 @@ export default function FleetScreen() {
   const [sort, setSort] = useState<Sort>('recommended');
   const [availableOnly, setAvailableOnly] = useState(false);
   const [view, setView] = useState<ViewMode>('grid');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Vehicles that have left the fleet are never shown to customers
   const catalog = useMemo(() => vehicles.filter((v) => v.status !== 'Sold'), [vehicles]);
@@ -72,7 +73,13 @@ export default function FleetScreen() {
   }, [catalog, q, category, transmission, fuel, availableOnly, sort]);
 
   const availableCount = filtered.filter((v) => customerAvailability(v).bookable).length;
-  const hasFilters = q.length > 0 || category !== 'All' || transmission !== 'All' || fuel !== 'All' || availableOnly || sort !== 'recommended';
+  const activeFilterCount =
+    (category !== 'All' ? 1 : 0) +
+    (transmission !== 'All' ? 1 : 0) +
+    (fuel !== 'All' ? 1 : 0) +
+    (availableOnly ? 1 : 0) +
+    (sort !== 'recommended' ? 1 : 0);
+  const hasFilters = q.length > 0 || activeFilterCount > 0;
 
   const resetFilters = () => {
     setSearchQuery('');
@@ -101,8 +108,8 @@ export default function FleetScreen() {
         }
       />
 
-      <Card style={{ marginTop: 12 }}>
-        <View style={[styles.searchBox]}>
+      <View style={{ marginTop: 12 }}>
+        <View style={[styles.searchBox, (filtersOpen || activeFilterCount > 0) && { borderColor: colors.primaryBorder }]}>
           <Search size={18} color={colors.primaryText} />
           <TextInput
             accessibilityLabel="Search cars"
@@ -119,47 +126,67 @@ export default function FleetScreen() {
               <X size={16} color={colors.muted} />
             </TouchableOpacity>
           ) : null}
+          <View style={styles.searchDivider} />
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Filters, ${activeFilterCount} active`}
+            style={[styles.filterBtn, (filtersOpen || activeFilterCount > 0) && { backgroundColor: colors.primarySoft }]}
+            onPress={() => setFiltersOpen((o) => !o)}>
+            <SlidersHorizontal size={17} color={filtersOpen || activeFilterCount > 0 ? colors.primaryText : colors.txt} />
+            {activeFilterCount > 0 ? (
+              <View style={styles.filterCountBadge}>
+                <Text style={styles.filterCountText}>{activeFilterCount}</Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
         </View>
 
-        <View style={[styles.filters, !isPhone && { flexDirection: 'row', flexWrap: 'wrap', columnGap: 24 }]}>
-          <FilterGroup label="Category">
-            <ChipGroup options={CATEGORIES} value={category} onChange={(c) => setSelectedCategory(c)} scroll={isPhone} />
-          </FilterGroup>
-          <FilterGroup label="Transmission">
-            <SegmentedControl options={TRANSMISSIONS} value={transmission} onChange={setTransmission} />
-          </FilterGroup>
-          <FilterGroup label="Fuel">
-            <ChipGroup options={fuelOptions} value={fuel} onChange={setFuel} scroll={isPhone} />
-          </FilterGroup>
-          <FilterGroup label="Sort by price">
-            <SegmentedControl
-              options={SORTS}
-              value={sort}
-              onChange={setSort}
-              labels={{ recommended: 'Recommended', low: 'Low to high', high: 'High to low' }}
-            />
-          </FilterGroup>
-        </View>
+        {filtersOpen ? (
+          <Card style={{ marginTop: 10 }}>
+            <View style={[styles.filters, !isPhone && { flexDirection: 'row', flexWrap: 'wrap', columnGap: 24 }]}>
+              <FilterGroup label="Category">
+                <ChipGroup options={CATEGORIES} value={category} onChange={(c) => setSelectedCategory(c)} scroll={isPhone} />
+              </FilterGroup>
+              <FilterGroup label="Transmission">
+                <SegmentedControl options={TRANSMISSIONS} value={transmission} onChange={setTransmission} />
+              </FilterGroup>
+              <FilterGroup label="Fuel">
+                <ChipGroup options={fuelOptions} value={fuel} onChange={setFuel} scroll={isPhone} />
+              </FilterGroup>
+              <FilterGroup label="Sort by price">
+                <SegmentedControl
+                  options={SORTS}
+                  value={sort}
+                  onChange={setSort}
+                  labels={{ recommended: 'Recommended', low: 'Low to high', high: 'High to low' }}
+                />
+              </FilterGroup>
+            </View>
 
-        <View style={[styles.footerRow, isPhone && { flexDirection: 'column', alignItems: 'stretch' }]}>
-          <View style={{ flex: 1 }}>
-            <ToggleRow
-              label="Available now only"
-              description="Booked or in-service cars are shown but can't be booked"
-              value={availableOnly}
-              onValueChange={setAvailableOnly}
-            />
-          </View>
-          <Button
-            label="Reset filters"
-            variant="outline"
-            size="sm"
-            disabled={!hasFilters}
-            onPress={resetFilters}
-            icon={(c) => <Filter size={14} color={c} />}
-          />
-        </View>
-      </Card>
+            <View style={[styles.footerRow, isPhone && { flexDirection: 'column', alignItems: 'stretch' }]}>
+              <View style={{ flex: 1 }}>
+                <ToggleRow
+                  label="Available now only"
+                  description="Booked or in-service cars are shown but can't be booked"
+                  value={availableOnly}
+                  onValueChange={setAvailableOnly}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'flex-end' }}>
+                <Button
+                  label="Reset filters"
+                  variant="outline"
+                  size="sm"
+                  disabled={!hasFilters}
+                  onPress={resetFilters}
+                  icon={(c) => <Filter size={14} color={c} />}
+                />
+                <Button label="Done" size="sm" onPress={() => setFiltersOpen(false)} />
+              </View>
+            </View>
+          </Card>
+        ) : null}
+      </View>
 
       {hasFilters ? (
         <View style={styles.activeRow}>
@@ -226,8 +253,38 @@ const makeStyles = (colors: ThemeColors) =>
       borderWidth: 1,
       borderColor: colors.lineStrong,
       borderRadius: 12,
-      paddingHorizontal: 12,
+      paddingLeft: 12,
+      paddingRight: 6,
       minHeight: 44,
+    },
+    searchDivider: {
+      width: 1,
+      height: 22,
+      backgroundColor: colors.line,
+    },
+    filterBtn: {
+      height: 32,
+      minWidth: 34,
+      paddingHorizontal: 9,
+      borderRadius: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 5,
+    },
+    filterCountBadge: {
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 5,
+      borderRadius: 9,
+      backgroundColor: colors.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    filterCountText: {
+      color: colors.onPrimary,
+      fontSize: 11,
+      fontWeight: '700',
     },
     searchInput: {
       flex: 1,

@@ -126,6 +126,11 @@ export function LedgerTable({
   return (
     <View>
       <ListToolbar search={<SearchField value={query} onChange={setQuery} placeholder="Reference, vehicle or category" />}>
+        {categories.length > 1 ? (
+          <FilterGroup label="Category">
+            <ChipGroup options={['All', ...categories] as ('All' | LedgerCategory)[]} value={category} onChange={setCategory} scroll={isPhone} />
+          </FilterGroup>
+        ) : null}
         <FilterGroup label="Sort by">
           <SegmentedControl options={SORTS} value={sort} onChange={setSort} />
         </FilterGroup>
@@ -138,11 +143,6 @@ export function LedgerTable({
         />
         {filtered ? <Button label="Reset" variant="ghost" size="sm" icon={(c) => <RotateCcw size={14} color={c} />} onPress={reset} /> : null}
       </ListToolbar>
-      {categories.length > 1 ? (
-        <View style={{ marginBottom: 12 }}>
-          <ChipGroup options={['All', ...categories] as ('All' | LedgerCategory)[]} value={category} onChange={setCategory} scroll={isPhone} />
-        </View>
-      ) : null}
       <Text style={[styles.caption, { marginBottom: 8 }]}>
         {rows.length} entries · in {formatINR(txnIn)} · out {formatINR(txnOut)}
       </Text>
