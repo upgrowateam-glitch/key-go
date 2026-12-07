@@ -5,6 +5,7 @@ import { BarChart, Button, Card, ChipGroup, DonutChart, EmptyState, Grid, HBarCh
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR, formatINRCompact } from '../../lib/format';
 import { downloadCsv, FilterGroup, useCommonStyles } from '../agreements/listTools';
 import { billingState, monthLabel, sumTolls, useTolls } from './useTolls';
@@ -59,6 +60,28 @@ export default function TollReportsTab() {
     ]);
     showToast('Toll report exported');
   };
+  const exportPdf = () => {
+    downloadTablePdf({
+      filename: `toll-report-${period.toLowerCase()}.pdf`,
+      title: `FASTag toll cost report · ${label}`,
+      subtitle: `${byVehicle.length} vehicles · ${inPeriod.length} crossings`,
+      stats: [
+        { label: 'Total toll cost', value: formatINR(total) },
+        { label: 'Recovered from customers', value: formatINR(billed) },
+        { label: 'Unbilled', value: formatINR(unbilled) },
+        { label: 'Company trips', value: formatINR(company) },
+      ],
+      headers: ['Vehicle', 'Reg no.', 'Crossings', 'Toll cost'],
+      rows: byVehicle.map((v) => [
+        v.label,
+        v.sublabel,
+        inPeriod.filter((l) => l.vehicleNumber === v.sublabel).length,
+        formatINR(v.value),
+      ]),
+      weights: [1.6, 1.2, 0.8, 1],
+    });
+    showToast('Toll cost PDF downloaded');
+  };
 
   return (
     <View>
@@ -68,7 +91,10 @@ export default function TollReportsTab() {
             <ChipGroup options={[ALL, ...months]} value={period} onChange={setPeriod} labels={{ [ALL]: 'All time', ...Object.fromEntries(months.map((m) => [m, monthLabel(m)])) }} scroll />
           </FilterGroup>
         </View>
-        <Button label="Export CSV" size="sm" variant="outline" disabled={!inPeriod.length} icon={(c) => <Download size={14} color={c} />} onPress={exportCsv} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Button label="Export CSV" size="sm" variant="outline" disabled={!inPeriod.length} icon={(c) => <Download size={14} color={c} />} onPress={exportCsv} />
+          <Button label="Download PDF" size="sm" variant="outline" disabled={!inPeriod.length} icon={(c) => <Download size={14} color={c} />} onPress={exportPdf} />
+        </View>
       </View>
 
       <Grid cols={cols(2, 4, 4)}>

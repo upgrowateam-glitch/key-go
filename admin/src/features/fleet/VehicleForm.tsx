@@ -48,6 +48,8 @@ interface FormState {
   gpsProvider: string;
   gpsSim: string;
   fastagId: string;
+  fastagProvider: string;
+  fastagWalletId: string;
   insuranceProvider: string;
   insurancePolicyNo: string;
   insuranceExpiry: string;
@@ -81,6 +83,8 @@ const initialForm = (today: string, v?: Vehicle, category?: VehicleCategory): Fo
   gpsProvider: v?.gpsProvider ?? '',
   gpsSim: v?.gpsSim ?? '',
   fastagId: v?.fastagId ?? '',
+  fastagProvider: v?.fastagProvider ?? '',
+  fastagWalletId: v?.fastagWalletId ?? '',
   insuranceProvider: recorded(v?.insuranceProvider ?? ''),
   insurancePolicyNo: recorded(v?.insurancePolicyNo ?? ''),
   insuranceExpiry: recorded(v?.insuranceExpiry ?? ''),
@@ -169,6 +173,8 @@ export function VehicleForm({
       gpsProvider: form.gpsProvider.trim() || undefined,
       gpsSim: form.gpsSim.trim() || undefined,
       fastagId: form.fastagId.trim().toUpperCase(),
+      fastagProvider: form.fastagProvider.trim() || undefined,
+      fastagWalletId: form.fastagWalletId.trim() || undefined,
       insuranceProvider: form.insuranceProvider.trim() || NOT_RECORDED,
       insurancePolicyNo: form.insurancePolicyNo.trim() || NOT_RECORDED,
       insuranceExpiry: form.insuranceExpiry || NOT_RECORDED,
@@ -279,6 +285,10 @@ export function VehicleForm({
       <FormRow>
         <Field label="GPS SIM number" value={form.gpsSim} onChangeText={(t) => set('gpsSim', t)} keyboardType="phone-pad" placeholder="Optional" />
         <Field label="FASTag ID" value={form.fastagId} onChangeText={(t) => set('fastagId', t)} placeholder="Tag number on the windscreen" />
+      </FormRow>
+      <FormRow>
+        <Field label="FASTag issuing bank" value={form.fastagProvider} onChangeText={(t) => set('fastagProvider', t)} placeholder="e.g. HDFC Bank, ICICI, IDFC" />
+        <Field label="FASTag wallet / account ID" value={form.fastagWalletId} onChangeText={(t) => set('fastagWalletId', t)} placeholder="Customer / wallet reference" />
       </FormRow>
 
       <Text style={styles.formSection}>Insurance</Text>

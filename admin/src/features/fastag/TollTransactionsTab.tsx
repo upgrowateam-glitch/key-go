@@ -6,11 +6,12 @@ import { Badge, Button, ChipGroup, Column, DataTable, EmptyState, Field, FormRow
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR } from '../../lib/format';
 import { addManualToll } from '../../services/fastag';
 import type { FASTagLog } from '../../types';
 import { downloadCsv, FilterGroup, ISO_DATE, ListToolbar, Pager, parseAmount, useCommonStyles, usePaged } from '../agreements/listTools';
-import { billingState, logDateLabel, useTolls } from './useTolls';
+import { billingState, logDateLabel, lowThresholdOf, useTolls } from './useTolls';
 
 const LOG_FILTERS = ['All', 'Unbilled', 'Billed', 'Company'] as const;
 type LogFilter = (typeof LOG_FILTERS)[number];
@@ -32,7 +33,7 @@ export default function TollTransactionsTab() {
   const styles = useCommonStyles();
   const router = useRouter();
   const { isPhone } = useResponsive();
-  const { vehicles, bookings, today, showToast } = useApp();
+  const { vehicles, bookings, updateVehicle, today, showToast } = useApp();
   const { logs, manual } = useTolls();
 
   const [query, setQuery] = useState('');
@@ -81,19 +82,30 @@ export default function TollTransactionsTab() {
     if (Object.keys(e).length) return;
     const vehicle = vehicleByNumber.get(form.vehicleNumber);
     const booking = bookings.find((b) => b.id === form.bookingId);
+    const debit = Math.round(amount);
+    const nextBalance = vehicle ? Math.max(0, vehicle.fastagBalance - debit) : 0;
     addManualToll({
       vehicleNumber: form.vehicleNumber,
       plazaName: form.plazaName.trim(),
-      amount: Math.round(amount),
+      amount: debit,
       dateTime: `${form.date} ${form.time.trim().toUpperCase()}`,
-      balanceRemaining: vehicle?.fastagBalance ?? 0,
+      balanceRemaining: nextBalance,
       bookingId: booking?.id,
       customerName: booking?.customerName,
     }).then(
       (d) => {
         manual.setData(d);
+        if (vehicle) {
+          const nextStatus =
+            vehicle.fastagStatus === 'Blacklisted' || vehicle.fastagStatus === 'Inactive'
+              ? vehicle.fastagStatus
+              : nextBalance < lowThresholdOf(vehicle)
+              ? 'Low Balance'
+              : 'Active';
+          updateVehicle(vehicle.id, { fastagBalance: nextBalance, fastagStatus: nextStatus });
+        }
         setForm(null);
-        showToast('Toll entry added');
+        showToast(vehicle ? `Toll added · balance ${formatINR(nextBalance)}` : 'Toll entry added');
       },
       (err: Error) => showToast(err.message)
     );
@@ -104,6 +116,30 @@ export default function TollTransactionsTab() {
       ...filtered.map((l) => [l.id, l.dateTime, l.plazaName, l.vehicleNumber, l.bookingId ?? '', l.customerName ?? 'Company trip', l.amount, l.balanceRemaining, billingState(l)]),
     ]);
     showToast(`Exported ${filtered.length} toll entries`);
+  };
+  const exportPdf = () => {
+    const totalAmt = filtered.reduce((s, l) => s + l.amount, 0);
+    downloadTablePdf({
+      filename: 'toll-transactions.pdf',
+      title: 'FASTag toll transactions',
+      subtitle: `${filtered.length} of ${logs.length} entries`,
+      stats: [
+        { label: 'Entries', value: String(filtered.length) },
+        { label: 'Total tolls', value: formatINR(totalAmt) },
+      ],
+      headers: ['Date & time', 'Toll plaza', 'Vehicle', 'Booking', 'Customer', 'Amount', 'Billing'],
+      rows: filtered.map((l) => [
+        logDateLabel(l),
+        l.plazaName,
+        l.vehicleNumber,
+        l.bookingId ?? '—',
+        l.customerName ?? 'Company trip',
+        formatINR(l.amount),
+        billingState(l) === 'Company' ? 'Company cost' : billingState(l),
+      ]),
+      weights: [1.2, 1.8, 1.1, 0.9, 1.2, 0.8, 0.9],
+    });
+    showToast('Toll transactions PDF downloaded');
   };
 
   const logColumns: Column<FASTagLog>[] = [
@@ -162,6 +198,7 @@ export default function TollTransactionsTab() {
         action={
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!filtered.length} onPress={exportCsv} />
+            <Button label="Download PDF" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!filtered.length} onPress={exportPdf} />
             <Button label="Add toll entry" size="sm" icon={(c) => <Plus size={14} color={c} />} disabled={!fleet.length} onPress={openForm} />
           </View>
         }>

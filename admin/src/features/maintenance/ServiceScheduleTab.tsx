@@ -7,7 +7,15 @@ import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { daysBetween, formatDate, formatKm } from '../../lib/format';
-import { completeScheduledService, isScheduledService, loadScheduledServices, scheduleService } from '../../services/maintenance';
+import {
+  completeScheduledService,
+  DEFAULT_INTERVAL_KM,
+  effectiveReminderStatus,
+  isScheduledService,
+  loadScheduledServices,
+  odometerTriggerHint,
+  scheduleService,
+} from '../../services/maintenance';
 import { useResource } from '../../services/mockClient';
 import { useThemedStyles, type ThemeColors } from '../../theme';
 import type { MaintenanceReminder, MaintenanceReminderType, Vehicle } from '../../types';
@@ -49,10 +57,13 @@ export default function ServiceScheduleTab() {
     const q = query.trim().toLowerCase();
     return [...maintenanceReminders, ...(res.data ?? [])]
       .filter((r) => type === 'All' || r.type === type)
-      .map((r) => ({ ...r, vehicle: vehicleById.get(r.vehicleId) }))
+      .map((r) => {
+        const vehicle = vehicleById.get(r.vehicleId);
+        return { ...r, vehicle, status: effectiveReminderStatus(r, vehicle, today) };
+      })
       .filter((r) => !q || [r.type, r.vehicle?.name ?? '', r.vehicle?.vehicleNumber ?? ''].some((s) => s.toLowerCase().includes(q)))
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  }, [maintenanceReminders, res.data, type, query, vehicleById]);
+  }, [maintenanceReminders, res.data, type, query, vehicleById, today]);
 
   if (res.error || (res.loading && !res.data)) return <ResourceState loading={res.loading} error={res.error} onRetry={res.reload} />;
 
@@ -180,7 +191,23 @@ export default function ServiceScheduleTab() {
             </View>
             <FormRow>
               <Field label="Due date" required value={form.dueDate} onChangeText={(dueDate) => setForm({ ...form, dueDate })} placeholder="YYYY-MM-DD" error={errors.dueDate} />
-              <Field label="Or at odometer (km)" keyboardType="number-pad" value={form.dueKm} onChangeText={(dueKm) => setForm({ ...form, dueKm })} placeholder="Optional" error={errors.dueKm} />
+              <Field
+                label="Or at odometer (km)"
+                keyboardType="number-pad"
+                value={form.dueKm}
+                onChangeText={(dueKm) => setForm({ ...form, dueKm })}
+                placeholder={
+                  vehicleById.get(form.vehicleId) && DEFAULT_INTERVAL_KM[form.type]
+                    ? String(vehicleById.get(form.vehicleId)!.odometerKm + DEFAULT_INTERVAL_KM[form.type]!)
+                    : 'Optional'
+                }
+                hint={
+                  vehicleById.get(form.vehicleId)
+                    ? `Current ${formatKm(vehicleById.get(form.vehicleId)!.odometerKm)}${DEFAULT_INTERVAL_KM[form.type] ? ` · +${formatKm(DEFAULT_INTERVAL_KM[form.type]!)} typical` : ''}`
+                    : undefined
+                }
+                error={errors.dueKm}
+              />
             </FormRow>
           </>
         ) : null}
@@ -213,6 +240,8 @@ function ReminderCard({
 }) {
   const styles = useThemedStyles(makeStyles);
   const d = daysBetween(today, r.dueDate);
+  const kmHint = r.status !== 'Done' ? odometerTriggerHint(r.dueKm, vehicle) : null;
+  const kmOverdue = r.status !== 'Done' && !!r.dueKm && !!vehicle && vehicle.odometerKm >= r.dueKm;
   const when = r.status === 'Done' ? `Due ${formatDate(r.dueDate)}` : d < 0 ? `${-d} day${d === -1 ? '' : 's'} overdue` : d === 0 ? 'Due today' : `Due in ${d} day${d === 1 ? '' : 's'}`;
   return (
     <View style={styles.reminder}>
@@ -220,11 +249,12 @@ function ReminderCard({
       <Text style={styles.reminderVehicle} accessibilityRole="link" onPress={onOpenVehicle} numberOfLines={1}>
         {vehicle ? `${vehicle.name} · ${vehicle.vehicleNumber}` : r.vehicleId}
       </Text>
-      <Text style={[styles.cellSub, d < 0 && r.status !== 'Done' && styles.overdueText]}>
+      <Text style={[styles.cellSub, (d < 0 || kmOverdue) && r.status !== 'Done' && styles.overdueText]}>
         {when}
         {r.status !== 'Done' ? ` · ${formatDate(r.dueDate, false)}` : ''}
         {r.dueKm ? ` · or ${formatKm(r.dueKm)}` : ''}
       </Text>
+      {kmHint ? <Text style={[styles.cellSub, kmOverdue && styles.overdueText]}>{kmHint}</Text> : null}
       {r.status !== 'Done' ? (
         <Button label="Mark done" variant="outline" size="sm" onPress={onDone} icon={(c) => <CheckCircle2 size={14} color={c} />} style={{ marginTop: 10 }} />
       ) : (

@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Button, ChipGroup, Field, FormRow, FormSheet, SegmentedControl } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
-import { formatKm } from '../../lib/format';
+import { addDays, formatKm } from '../../lib/format';
+import { DEFAULT_INTERVAL_KM, scheduleService } from '../../services/maintenance';
 import { useThemeColors } from '../../theme';
 import type { MaintenanceRecord, MaintenanceReminderType } from '../../types';
 import { ISO_DATE, useCommonStyles } from '../agreements/listTools';
@@ -19,12 +20,13 @@ interface LogForm {
   cost: string;
   status: (typeof RECORD_STATUSES)[number];
   nextServiceKm: string;
+  scheduleNext: 'No' | 'Yes';
 }
 
 export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const colors = useThemeColors();
   const styles = useCommonStyles();
-  const { vehicles, addMaintenanceRecord, today } = useApp();
+  const { vehicles, addMaintenanceRecord, showToast, today } = useApp();
   const fleet = useMemo(() => vehicles.filter((v) => v.status !== 'Sold'), [vehicles]);
   const vehicleById = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
   const blankForm = (): LogForm => ({
@@ -36,6 +38,7 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
     cost: '',
     status: 'Completed',
     nextServiceKm: '',
+    scheduleNext: 'No',
   });
   const [form, setForm] = useState<LogForm>(blankForm);
   const [errors, setErrors] = useState<Partial<Record<keyof LogForm, string>>>({});
@@ -80,6 +83,15 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
       nextServiceKm: Math.round(nextKm) || 0,
     };
     addMaintenanceRecord(rec);
+    if (form.scheduleNext === 'Yes') {
+      const dueDate = addDays(form.date, form.category === 'Oil change' ? 180 : 365);
+      void scheduleService({
+        vehicleId: vehicle.id,
+        type: form.category,
+        dueDate,
+        dueKm: rec.nextServiceKm > 0 ? rec.nextServiceKm : undefined,
+      }).catch((err: Error) => showToast(err.message));
+    }
     onClose();
   };
 
@@ -128,14 +140,32 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
           value={form.nextServiceKm}
           onChangeText={(t) => setField('nextServiceKm', t)}
           keyboardType="number-pad"
-          placeholder="Optional"
-          hint={vehicleById.get(form.vehicleId) ? `Current odometer ${formatKm(vehicleById.get(form.vehicleId)!.odometerKm)}` : undefined}
+          placeholder={
+            vehicleById.get(form.vehicleId) && DEFAULT_INTERVAL_KM[form.category]
+              ? String(vehicleById.get(form.vehicleId)!.odometerKm + DEFAULT_INTERVAL_KM[form.category]!)
+              : 'Optional'
+          }
+          hint={
+            vehicleById.get(form.vehicleId)
+              ? `Current ${formatKm(vehicleById.get(form.vehicleId)!.odometerKm)}${DEFAULT_INTERVAL_KM[form.category] ? ` · +${formatKm(DEFAULT_INTERVAL_KM[form.category]!)} interval` : ''}`
+              : undefined
+          }
           error={errors.nextServiceKm}
         />
       </FormRow>
       <Text style={styles.label}>Status</Text>
       <SegmentedControl options={RECORD_STATUSES} value={form.status} onChange={(s) => setField('status', s)} />
-      <Text style={[styles.sub, { marginTop: 12 }]}>The cost is also added to Finance as a maintenance expense.</Text>
+      {form.status === 'Completed' ? (
+        <View style={{ marginTop: 12 }}>
+          <Text style={styles.label}>Schedule next {form.category.toLowerCase()} reminder</Text>
+          <SegmentedControl
+            options={['No', 'Yes'] as const}
+            value={form.scheduleNext}
+            onChange={(v) => setField('scheduleNext', v)}
+          />
+        </View>
+      ) : null}
+      <Text style={[styles.sub, { marginTop: 12 }]}>The cost is also added to Billing as a maintenance expense.</Text>
     </FormSheet>
   );
 }

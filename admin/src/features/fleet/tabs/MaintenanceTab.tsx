@@ -6,6 +6,7 @@ import { Button, Card, ChipGroup, Column, ConfirmDialog, DataTable, EmptyState, 
 import { useApp } from '../../../context/AppContext';
 import { useResponsive } from '../../../hooks/useResponsive';
 import { formatDate, formatINR, formatKm } from '../../../lib/format';
+import { effectiveReminderStatus, odometerTriggerHint } from '../../../services/maintenance';
 import { useThemedStyles } from '../../../theme';
 import { MaintenanceRecord, MaintenanceReminder, MaintenanceReminderType, Vehicle } from '../../../types';
 import { makeStyles } from '../detailStyles';
@@ -28,13 +29,16 @@ const COLUMNS: Column<MaintenanceRecord>[] = [
 export function MaintenanceTab({ v }: { v: Vehicle }) {
   const router = useRouter();
   const { cols } = useResponsive();
-  const { maintenanceLogs, maintenanceReminders, completeReminder } = useApp();
+  const { maintenanceLogs, maintenanceReminders, completeReminder, today } = useApp();
   const [status, setStatus] = useState<(typeof STATUS_FILTERS)[number]>('All');
   const [adding, setAdding] = useState(false);
   const [completing, setCompleting] = useState<MaintenanceReminder | null>(null);
 
   const logs = maintenanceLogs.filter((m) => m.vehicleId === v.id).sort((a, b) => (a.date < b.date ? 1 : -1));
-  const reminders = maintenanceReminders.filter((r) => r.vehicleId === v.id && r.status !== 'Done').sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
+  const reminders = maintenanceReminders
+    .filter((r) => r.vehicleId === v.id && r.status !== 'Done')
+    .map((r) => ({ ...r, status: effectiveReminderStatus(r, v, today) }))
+    .sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
   const paged = usePaged(logs.filter((m) => status === 'All' || m.status === status));
   const spent = logs.filter((m) => m.status === 'Completed').reduce((s, m) => s + m.cost, 0);
   const next = logs.map((m) => m.nextServiceKm).find((km) => km > 0);
@@ -53,20 +57,23 @@ export function MaintenanceTab({ v }: { v: Vehicle }) {
           {reminders.length === 0 ? (
             <EmptyState compact title="No open reminders" message="Service and renewal reminders for this vehicle appear here." />
           ) : (
-            reminders.map((r, i) => (
-              <ListRow
-                key={r.id}
-                title={r.type}
-                subtitle={`Due ${formatDate(r.dueDate)}${r.dueKm ? ` or at ${formatKm(r.dueKm)}` : ''}`}
-                right={
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <StatusBadge status={r.status} />
-                    <Button label="Mark done" variant="ghost" size="sm" onPress={() => setCompleting(r)} />
-                  </View>
-                }
-                style={i === reminders.length - 1 ? { borderBottomWidth: 0 } : undefined}
-              />
-            ))
+            reminders.map((r, i) => {
+              const kmHint = odometerTriggerHint(r.dueKm, v);
+              return (
+                <ListRow
+                  key={r.id}
+                  title={r.type}
+                  subtitle={`Due ${formatDate(r.dueDate)}${r.dueKm ? ` or at ${formatKm(r.dueKm)}${kmHint ? ` (${kmHint})` : ''}` : ''}`}
+                  right={
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <StatusBadge status={r.status} />
+                      <Button label="Mark done" variant="ghost" size="sm" onPress={() => setCompleting(r)} />
+                    </View>
+                  }
+                  style={i === reminders.length - 1 ? { borderBottomWidth: 0 } : undefined}
+                />
+              );
+            })
           )}
         </Card>
       </Section>

@@ -7,7 +7,7 @@ import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { daysBetween, formatDate, formatINRCompact } from '../../lib/format';
-import { loadScheduledServices } from '../../services/maintenance';
+import { effectiveReminderStatus, loadScheduledServices } from '../../services/maintenance';
 import { useResource } from '../../services/mockClient';
 import type { MaintenanceReminder } from '../../types';
 import { useCommonStyles } from '../agreements/listTools';
@@ -23,7 +23,15 @@ export default function MaintenanceOverviewTab() {
   const scheduled = useResource(loadScheduledServices);
   const [open, setOpen] = useState(false);
 
-  const reminders = useMemo(() => [...maintenanceReminders, ...(scheduled.data ?? [])], [maintenanceReminders, scheduled.data]);
+  const vehicleById = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
+  const reminders = useMemo(
+    () =>
+      [...maintenanceReminders, ...(scheduled.data ?? [])].map((r) => ({
+        ...r,
+        status: effectiveReminderStatus(r, vehicleById.get(r.vehicleId), today),
+      })),
+    [maintenanceReminders, scheduled.data, vehicleById, today]
+  );
   const counts = useMemo(() => {
     const c: Record<MaintenanceReminder['status'], number> = { Overdue: 0, 'Due soon': 0, Scheduled: 0, Done: 0 };
     reminders.forEach((r) => (c[r.status] += 1));

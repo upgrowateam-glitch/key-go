@@ -1,13 +1,14 @@
 import { useRouter } from '@/shims/expo-router';
-import { Plus } from 'lucide-react-native';
+import { Download, Plus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Button, ChipGroup, Column, DataTable, EmptyState, Section, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { formatDate, formatINR } from '../../lib/format';
+import { downloadTablePdf } from '../../lib/documentsPdf';
+import { formatDate, formatINR, formatKm } from '../../lib/format';
 import type { MaintenanceRecord } from '../../types';
-import { FilterGroup, ListToolbar, Pager, useCommonStyles, usePaged } from '../agreements/listTools';
+import { downloadCsv, FilterGroup, ListToolbar, Pager, useCommonStyles, usePaged } from '../agreements/listTools';
 import { LogMaintenanceSheet, REMINDER_TYPES } from './LogMaintenanceSheet';
 
 const TYPE_FILTERS = ['All', ...REMINDER_TYPES] as const;
@@ -21,7 +22,7 @@ export default function MaintenanceHistoryTab() {
   const styles = useCommonStyles();
   const router = useRouter();
   const { isPhone } = useResponsive();
-  const { maintenanceLogs } = useApp();
+  const { maintenanceLogs, showToast } = useApp();
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -50,6 +51,39 @@ export default function MaintenanceHistoryTab() {
     setSort('Newest');
   };
 
+  const exportCsv = () => {
+    downloadCsv('maintenance-history.csv', [
+      ['Record', 'Date', 'Vehicle', 'Number', 'Service', 'Category', 'Vendor', 'Next service (km)', 'Cost (INR)', 'Status'],
+      ...history.map((m) => [m.id, m.date, m.vehicleName, m.vehicleNumber, m.serviceType, m.category, m.vendorName, m.nextServiceKm || '', m.cost, m.status]),
+    ]);
+    showToast(`Exported ${history.length} maintenance records`);
+  };
+  const exportPdf = () => {
+    const total = history.reduce((s, m) => s + m.cost, 0);
+    downloadTablePdf({
+      filename: 'maintenance-history.pdf',
+      title: 'Maintenance history report',
+      subtitle: `${history.length} of ${maintenanceLogs.length} records`,
+      stats: [
+        { label: 'Records', value: String(history.length) },
+        { label: 'Total cost', value: formatINR(total) },
+      ],
+      headers: ['Date', 'Vehicle', 'Service', 'Category', 'Vendor', 'Next km', 'Cost', 'Status'],
+      rows: history.map((m) => [
+        formatDate(m.date, false),
+        `${m.vehicleName} (${m.vehicleNumber})`,
+        m.serviceType,
+        m.category,
+        m.vendorName,
+        m.nextServiceKm ? formatKm(m.nextServiceKm) : '—',
+        formatINR(m.cost),
+        m.status,
+      ]),
+      weights: [0.9, 1.5, 1.6, 1, 1.1, 0.8, 0.8, 0.8],
+    });
+    showToast('Maintenance history PDF downloaded');
+  };
+
   const columns: Column<MaintenanceRecord>[] = [
     { key: 'date', label: 'Date', flex: 0.9, minWidth: 110, value: (m) => formatDate(m.date) },
     {
@@ -66,9 +100,10 @@ export default function MaintenanceHistoryTab() {
         </View>
       ),
     },
-    { key: 'service', label: 'Service', flex: 2, minWidth: 220, value: (m) => m.serviceType },
+    { key: 'service', label: 'Service', flex: 1.8, minWidth: 200, value: (m) => m.serviceType },
     { key: 'category', label: 'Category', flex: 1, minWidth: 130, value: (m) => m.category },
-    { key: 'vendor', label: 'Vendor', flex: 1.4, minWidth: 170, value: (m) => m.vendorName },
+    { key: 'vendor', label: 'Vendor', flex: 1.3, minWidth: 150, value: (m) => m.vendorName },
+    { key: 'nextKm', label: 'Next service', flex: 0.9, minWidth: 110, align: 'right', value: (m) => (m.nextServiceKm ? formatKm(m.nextServiceKm) : '—') },
     { key: 'cost', label: 'Cost', flex: 0.8, minWidth: 100, align: 'right', value: (m) => formatINR(m.cost) },
     { key: 'status', label: 'Status', flex: 0.9, minWidth: 120, render: (m) => <StatusBadge status={m.status} /> },
   ];
@@ -79,7 +114,13 @@ export default function MaintenanceHistoryTab() {
         title="Maintenance history"
         subtitle={`${history.length} of ${maintenanceLogs.length} records. Tap a row to open the vehicle.`}
         style={{ marginTop: 0 }}
-        action={<Button label="Log maintenance" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setOpen(true)} />}>
+        action={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!history.length} onPress={exportCsv} />
+            <Button label="Download PDF" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!history.length} onPress={exportPdf} />
+            <Button label="Log maintenance" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setOpen(true)} />
+          </View>
+        }>
         <ListToolbar query={query} onQuery={setQuery} placeholder="Vehicle, service, vendor or record" onReset={filtersActive ? reset : undefined}>
           <FilterGroup label="Category">
             <ChipGroup options={TYPE_FILTERS} value={type} onChange={setType} scroll={isPhone} />

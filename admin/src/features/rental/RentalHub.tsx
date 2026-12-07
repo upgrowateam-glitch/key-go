@@ -63,6 +63,7 @@ export default function RentalHubScreen() {
   const agreement = agreements.find((a) => a.id === booking?.agreementId);
   const tolls = fastagLogs.filter((l) => l.bookingId === bookingId);
   const unbilledTolls = tolls.filter((l) => !l.billedToCustomer).reduce((s, l) => s + l.amount, 0);
+  const billedTolls = booking?.tollCharges ?? 0;
 
   // Settlement form (pre-filled from the return inspection, tolls and agreement fines; editable by staff)
   // Staff edits override the pre-filled values; untouched fields follow the latest records
@@ -70,7 +71,7 @@ export default function RentalHubScreen() {
   const [edits, setEdits] = useState<{ fuel?: string; toll?: string; fine?: string; damage?: string }>({});
   const suggestedFuel = ret?.fuelShortfallCharge ?? (pickup && ret && pickup.fuelPercent > ret.fuelPercent ? Math.round(((pickup.fuelPercent - ret.fuelPercent) / 100) * 3000) : 0);
   const fuel = edits.fuel ?? String(suggestedFuel);
-  const toll = edits.toll ?? String(unbilledTolls);
+  const toll = edits.toll ?? String(billedTolls + unbilledTolls);
   const fine = edits.fine ?? '0';
   const damage = edits.damage ?? String(ret?.estimatedDamageCost ?? 0);
   const setFuel = (v: string) => setEdits((e) => ({ ...e, fuel: v }));

@@ -1,14 +1,16 @@
 import { useRouter } from '@/shims/expo-router';
-import { Receipt } from 'lucide-react-native';
+import { Download, Receipt } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Button, Card, ChipGroup, ConfirmDialog, EmptyState, Grid, Section, SegmentedControl, StatTile } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
+import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR } from '../../lib/format';
 import { useThemeColors } from '../../theme';
 import type { FASTagLog } from '../../types';
-import { FilterGroup, ListToolbar, Pager, useCommonStyles, usePaged } from '../agreements/listTools';
+import { downloadCsv, FilterGroup, ListToolbar, Pager, useCommonStyles, usePaged } from '../agreements/listTools';
 import { logDateLabel, sumTolls, useTolls } from './useTolls';
 
 const VIEWS = ['Unbilled', 'Fully billed'] as const;
@@ -29,6 +31,7 @@ export default function CustomerTollBillingTab() {
   const styles = useCommonStyles();
   const router = useRouter();
   const { cols, isPhone } = useResponsive();
+  const { showToast } = useApp();
   const { logs, bill, manual } = useTolls();
 
   const [query, setQuery] = useState('');
@@ -67,6 +70,28 @@ export default function CustomerTollBillingTab() {
     setView('Unbilled');
     setSort('Highest unbilled');
   };
+  const exportCsv = () => {
+    downloadCsv('customer-toll-billing.csv', [
+      ['Booking', 'Customer', 'Tolls count', 'Unbilled (INR)', 'Billed (INR)', 'Total (INR)'],
+      ...shown.map((g) => [g.bookingId, g.customerName, g.logs.length, sumTolls(g.unbilled), sumTolls(g.billed), sumTolls(g.logs)]),
+    ]);
+    showToast(`Exported ${shown.length} customer toll statements`);
+  };
+  const exportPdf = () => {
+    downloadTablePdf({
+      filename: 'customer-toll-billing.pdf',
+      title: `Customer toll billing · ${view}`,
+      subtitle: `${shown.length} bookings`,
+      stats: [
+        { label: 'Unbilled tolls', value: formatINR(totalUnbilled) },
+        { label: 'Billed to customers', value: formatINR(totalBilled) },
+      ],
+      headers: ['Booking', 'Customer', 'Tolls', 'Unbilled', 'Billed', 'Total'],
+      rows: shown.map((g) => [g.bookingId, g.customerName, g.logs.length, formatINR(sumTolls(g.unbilled)), formatINR(sumTolls(g.billed)), formatINR(sumTolls(g.logs))]),
+      weights: [1, 1.5, 0.7, 1, 1, 1],
+    });
+    showToast('Customer toll billing PDF downloaded');
+  };
 
   return (
     <View>
@@ -76,7 +101,15 @@ export default function CustomerTollBillingTab() {
         <StatTile label="Bookings with tolls" value={groups.length} tone="info" />
       </Grid>
 
-      <Section title="Customer toll billing" subtitle="Tolls grouped by booking — add them to the customer's bill">
+      <Section
+        title="Customer toll billing"
+        subtitle="Tolls grouped by booking — add them to the customer's bill"
+        action={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!shown.length} onPress={exportCsv} />
+            <Button label="Download PDF" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!shown.length} onPress={exportPdf} />
+          </View>
+        }>
         <ListToolbar query={query} onQuery={setQuery} placeholder="Booking, customer or vehicle" onReset={filtersActive ? reset : undefined}>
           <SegmentedControl options={VIEWS} value={view} onChange={setView} />
           <FilterGroup label="Sort by">

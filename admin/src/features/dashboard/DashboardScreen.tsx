@@ -24,6 +24,7 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { addDays, daysBetween, formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { isOverdue, nextAction } from '../../lib/lifecycle';
+import { effectiveReminderStatus } from '../../services/maintenance';
 import { EXPENSE_CATEGORIES, fetchPayments, outstandingFor } from '../../services/finance';
 import { useResource } from '../../services/mockClient';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -81,8 +82,10 @@ export default function OpsDashboardScreen() {
     if (puc <= 30) out.push({ id: `${v.id}-puc`, vehicleId: v.id, text: `${v.name}: PUC ${puc < 0 ? 'expired' : `expires in ${puc} days`}`, tone: puc < 0 ? 'danger' : 'warning' });
     return out;
   });
-  const lowTag = fleet.filter((v) => v.fastagBalance < 500);
-  const dueService = maintenanceReminders.filter((r) => r.status === 'Overdue' || r.status === 'Due soon');
+  const lowTag = fleet.filter((v) => v.fastagBalance < (v.fastagLowThreshold ?? 500));
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const remindersWithStatus = maintenanceReminders.map((r) => ({ ...r, status: effectiveReminderStatus(r, vehicleById.get(r.vehicleId), today) }));
+  const dueService = remindersWithStatus.filter((r) => r.status === 'Overdue' || r.status === 'Due soon');
 
   // Today and what is coming
   const live = bookings.filter((b) => b.status !== 'Cancelled');
@@ -96,7 +99,7 @@ export default function OpsDashboardScreen() {
     .sort((a, z) => z.createdAt.localeCompare(a.createdAt))
     .slice(0, 5);
 
-  const openReminders = maintenanceReminders.filter((r) => r.status !== 'Done').sort((a, z) => a.dueDate.localeCompare(z.dueDate));
+  const openReminders = remindersWithStatus.filter((r) => r.status !== 'Done').sort((a, z) => a.dueDate.localeCompare(z.dueDate));
   const upcomingService = openReminders.filter((r) => !RENEWAL_TYPES.includes(r.type)).slice(0, 4);
   const renewals = openReminders.filter((r) => RENEWAL_TYPES.includes(r.type)).slice(0, 4);
   const vehicleName = (id: string) => vehicles.find((v) => v.id === id)?.name ?? id;

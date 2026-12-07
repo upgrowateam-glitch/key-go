@@ -1,16 +1,16 @@
 import { useRouter } from '@/shims/expo-router';
-import { AlertTriangle, CreditCard, Plus, Receipt, Wallet } from 'lucide-react-native';
+import { AlertTriangle, CreditCard, Pencil, Plus, Receipt, Wallet } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Badge, Button, Card, ChipGroup, EmptyState, Field, FormSheet, Grid, Section, SegmentedControl, SimulatedNote, StatTile } from '../../components/kit';
+import { Badge, Button, Card, ChipGroup, EmptyState, Field, FormRow, FormSheet, Grid, Section, SegmentedControl, StatTile } from '../../components/kit';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatINR, formatINRCompact } from '../../lib/format';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Vehicle } from '../../types';
-import { FilterGroup, ListToolbar, Pager, usePaged } from '../agreements/listTools';
-import { billingState, LOW_BALANCE, monthLabel, sumTolls, useTolls } from './useTolls';
+import { FilterGroup, ListToolbar, Pager, parseAmount, usePaged } from '../agreements/listTools';
+import { billingState, FASTAG_STATUSES, fastagAccountStatus, LOW_BALANCE, lowThresholdOf, monthLabel, sumTolls, useTolls } from './useTolls';
 
 const QUICK = ['500', '1000', '2000', '5000'] as const;
 type Quick = (typeof QUICK)[number];
@@ -25,7 +25,7 @@ export default function FastagOverviewTab() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { cols, isPhone } = useResponsive();
-  const { vehicles, rechargeFastag, today } = useApp();
+  const { vehicles, rechargeFastag, updateVehicle, showToast, today } = useApp();
   const { logs, manual } = useTolls();
 
   const [query, setQuery] = useState('');
@@ -34,15 +34,23 @@ export default function FastagOverviewTab() {
   const [rechargeFor, setRechargeFor] = useState<Vehicle | null>(null);
   const [amount, setAmount] = useState('1000');
   const [amountError, setAmountError] = useState<string>();
+  const [editAccountFor, setEditAccountFor] = useState<Vehicle | null>(null);
+  const [accountForm, setAccountForm] = useState<{
+    fastagId: string;
+    fastagProvider: string;
+    fastagWalletId: string;
+    fastagLowThreshold: string;
+    fastagStatus: NonNullable<Vehicle['fastagStatus']>;
+  }>({ fastagId: '', fastagProvider: '', fastagWalletId: '', fastagLowThreshold: String(LOW_BALANCE), fastagStatus: 'Active' });
 
   const fleet = useMemo(() => vehicles.filter((v) => v.status !== 'Sold'), [vehicles]);
-  const lowCount = fleet.filter((v) => v.fastagBalance < LOW_BALANCE).length;
+  const lowCount = fleet.filter((v) => v.fastagBalance < lowThresholdOf(v)).length;
   const totalBalance = fleet.reduce((s, v) => s + v.fastagBalance, 0);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return fleet
-      .filter((v) => (filter === 'All' || v.fastagBalance < LOW_BALANCE) && (!q || [v.name, v.vehicleNumber, v.fastagId].some((s) => s.toLowerCase().includes(q))))
+      .filter((v) => (filter === 'All' || v.fastagBalance < lowThresholdOf(v)) && (!q || [v.name, v.vehicleNumber, v.fastagId, v.fastagProvider ?? '', v.fastagWalletId ?? ''].some((s) => s.toLowerCase().includes(q))))
       .sort((a, b) => (sort === 'Vehicle A-Z' ? a.name.localeCompare(b.name) : sort === 'Highest balance' ? b.fastagBalance - a.fastagBalance : a.fastagBalance - b.fastagBalance));
   }, [fleet, query, filter, sort]);
   const paged = usePaged(shown, `${query}|${filter}|${sort}`, 9);
@@ -74,6 +82,29 @@ export default function FastagOverviewTab() {
     rechargeFastag(rechargeFor.id, Math.round(a));
     setRechargeFor(null);
   };
+  const openEditAccount = (v: Vehicle) => {
+    setAccountForm({
+      fastagId: v.fastagId,
+      fastagProvider: v.fastagProvider ?? '',
+      fastagWalletId: v.fastagWalletId ?? '',
+      fastagLowThreshold: String(lowThresholdOf(v)),
+      fastagStatus: fastagAccountStatus(v),
+    });
+    setEditAccountFor(v);
+  };
+  const saveAccount = () => {
+    if (!editAccountFor) return;
+    const threshold = Math.max(0, Math.round(parseAmount(accountForm.fastagLowThreshold) || LOW_BALANCE));
+    updateVehicle(editAccountFor.id, {
+      fastagId: accountForm.fastagId.trim().toUpperCase(),
+      fastagProvider: accountForm.fastagProvider.trim() || undefined,
+      fastagWalletId: accountForm.fastagWalletId.trim() || undefined,
+      fastagLowThreshold: threshold,
+      fastagStatus: accountForm.fastagStatus,
+    });
+    showToast(`FASTag account updated for ${editAccountFor.vehicleNumber}`);
+    setEditAccountFor(null);
+  };
 
   return (
     <View>
@@ -91,8 +122,8 @@ export default function FastagOverviewTab() {
         />
       </Grid>
 
-      <Section title="Tag balances" subtitle={`${shown.length} of ${fleet.length} tags`}>
-        <ListToolbar query={query} onQuery={setQuery} placeholder="Vehicle, number or tag ID" onReset={filtersActive ? reset : undefined}>
+      <Section title="FASTag accounts & balances" subtitle={`${shown.length} of ${fleet.length} tags`}>
+        <ListToolbar query={query} onQuery={setQuery} placeholder="Vehicle, reg no., tag ID or issuer" onReset={filtersActive ? reset : undefined}>
           <SegmentedControl options={BALANCE_FILTERS} value={filter} onChange={setFilter} />
           <FilterGroup label="Sort by">
             <ChipGroup options={SORTS} value={sort} onChange={setSort} scroll={isPhone} />
@@ -110,7 +141,9 @@ export default function FastagOverviewTab() {
         ) : (
           <Grid cols={cols(1, 2, 3)}>
             {paged.pageRows.map((v) => {
-              const low = v.fastagBalance < LOW_BALANCE;
+              const status = fastagAccountStatus(v);
+              const low = status === 'Low Balance' || v.fastagBalance < lowThresholdOf(v);
+              const tone = status === 'Blacklisted' || low ? 'danger' : status === 'Inactive' ? 'neutral' : 'success';
               return (
                 <Card key={v.id}>
                   <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
@@ -122,17 +155,24 @@ export default function FastagOverviewTab() {
                         {v.name}
                       </Text>
                       <Text style={styles.cellSub} numberOfLines={1}>
-                        {v.vehicleNumber} · {v.fastagId}
+                        {v.vehicleNumber} · {v.fastagId || 'No tag ID'}
+                      </Text>
+                      <Text style={styles.cellSub} numberOfLines={1}>
+                        {v.fastagProvider || 'Issuer not set'}
+                        {v.fastagWalletId ? ` · Wallet ${v.fastagWalletId}` : ''}
                       </Text>
                     </View>
-                    {low ? <Badge label="Low balance" tone="danger" /> : null}
+                    <Badge label={status} tone={tone} />
                   </View>
                   <View style={styles.balanceRow}>
                     <View>
-                      <Text style={styles.balanceLabel}>Balance</Text>
+                      <Text style={styles.balanceLabel}>Balance · alert &lt; {formatINR(lowThresholdOf(v))}</Text>
                       <Text style={[styles.balance, low && { color: colors.danger }]}>{formatINR(v.fastagBalance)}</Text>
                     </View>
-                    <Button label="Recharge" size="sm" variant={low ? 'primary' : 'outline'} icon={(c) => <Plus size={14} color={c} />} onPress={() => openRecharge(v)} />
+                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <Button label="Account" size="sm" variant="ghost" icon={(c) => <Pencil size={13} color={c} />} onPress={() => openEditAccount(v)} />
+                      <Button label="Recharge" size="sm" variant={low ? 'primary' : 'outline'} icon={(c) => <Plus size={14} color={c} />} onPress={() => openRecharge(v)} />
+                    </View>
                   </View>
                 </Card>
               );
@@ -183,7 +223,39 @@ export default function FastagOverviewTab() {
               keyboardType="number-pad"
               error={amountError}
             />
-            <SimulatedNote>No payment is made — the balance is updated locally for the demo.</SimulatedNote>
+            <Text style={styles.cellSub}>The amount is added to the vehicle balance and logged as a Toll expense in Billing.</Text>
+          </>
+        ) : null}
+      </FormSheet>
+
+      <FormSheet
+        visible={!!editAccountFor}
+        title="FASTag account details"
+        onClose={() => setEditAccountFor(null)}
+        onSubmit={saveAccount}
+        footer={
+          <>
+            <Button label="Cancel" variant="outline" onPress={() => setEditAccountFor(null)} />
+            <Button label="Save account" onPress={saveAccount} />
+          </>
+        }>
+        {editAccountFor ? (
+          <>
+            <Text style={[styles.cellTitle, { marginBottom: 10 }]}>
+              {editAccountFor.name} · {editAccountFor.vehicleNumber}
+            </Text>
+            <FormRow>
+              <Field label="FASTag ID / Tag no." value={accountForm.fastagId} onChangeText={(fastagId) => setAccountForm({ ...accountForm, fastagId })} placeholder="e.g. 34161FA8..." />
+              <Field label="Issuing bank / provider" value={accountForm.fastagProvider} onChangeText={(fastagProvider) => setAccountForm({ ...accountForm, fastagProvider })} placeholder="e.g. HDFC Bank, ICICI, IDFC" />
+            </FormRow>
+            <FormRow>
+              <Field label="Wallet / customer account ID" value={accountForm.fastagWalletId} onChangeText={(fastagWalletId) => setAccountForm({ ...accountForm, fastagWalletId })} placeholder="Linked bank wallet ref" />
+              <Field label="Low-balance alert (₹)" keyboardType="number-pad" value={accountForm.fastagLowThreshold} onChangeText={(fastagLowThreshold) => setAccountForm({ ...accountForm, fastagLowThreshold })} placeholder="500" />
+            </FormRow>
+            <Text style={styles.balanceLabel}>Tag status</Text>
+            <View style={{ marginTop: 6 }}>
+              <ChipGroup options={FASTAG_STATUSES} value={accountForm.fastagStatus} onChange={(fastagStatus) => setAccountForm({ ...accountForm, fastagStatus })} />
+            </View>
           </>
         ) : null}
       </FormSheet>

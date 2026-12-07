@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { AlertTriangle, CalendarClock, ShieldCheck } from 'lucide-react-native';
+import { AlertTriangle, CalendarClock, Download, ShieldCheck } from 'lucide-react-native';
 import { Badge, Button, ChipGroup, Column, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, Section, SegmentedControl, StatTile, Tone } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { addDays, daysBetween, formatDate, formatINR } from '../../lib/format';
 import type { MaintenanceReminderType, Vehicle } from '../../types';
-import { FilterGroup, ISO_DATE, ListToolbar, Pager, parseAmount, useCommonStyles, usePaged } from '../agreements/listTools';
+import { downloadCsv, FilterGroup, ISO_DATE, ListToolbar, Pager, parseAmount, useCommonStyles, usePaged } from '../agreements/listTools';
 
 const DOC_FILTERS = ['All', 'Insurance', 'PUC'] as const;
 type DocFilter = (typeof DOC_FILTERS)[number];
@@ -74,6 +75,36 @@ export default function RenewalRemindersTab() {
     setDoc('All');
     setState('All');
     setQuery('');
+  };
+  const exportCsv = () => {
+    downloadCsv('renewal-reminders.csv', [
+      ['Vehicle', 'Reg no.', 'Document', 'Reference', 'Provider', 'Expiry', 'Days left', 'Status'],
+      ...filtered.map((r) => [r.vehicle.name, r.vehicle.vehicleNumber, r.doc, r.reference, r.provider, r.expiry, r.daysLeft, r.state]),
+    ]);
+    showToast(`Exported ${filtered.length} renewal rows`);
+  };
+  const exportPdf = () => {
+    downloadTablePdf({
+      filename: 'renewal-reminders.pdf',
+      title: 'Insurance & PUC renewal status',
+      subtitle: `${filtered.length} of ${rows.length} documents`,
+      stats: [
+        { label: 'Expired', value: String(rows.filter((r) => r.state === 'Expired').length) },
+        { label: `Due in ${DUE_SOON_DAYS} days`, value: String(rows.filter((r) => r.state === 'Due soon').length) },
+      ],
+      headers: ['Vehicle', 'Reg no.', 'Document', 'Reference', 'Expiry', 'Days', 'Status'],
+      rows: filtered.map((r) => [
+        r.vehicle.name,
+        r.vehicle.vehicleNumber,
+        r.doc,
+        r.reference,
+        formatDate(r.expiry, false),
+        r.daysLeft < 0 ? `${-r.daysLeft} overdue` : `${r.daysLeft}d`,
+        r.state,
+      ]),
+      weights: [1.4, 1, 0.8, 1.3, 0.9, 0.7, 0.8],
+    });
+    showToast('Renewal reminders PDF downloaded');
   };
   const openRenew = (row: RenewalRow) => {
     setErrors({});
@@ -162,7 +193,15 @@ export default function RenewalRemindersTab() {
         <StatTile label="Valid" value={rows.filter((r) => r.state === 'Valid').length} tone="success" icon={(c) => <ShieldCheck size={16} color={c} />} onPress={() => setState('Valid')} />
       </Grid>
 
-      <Section title="Insurance and PUC renewals" subtitle="Soonest expiry first. Renewing updates the vehicle and closes any matching reminder.">
+      <Section
+        title="Insurance and PUC renewals"
+        subtitle="Soonest expiry first. Renewing updates the vehicle and closes any matching reminder."
+        action={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!filtered.length} onPress={exportCsv} />
+            <Button label="Download PDF" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!filtered.length} onPress={exportPdf} />
+          </View>
+        }>
         <ListToolbar query={query} onQuery={setQuery} placeholder="Vehicle, number, policy or provider" onReset={filtersActive ? reset : undefined}>
           <FilterGroup label="Document">
             <SegmentedControl options={DOC_FILTERS} value={doc} onChange={setDoc} />

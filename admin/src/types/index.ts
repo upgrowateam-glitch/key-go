@@ -67,6 +67,10 @@ export interface Vehicle {
   gps: GpsFix;
   fastagId: string;
   fastagBalance: number;
+  fastagProvider?: string;
+  fastagWalletId?: string;
+  fastagStatus?: 'Active' | 'Low Balance' | 'Blacklisted' | 'Inactive';
+  fastagLowThreshold?: number;
   insuranceProvider: string;
   insurancePolicyNo: string;
   insuranceExpiry: string;

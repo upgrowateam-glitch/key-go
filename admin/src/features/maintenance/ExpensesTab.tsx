@@ -4,6 +4,7 @@ import { Download, IndianRupee, Route, Wrench } from 'lucide-react-native';
 import { BarChart, Button, Card, ChipGroup, Column, DataTable, DonutChart, EmptyState, Grid, Section, StatTile } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR, formatINRCompact, formatKm } from '../../lib/format';
 import { downloadCsv, FilterGroup, ListToolbar, Pager, useCommonStyles, usePaged } from '../agreements/listTools';
 import { REMINDER_TYPES } from './LogMaintenanceSheet';
@@ -77,6 +78,21 @@ export default function ExpensesTab() {
     ]);
     showToast(`Exported ${logs.length} expense records`);
   };
+  const exportPdf = () => {
+    downloadTablePdf({
+      filename: `maintenance-expenses-${period.toLowerCase()}.pdf`,
+      title: `Maintenance cost per vehicle · ${periodLabel(period)}`,
+      subtitle: `${rows.length} vehicles · ${logs.length} records`,
+      stats: [
+        { label: 'Total expense', value: formatINR(total) },
+        { label: 'Average per vehicle', value: formatINR(costedVehicles ? Math.round(total / costedVehicles) : 0) },
+      ],
+      headers: ['Vehicle', 'Reg no.', 'Records', 'Total cost', 'Odometer', 'Cost / km'],
+      rows: rows.map((r) => [r.name, r.number, r.records, formatINR(r.total), formatKm(r.odometer), r.total ? `₹${r.perKm.toFixed(2)}` : '—']),
+      weights: [1.5, 1.1, 0.7, 1, 1, 0.9],
+    });
+    showToast('Maintenance cost PDF downloaded');
+  };
 
   const columns: Column<VehicleCost>[] = [
     {
@@ -107,7 +123,15 @@ export default function ExpensesTab() {
         <StatTile label="Records" value={logs.length} tone="neutral" icon={(c) => <Route size={16} color={c} />} />
       </Grid>
 
-      <Section title="Cost per vehicle" subtitle="Cost per km uses the vehicle's current odometer" action={<Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!logs.length} onPress={exportCsv} />}>
+      <Section
+        title="Cost per vehicle"
+        subtitle="Cost per km uses the vehicle's current odometer"
+        action={
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!logs.length} onPress={exportCsv} />
+            <Button label="Download PDF" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!rows.length} onPress={exportPdf} />
+          </View>
+        }>
         <ListToolbar query={query} onQuery={setQuery} placeholder="Vehicle or number" onReset={filtersActive ? reset : undefined}>
           <FilterGroup label="Period">
             <ChipGroup options={periods} value={period} onChange={setPeriod} labels={Object.fromEntries(periods.map((p) => [p, periodLabel(p)]))} scroll />

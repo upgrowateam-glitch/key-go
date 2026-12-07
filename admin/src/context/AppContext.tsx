@@ -145,6 +145,7 @@ interface AppContextType {
   // FASTag & Maintenance
   fastagLogs: FASTagLog[];
   billTollToCustomer: (logId: string) => void;
+  addTollChargeToBooking: (bookingId: string, amount: number) => void;
   rechargeFastag: (vehicleId: string, amount: number) => void;
   maintenanceLogs: MaintenanceRecord[];
   addMaintenanceRecord: (rec: MaintenanceRecord) => void;
@@ -703,14 +704,50 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   };
 
   // ---------- FASTag & maintenance ----------
+  const addTollChargeToBooking = (bookingId: string, amount: number) => {
+    if (!bookingId || !(amount > 0)) return;
+    const b = bookings.find((x) => x.id === bookingId);
+    if (!b) return;
+    patchBooking(b.id, { tollCharges: (b.tollCharges ?? 0) + amount });
+  };
+
   const billTollToCustomer = (logId: string) => {
+    const target = fastagLogs.find((l) => l.id === logId);
+    if (target && !target.billedToCustomer && target.bookingId) {
+      addTollChargeToBooking(target.bookingId, target.amount);
+    }
     setFastagLogs((prev) => prev.map((l) => (l.id === logId ? { ...l, billedToCustomer: true } : l)));
     showToast('Toll added to customer bill');
   };
 
   const rechargeFastag = (vehicleId: string, amount: number) => {
-    setVehicles((prev) => prev.map((v) => (v.id === vehicleId ? { ...v, fastagBalance: v.fastagBalance + amount } : v)));
-    showToast(`FASTag recharge of ₹${amount.toLocaleString('en-IN')} requested (simulated)`);
+    const v = vehicles.find((x) => x.id === vehicleId);
+    const threshold = v?.fastagLowThreshold ?? 500;
+    const nextBalance = (v?.fastagBalance ?? 0) + amount;
+    setVehicles((prev) =>
+      prev.map((x) =>
+        x.id === vehicleId
+          ? {
+              ...x,
+              fastagBalance: nextBalance,
+              fastagStatus: x.fastagStatus === 'Blacklisted' || x.fastagStatus === 'Inactive' ? x.fastagStatus : nextBalance < threshold ? 'Low Balance' : 'Active',
+            }
+          : x
+      )
+    );
+    setFinanceEntries((prev) => [
+      {
+        id: newId('FIN'),
+        date: TODAY,
+        category: 'Toll',
+        direction: 'out',
+        amount,
+        vehicleId,
+        reference: `FASTag recharge · ${v?.fastagId || v?.vehicleNumber || vehicleId}`,
+      },
+      ...prev,
+    ]);
+    showToast(`FASTag recharged · ₹${amount.toLocaleString('en-IN')} added & logged to Billing`);
   };
 
   const addMaintenanceRecord = (rec: MaintenanceRecord) => {
@@ -859,6 +896,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         addInspection,
         fastagLogs,
         billTollToCustomer,
+        addTollChargeToBooking,
         rechargeFastag,
         maintenanceLogs,
         addMaintenanceRecord,
