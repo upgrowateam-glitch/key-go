@@ -67,6 +67,15 @@ export class FleetCareController {
     return this.care.correctBalance(id, body ?? {}, me.name);
   }
 
+  @Post('bookings/:id/charges-after-close')
+  @HttpCode(200)
+  @Can('finance', 'edit')
+  @ApiOperation({ summary: "Add a fine (e.g. a traffic challan) that came in after a rental was closed to the booking's balance due" })
+  afterClose(@Param('id') id: string, @Body() body: Json) {
+    const label = typeof body?.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 80) : 'A fine';
+    return this.care.addAfterClose(id, body?.amount, 'fine', `${label} of ₹${Math.round(Number(body?.amount) || 0).toLocaleString('en-IN')}`);
+  }
+
   @Get('fastag/recharges')
   @Can('fastag', 'view')
   @ApiOperation({ summary: 'Recorded FASTag recharges, newest first' })

@@ -36,7 +36,7 @@ import { useStaffSession } from '../../components/portal/PortalShell';
 import { canAccess } from '../../services/auth';
 import { ago, useGpsFeed } from '../../services/gps';
 import { extensionLabel, extensionSummary } from '../../services/extensions';
-import { chargesOutstanding, fetchPayments, type PaymentRecord } from '../../services/finance';
+import { chargesOutstanding, fetchFines, fetchPayments, type FineRecord, type PaymentRecord } from '../../services/finance';
 import { ExtendRentalSheet } from './ExtendRentalSheet';
 import { ExtensionsCard } from './ExtensionsCard';
 import { CancelBookingSheet, ChangeDatesSheet } from './BookingChangeSheets';
@@ -78,6 +78,7 @@ export default function RentalHubScreen() {
   const suggestedFuel = ret?.fuelShortfallCharge ?? 0;
   const [closing, setClosing] = useState(false);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [fines, setFines] = useState<FineRecord[]>([]);
   useEffect(() => {
     let live = true;
     fetchPayments()
@@ -85,14 +86,24 @@ export default function RentalHubScreen() {
         if (live) setPayments(p);
       })
       .catch(() => undefined);
+    fetchFines()
+      .then((f) => {
+        if (live) setFines(f);
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
   }, [booking?.status]);
+  // The deposit the customer really paid (receipts): only this can cover charges or be refunded
+  const depositPaid = payments.filter((p) => p.bookingId === bookingId && p.status === 'Received' && p.stage === 'deposit').reduce((s, p) => s + p.amount, 0);
+  // Fines (traffic challans and the like) recorded on this rental and not yet billed or collected
+  const dueFines = fines.filter((f) => f.bookingId === bookingId && f.status === 'Due');
+  const dueFinesTotal = dueFines.reduce((s, f) => s + f.amount, 0);
   const fuel = edits.fuel ?? String(suggestedFuel);
   const toll = edits.toll ?? String(billedTolls + unbilledTolls);
   // Late fee and extra km from Booking policies, worked out on the server from the real return time and km
-  const suggestedFine = (tr?.lateFee ?? 0) + (tr?.extraKmCharge ?? 0);
+  const suggestedFine = (tr?.lateFee ?? 0) + (tr?.extraKmCharge ?? 0) + dueFinesTotal;
   const fine = edits.fine ?? String(suggestedFine);
   const damage = edits.damage ?? String(ret?.estimatedDamageCost ?? 0);
   const setFuel = (v: string) => setEdits((e) => ({ ...e, fuel: v }));
@@ -103,9 +114,9 @@ export default function RentalHubScreen() {
   const settlement = useMemo(() => {
     const n = (s: string) => Math.max(0, parseInt(s.replace(/[^0-9]/g, ''), 10) || 0);
     const extras = n(fuel) + n(toll) + n(fine) + n(damage);
-    const deposit = booking?.depositAmount ?? 0;
+    const deposit = depositPaid;
     return { fuel: n(fuel), toll: n(toll), fine: n(fine), damage: n(damage), extras, refund: Math.max(0, deposit - extras), due: Math.max(0, extras - deposit) };
-  }, [fuel, toll, fine, damage, booking?.depositAmount]);
+  }, [fuel, toll, fine, damage, depositPaid]);
 
   if (!booking) {
     return (
@@ -200,6 +211,11 @@ export default function RentalHubScreen() {
             <Text style={styles.cardTitle}>Next: pickup inspection</Text>
             <Text style={styles.cardSub}>Record photos, existing damage, fuel level and odometer before handing over the keys.</Text>
             {papersWarning}
+            {depositPaid === 0 && booking.depositAmount > 0 ? (
+              <Text style={{ color: colors.warning ?? colors.danger, fontSize: 13, marginTop: 10 }}>
+                {`No deposit receipt yet: collect the ${formatINR(booking.depositAmount)} security deposit and record it in Billing → Payments & Refunds (Security deposit) before handing over. Only a recorded deposit can cover return charges.`}
+              </Text>
+            ) : null}
             <View style={styles.actionsRow}>
               <Button label="Start pickup inspection" icon={(c) => <ClipboardCheck size={16} color={c} />} onPress={() => router.push(`/bookings/${enc}/inspection?type=Pickup` as any)} />
             </View>
@@ -310,7 +326,8 @@ export default function RentalHubScreen() {
         const settle = async () => {
           if (closing) return;
           setClosing(true);
-          await completeRental(booking.id, { fuelCharges: settlement.fuel, tollCharges: settlement.toll, fineCharges: settlement.fine, damageCharges: settlement.damage });
+          // Fines already counted in the Fines box are marked billed (unless staff changed the amount by hand)
+          await completeRental(booking.id, { fuelCharges: settlement.fuel, tollCharges: settlement.toll, fineCharges: settlement.fine, damageCharges: settlement.damage }, edits.fine === undefined ? dueFines.map((f) => f.id) : []);
           setClosing(false);
         };
         const newMarks = ret?.damageMarks.filter((m) => !m.existing).length ?? 0;
@@ -342,6 +359,7 @@ export default function RentalHubScreen() {
                   [
                     tr?.lateFee ? `Late fee ${formatINR(tr.lateFee)} (${tr.lateHoursCharged} h × ${formatINR(tr.lateFeePerHour)})` : '',
                     tr?.extraKmCharge ? `Extra km ${formatINR(tr.extraKmCharge)} (${tr.extraKm} km × ${formatINR(tr.extraKmRate)})` : '',
+                    dueFinesTotal ? `Fines on file ${formatINR(dueFinesTotal)} (${dueFines.map((x) => x.type).join(', ')})` : '',
                   ]
                     .filter(Boolean)
                     .join(' + ') || (agreement?.fines.length ? 'Tap a rule below to add, or enter an amount' : 'Late return, traffic challans, etc.')
@@ -363,7 +381,12 @@ export default function RentalHubScreen() {
               </View>
             ) : null}
             <Divider />
-            <Line label="Security deposit held" value={formatINR(booking.depositAmount)} />
+            <Line label="Security deposit received" value={formatINR(depositPaid)} />
+            {depositPaid === 0 && booking.depositAmount > 0 ? (
+              <Text style={[styles.cardSub, { color: colors.danger }]}>
+                No deposit receipt is recorded for this booking ({formatINR(booking.depositAmount)} was asked). Without it, all charges become balance due. Record the deposit in Billing → Payments &amp; Refunds if the customer paid it.
+              </Text>
+            ) : null}
             <Line label="Deductions" value={settlement.extras ? `− ${formatINR(settlement.extras)}` : formatINR(0)} />
             <Line label={settlement.due ? 'Balance due from customer' : 'Refund to customer'} value={formatINR(settlement.due || settlement.refund)} strong />
             <View style={styles.actionsRow}>

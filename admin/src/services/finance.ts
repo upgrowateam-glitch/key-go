@@ -16,9 +16,13 @@ export interface LedgerEntry extends Omit<FinanceEntry, 'category'> {
   category: LedgerCategory;
   /** Entered by hand in the portal, so it can be removed again. */
   session?: boolean;
+  /** Charges paid out of the customer's deposit at closing (the deposits held go down by this amount). */
+  depositApplied?: boolean;
+  bookingId?: string;
 }
 
-export const INCOME_CATEGORIES: LedgerCategory[] = ['Rental income', 'Fine collection'];
+/** Income is money actually received: rent, additional charges (damage, fuel, late fee, extra km, fines) and tolls charged back. */
+export const INCOME_CATEGORIES: LedgerCategory[] = ['Rental income', 'Fine collection', 'Toll recovery'];
 export const ESCROW_CATEGORIES: LedgerCategory[] = ['Security deposit', 'Deposit refund'];
 export const EXPENSE_CATEGORIES: LedgerCategory[] = ['Maintenance', 'Loan EMI', 'Fuel', 'Toll', 'Salary', 'Commission', 'Other'];
 
@@ -73,7 +77,8 @@ export interface FineRecord {
   type: FineType;
   amount: number;
   date: string;
-  status: 'Due' | 'Collected' | 'Waived';
+  /** Billed: added to the rental's charges at closing, or to the balance due of a closed rental (paid as Return charges). */
+  status: 'Due' | 'Collected' | 'Waived' | 'Billed';
   txnRef?: string;
   ledgerRef?: string;
   note?: string;
@@ -264,8 +269,8 @@ export function depositReceived(b: Booking, list: PaymentRecord[]) {
   const fromPayments = list
     .filter((p) => p.status === 'Received' && p.bookingId === b.id && p.stage === 'deposit')
     .reduce((s, p) => s + p.amount, 0);
-  if (fromPayments > 0) return fromPayments;
-  return b.paymentStatus === 'Deposit paid' || b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.depositAmount : 0;
+  // Only recorded receipts count: a status alone does not mean the money came in
+  return fromPayments;
 }
 
 /** Return charges above the deposit that the customer still owes (after any "Return charges" payments). */
@@ -282,8 +287,8 @@ export const outstandingFor = (b: Booking, list: PaymentRecord[]) => (isBillable
 
 export const fetchFines = async () => current().fines;
 
-export const addFine = async (input: Omit<FineRecord, 'id' | 'status'>) => {
-  const created: FineRecord = { ...input, id: newId('FINE'), status: 'Due' };
+export const addFine = async (input: Omit<FineRecord, 'id' | 'status'> & { status?: FineRecord['status'] }) => {
+  const created: FineRecord = { ...input, id: newId('FINE'), status: input.status ?? 'Due' };
   await save({ fines: [created, ...current().fines] });
   return created;
 };
@@ -304,6 +309,12 @@ export const collectFine = async (id: string, txnRef: string) => {
     ledgerExtras: [ledger, ...ledgerExtras],
     fines: fines.map((f) => (f.id === id ? { ...f, status: 'Collected', txnRef: txnRef.trim(), ledgerRef: ledger.id } : f)),
   });
+};
+
+/** Marks fines as billed (they were included in the rental's closing charges). */
+export const markFinesBilled = async (ids: string[]) => {
+  if (!ids.length) return;
+  await save({ fines: current().fines.map((f) => (ids.includes(f.id) && f.status === 'Due' ? { ...f, status: 'Billed' as const } : f)) });
 };
 
 export const waiveFine = async (id: string) => {

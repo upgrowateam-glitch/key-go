@@ -225,11 +225,19 @@ export interface Settlement {
   fine: number;
   damage: number;
   total: number;
+  /** The deposit actually received (receipts), which is what can cover charges or be refunded. */
   deposit: number;
+  /** The deposit the booking asked for. */
+  depositPlanned?: number;
+  /** True when the booking asked for a deposit but no deposit receipt was recorded. */
+  noDepositReceipt?: boolean;
   fromDeposit: number;
   refund: number;
   /** Charges above the deposit that the customer still owes (paid at the counter as "Return charges"). */
   balanceDue: number;
+  /** Tolls and fines that came in after closing (already included in balanceDue). */
+  lateTolls?: number;
+  lateFines?: number;
   by: string;
   on: string;
 }
@@ -515,6 +523,7 @@ export interface CustomerCodeCommission {
 export type FinanceCategory =
   | 'Rental income'
   | 'Fine collection'
+  | 'Toll recovery'
   | 'Security deposit'
   | 'Deposit refund'
   | 'Maintenance'

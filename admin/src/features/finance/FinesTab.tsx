@@ -13,7 +13,7 @@ import { useThemedStyles } from '../../theme';
 import { makeFinanceStyles } from './financeShared';
 import { CsvButton, FilterGroup, ListToolbar, Pager, SearchField, usePaged } from './tableTools';
 
-const STATUSES = ['All', 'Due', 'Collected', 'Waived'] as const;
+const STATUSES = ['All', 'Due', 'Billed', 'Collected', 'Waived'] as const;
 const SORTS = ['Newest', 'Oldest', 'Largest'] as const;
 
 export default function FinesTab() {
@@ -90,7 +90,7 @@ export default function FinesTab() {
             <Button label="Waive" size="sm" variant="ghost" onPress={() => setWaiving(f)} />
           </View>
         ) : (
-          <Badge label={f.status} tone={f.status === 'Collected' ? 'success' : 'neutral'} />
+          <Badge label={f.status === 'Billed' ? 'On the booking bill' : f.status} tone={f.status === 'Collected' ? 'success' : f.status === 'Billed' ? 'info' : 'neutral'} />
         ),
     },
   ];
@@ -249,7 +249,7 @@ function CollectSheet({ fine, onClose, onSaved }: { fine: FineRecord; onClose: (
 function AddFineSheet({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const styles = useThemedStyles(makeFinanceStyles);
   const { isPhone } = useResponsive();
-  const { bookings, today } = useApp();
+  const { bookings, today, addChargeAfterClose } = useApp();
   const [type, setType] = useState<FineType>('Late return');
   const [bookingText, setBookingText] = useState('');
   const [amountText, setAmountText] = useState('');
@@ -274,7 +274,13 @@ function AddFineSheet({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     setSaving(true);
     setSaveError(undefined);
     try {
-      await addFine({ bookingId: booking.id, customerName: booking.customerName, vehicleId: booking.vehicleId, type, amount, date: date.trim(), note: note.trim() || undefined });
+      // A fine on a closed rental goes onto that booking's balance due (paid at the counter as Return charges)
+      const closed = booking.status === 'Completed';
+      if (closed && !(await addChargeAfterClose(booking.id, Math.round(amount), `${type} fine`))) {
+        setSaving(false);
+        return;
+      }
+      await addFine({ bookingId: booking.id, customerName: booking.customerName, vehicleId: booking.vehicleId, type, amount, date: date.trim(), note: note.trim() || undefined, status: closed ? 'Billed' : 'Due' });
       onSaved();
     } catch (e) {
       setSaveError((e as Error).message);
@@ -314,6 +320,15 @@ function AddFineSheet({ onClose, onSaved }: { onClose: () => void; onSaved: () =
         <Field label="Date" required value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" error={submitted ? errors.date : undefined} />
       </FormRow>
       <Field label="Note" value={note} onChangeText={setNote} placeholder="Challan number, location or details" />
+      {booking ? (
+        <Text style={[styles.cardSub, { marginTop: 4 }]}>
+          {booking.status === 'Completed'
+            ? 'This rental is closed: the fine is added to its balance due and the customer is told. They pay it at the counter (Return charges).'
+            : booking.status === 'Active'
+              ? 'This rental is still out: the fine is added to the charges when it is closed.'
+              : 'Collect it from the customer and mark it collected here.'}
+        </Text>
+      ) : null}
     </FormSheet>
   );
 }

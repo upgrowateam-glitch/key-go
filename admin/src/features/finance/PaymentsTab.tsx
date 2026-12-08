@@ -418,7 +418,7 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
   const colors = useThemeColors();
   const styles = useThemedStyles(makeFinanceStyles);
   const { isPhone } = useResponsive();
-  const { bookings, today } = useApp();
+  const { bookings, today, markDepositPaid } = useApp();
   const [stage, setStage] = useState<PaymentStage>('balance');
   const due = useMemo(
     () =>
@@ -474,7 +474,9 @@ function RecordPaymentSheet({ payments, onClose, onSaved }: { payments: PaymentR
     setSaving(true);
     setSaveError(undefined);
     try {
-      onSaved(await recordPayment({ booking, method, amount, date: date.trim(), txnRef, stage }));
+      const saved = await recordPayment({ booking, method, amount, date: date.trim(), txnRef, stage });
+      if (stage === 'deposit') markDepositPaid(booking.id);
+      onSaved(saved);
     } catch (e) {
       setSaveError((e as Error).message);
       setSaving(false);

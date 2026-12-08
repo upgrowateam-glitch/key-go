@@ -13,8 +13,11 @@ import {
   inSelectedPeriod,
   PERIOD_CAPTION,
   sumCategories,
+  depositsHeld,
+  totalDepositsApplied,
   totalDepositsCollected,
   totalDepositsRefunded,
+  useToCollect,
   totalExpense,
   totalIncome,
   TREND_CAPTION,
@@ -48,6 +51,9 @@ export default function ProfitLossTab() {
   const net = income - expense;
   const depositsIn = totalDepositsCollected(inPeriod);
   const depositsOut = totalDepositsRefunded(inPeriod);
+  const depositsUsed = totalDepositsApplied(inPeriod);
+  const heldNow = depositsHeld(entries);
+  const toCollect = useToCollect();
   const unbilled = fastagLogs.filter((l) => !l.billedToCustomer && inSelectedPeriod(l.dateTime, period)).reduce((s, l) => s + l.amount, 0);
 
   const months: MonthRow[] = TREND_MONTHS.map((m) => {
@@ -86,14 +92,19 @@ export default function ProfitLossTab() {
                 filename: `keygo-profit-and-loss-${period.toLowerCase().replace(/ /g, '-')}.csv`,
                 headers: ['Line', 'Amount (INR)'],
                 rows: [
-                  ['Rental income', sumCategories(inPeriod, ['Rental income'])],
-                  ['Additional charges & fines', sumCategories(inPeriod, ['Fine collection'])],
+                  ['Rental income (received)', sumCategories(inPeriod, ['Rental income'])],
+                  ['Additional charges & fines (damage, fuel, late fee, extra km, penalties)', sumCategories(inPeriod, ['Fine collection'])],
+                  ['Tolls charged to customers', sumCategories(inPeriod, ['Toll recovery'])],
                   ['Total income', income],
                   ...EXPENSE_LINES.map((c): [string, number] => [c, -sumCategories(inPeriod, [c])]),
                   ['Total expenses', -expense],
                   [net < 0 ? 'Net loss' : 'Net profit', net],
-                  ['Security deposits collected (escrow, excluded)', depositsIn],
-                  ['Security deposits refunded (escrow, excluded)', depositsOut],
+                  ['Security deposits received (held for customers, excluded)', depositsIn],
+                  ['Deposits used for return charges (counted in income above)', depositsUsed],
+                  ['Security deposits refunded (excluded)', depositsOut],
+                  ['Deposits held now (all time)', heldNow],
+                  ['To collect: rent not yet received', toCollect.rent],
+                  ['To collect: return charges due', toCollect.charges],
                 ],
               })}
             />
@@ -114,12 +125,17 @@ export default function ProfitLossTab() {
                   ],
                   headers: ['Line item', 'Section', 'Amount'],
                   rows: [
-                    ['Rental income', 'Income', formatINR(sumCategories(inPeriod, ['Rental income']))],
+                    ['Rental income (received)', 'Income', formatINR(sumCategories(inPeriod, ['Rental income']))],
                     ['Additional charges & fines', 'Income', formatINR(sumCategories(inPeriod, ['Fine collection']))],
+                    ['Tolls charged to customers', 'Income', formatINR(sumCategories(inPeriod, ['Toll recovery']))],
                     ...EXPENSE_LINES.map((c) => [c, 'Expense', `−${formatINR(sumCategories(inPeriod, [c]))}`]),
                     [net < 0 ? 'Net loss' : 'Net profit', 'Result', formatINR(net, { sign: true })],
-                    ['Security deposits collected', 'Escrow (non-P&L)', formatINR(depositsIn)],
-                    ['Security deposits refunded', 'Escrow (non-P&L)', formatINR(depositsOut)],
+                    ['Security deposits received', 'Deposits (not income)', formatINR(depositsIn)],
+                    ['Used for return charges', 'Deposits (not income)', formatINR(depositsUsed)],
+                    ['Refunded', 'Deposits (not income)', formatINR(depositsOut)],
+                    ['Held now (all time)', 'Deposits (not income)', formatINR(heldNow)],
+                    ['Rent not yet received', 'To collect', formatINR(toCollect.rent)],
+                    ['Return charges due', 'To collect', formatINR(toCollect.charges)],
                   ],
                   weights: [1.6, 1, 1],
                 });
@@ -130,8 +146,9 @@ export default function ProfitLossTab() {
         }>
         <Card>
           <Text style={local.group}>Income</Text>
-          <Line label="Rental income" value={sumCategories(inPeriod, ['Rental income'])} />
-          <Line label="Additional charges & fine collection" value={sumCategories(inPeriod, ['Fine collection'])} />
+          <Line label="Rental income (received)" value={sumCategories(inPeriod, ['Rental income'])} />
+          <Line label="Additional charges & fines (damage, fuel, late fee, extra km, penalties)" value={sumCategories(inPeriod, ['Fine collection'])} />
+          <Line label="Tolls charged to customers" value={sumCategories(inPeriod, ['Toll recovery'])} />
           <Line label="Total income" value={income} strong />
           <Divider />
           <Text style={local.group}>Expenses</Text>
@@ -148,17 +165,22 @@ export default function ProfitLossTab() {
             <Text style={[local.netValue, { color: net < 0 ? colors.danger : colors.success }]}>{formatINR(net, { sign: true })}</Text>
           </View>
           <Divider />
-          <Text style={local.group}>Escrow (excluded from P&amp;L)</Text>
-          <Line label="Security deposits collected" value={depositsIn} />
-          <Line label="Security deposits refunded" value={depositsOut} negative />
-          <Line label="Net deposits held (period)" value={depositsIn - depositsOut} strong />
+          <Text style={local.group}>Security deposits (held for customers, not income)</Text>
+          <Line label="Received" value={depositsIn} />
+          <Line label="Used for return charges (now income above)" value={depositsUsed} negative />
+          <Line label="Refunded" value={depositsOut} negative />
+          <Line label="Held now (all time)" value={heldNow} strong />
+          <Divider />
+          <Text style={local.group}>To collect (not income until received)</Text>
+          <Line label={`Rent not yet received (${toCollect.rentCount} booking${toCollect.rentCount === 1 ? '' : 's'})`} value={toCollect.rent} />
+          <Line label={`Return charges due (${toCollect.chargesCount} booking${toCollect.chargesCount === 1 ? '' : 's'})`} value={toCollect.charges} />
           {unbilled > 0 ? (
             <View style={styles.notice}>
               <AlertTriangle size={14} color={colors.warmText} />
               <Text style={styles.noticeText}>{formatINR(unbilled)} of FASTag tolls in this period are not yet billed to customers (recoverable).</Text>
             </View>
           ) : null}
-          <Text style={[styles.cardSub, { marginTop: 12 }]}>Refundable security deposits and their refunds are held in escrow for customers, so they are never treated as rental income or operating expense.</Text>
+          <Text style={[styles.cardSub, { marginTop: 12 }]}>Income is money actually received. A security deposit is held for the customer and is never income; only the part used to pay return charges becomes income, and the rest is refunded. Unpaid rent and charges are under "To collect".</Text>
         </Card>
       </Section>
 

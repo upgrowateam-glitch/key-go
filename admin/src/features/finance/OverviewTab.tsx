@@ -13,6 +13,8 @@ import {
   inSelectedPeriod,
   PERIOD_CAPTION,
   sumCategories,
+  depositsHeld,
+  totalDepositsApplied,
   totalDepositsCollected,
   totalDepositsRefunded,
   totalExpense,
@@ -39,7 +41,8 @@ export default function OverviewTab() {
   const margin = income > 0 ? (net / income) * 100 : 0;
   const depositsIn = totalDepositsCollected(inPeriod);
   const depositsOut = totalDepositsRefunded(inPeriod);
-  const netEscrow = depositsIn - depositsOut;
+  const depositsUsed = totalDepositsApplied(inPeriod);
+  const heldNow = depositsHeld(entries);
   const fuel = sumCategories(inPeriod, ['Fuel']);
   const toll = sumCategories(inPeriod, ['Toll']);
 
@@ -67,7 +70,13 @@ export default function OverviewTab() {
 
       <Grid cols={cols(2, 3, 3)}>
         <StatTile label="Rental income" value={formatINRCompact(sumCategories(inPeriod, ['Rental income']))} hint={formatINR(sumCategories(inPeriod, ['Rental income']))} tone="success" icon={(c) => <TrendingUp size={16} color={c} />} />
-        <StatTile label="Additional & fines" value={formatINRCompact(sumCategories(inPeriod, ['Fine collection']))} hint="Damages, penalties & extras" tone="info" icon={(c) => <ReceiptText size={16} color={c} />} />
+        <StatTile
+          label="Additional & fines"
+          value={formatINRCompact(sumCategories(inPeriod, ['Fine collection', 'Toll recovery']))}
+          hint={`Damage, penalties, extras · tolls ${formatINRCompact(sumCategories(inPeriod, ['Toll recovery']))}`}
+          tone="info"
+          icon={(c) => <ReceiptText size={16} color={c} />}
+        />
         <StatTile label="Maintenance" value={formatINRCompact(sumCategories(inPeriod, ['Maintenance']))} hint={formatINR(sumCategories(inPeriod, ['Maintenance']))} tone="warning" icon={(c) => <Wrench size={16} color={c} />} />
         <StatTile label="Loan EMI" value={formatINRCompact(sumCategories(inPeriod, ['Loan EMI']))} hint={formatINR(sumCategories(inPeriod, ['Loan EMI']))} tone="violet" icon={(c) => <Landmark size={16} color={c} />} />
         <StatTile label="Fuel + toll" value={formatINRCompact(fuel + toll)} hint={`Fuel ${formatINRCompact(fuel)} · Toll ${formatINRCompact(toll)}`} tone="warm" icon={(c) => <Fuel size={16} color={c} />} />
@@ -132,7 +141,7 @@ export default function OverviewTab() {
         <Card style={{ marginTop: 12 }}>
           <Text style={styles.cardTitle}>Security deposits (escrow · excluded from profit &amp; income)</Text>
           <Text style={styles.cardSub}>
-            Deposits collected {formatINR(depositsIn)} · Deposit refunds {formatINR(depositsOut)} · Net held {formatINR(netEscrow)}
+            Deposits received {formatINR(depositsIn)} · used for charges {formatINR(depositsUsed)} · refunded {formatINR(depositsOut)} · held now {formatINR(heldNow)}
           </Text>
         </Card>
       ) : null}

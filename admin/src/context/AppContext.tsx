@@ -34,7 +34,7 @@ import { serverDoc, type ServerDoc } from '../lib/serverState';
 import { hasPendingListSaves, useSyncedList } from '../lib/syncedList';
 import { TODAY } from '../lib/today';
 import { useAdminToken, useRealtimeSync } from '../services/realtime';
-import { addLedgerEntry, createRefund, fetchPayments, rentReceipts } from '../services/finance';
+import { addLedgerEntry, markFinesBilled } from '../services/finance';
 import { addDutyRecord } from '../services/people';
 import { loadWorkspace, type Workspace } from '../services/workspace';
 
@@ -135,7 +135,7 @@ interface AppContextType {
   askToSign: (bookingId: string) => Promise<void>;
   recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => Promise<InspectionRecord | null>;
   updateTripOdometer: (bookingId: string, odometerKm: number) => Promise<boolean>;
-  completeRental: (bookingId: string, settlement: SettlementInput) => Promise<boolean>;
+  completeRental: (bookingId: string, settlement: SettlementInput, fineIds?: string[]) => Promise<boolean>;
   toggleKeylessUnlock: (bookingId: string) => void;
   extendRental: (bookingId: string, extraDays: number) => void;
   showBooking: (b: Partial<Booking> & { id: string }) => void;
@@ -159,6 +159,8 @@ interface AppContextType {
   deleteToll: (logId: string) => Promise<boolean>;
   rechargeFastag: (vehicleId: string, amount: number, reference: string, date: string) => Promise<boolean>;
   correctFastagBalance: (vehicleId: string, balance: number, reason: string) => Promise<boolean>;
+  addChargeAfterClose: (bookingId: string, amount: number, label: string) => Promise<boolean>;
+  markDepositPaid: (bookingId: string) => void;
   maintenanceLogs: MaintenanceRecord[];
   addMaintenanceRecord: (rec: MaintenanceRecord) => void;
   maintenanceReminders: MaintenanceReminder[];
@@ -636,7 +638,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
    * Closes the rental on the server (it takes the charges from the deposit first and records any balance due), then
    * books the income, the deposit refund and the tolls here.
    */
-  const completeRental = async (bookingId: string, s: SettlementInput): Promise<boolean> => {
+  const completeRental = async (bookingId: string, s: SettlementInput, fineIds?: string[]): Promise<boolean> => {
     const b = bookingsRef.current.find((x) => x.id === bookingId);
     if (!b) return false;
     let st: Settlement;
@@ -650,34 +652,21 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     }
     followBookings(b.vehicleId);
     setAgreementsLocal(agreementsRef.current.map((a) => (a.bookingId === bookingId ? { ...a, status: 'Closed' } : a)));
-    // Rental income: only the part not already booked by rental receipts (counter or online), so it is not counted twice
-    const rentLeft = Math.max(0, b.totalAmount - rentReceipts(b.id, await fetchPayments().catch(() => [])));
-    // Charges are income only for what the deposit covered; a balance due is booked when the customer pays it
-    const chargesCovered = Math.min(st.fromDeposit, st.fuel + st.fine + st.damage);
-    setFinanceEntries((prev) => [
-      ...(rentLeft > 0 ? [{ id: newId('FIN'), date: TODAY, category: 'Rental income' as const, direction: 'in' as const, amount: rentLeft, vehicleId: b.vehicleId, reference: b.id }] : []),
-      ...(chargesCovered > 0
-        ? [{ id: newId('FIN'), date: TODAY, category: 'Fine collection' as const, direction: 'in' as const, amount: chargesCovered, vehicleId: b.vehicleId, reference: `${b.id} return charges from deposit` }]
-        : []),
-      ...prev,
-    ]);
-    if (st.refund > 0) {
-      void createRefund({
-        bookingId: b.id,
-        customerName: b.customerName,
-        amount: st.refund,
-        withheld: st.fromDeposit,
-        reason: st.fromDeposit > 0 ? 'Security deposit settlement after return charges' : 'Full security deposit refund',
-      }).catch(() => undefined);
-    }
-    setFastagLogs((prev) => prev.map((l) => (l.bookingId === bookingId ? { ...l, billedToCustomer: true } : l)));
+    // The server wrote the money side (charges from the deposit, the refund to pay) and billed the tolls.
+    // Rent is income when its receipt is recorded, so nothing is booked here. Fines on this rental are now billed.
+    if (fineIds?.length) await markFinesBilled(fineIds).catch(() => undefined);
+    setFastagLogsLocal(fastagLogsRef.current.map((l) => (l.bookingId === bookingId ? { ...l, billedToCustomer: true } : l)));
     const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
     showToast(
-      st.balanceDue > 0
-        ? `Rental closed · ${inr(st.balanceDue)} still due from the customer`
-        : st.total > 0
-          ? `Rental closed · ${inr(st.total)} taken from the deposit${st.refund ? `, ${inr(st.refund)} to refund` : ''}`
-          : 'Rental closed · deposit refund recorded'
+      st.noDepositReceipt && st.total > 0
+        ? `Rental closed · no deposit receipt was recorded, so ${inr(st.balanceDue)} is due from the customer`
+        : st.balanceDue > 0
+          ? `Rental closed · ${inr(st.balanceDue)} still due from the customer`
+          : st.total > 0
+            ? `Rental closed · ${inr(st.total)} taken from the deposit${st.refund ? `, ${inr(st.refund)} to refund` : ''}`
+            : st.refund > 0
+              ? `Rental closed · ${inr(st.refund)} deposit to refund`
+              : 'Rental closed'
     );
     return true;
   };
@@ -798,6 +787,25 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       const res = await api<{ balance: number }>(`/admin/fastag/vehicles/${enc(vehicleId)}/recharge`, { method: 'POST', body: { amount, reference, date } });
       setFastagBalanceLocal(vehicleId, res.balance);
       showToast(`Recharge of ${inr(amount)} recorded · balance ${inr(res.balance)} · logged in Billing`);
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
+    }
+  };
+
+  /** After a deposit receipt is recorded, the booking shows "Deposit paid" (also in the customer's app). */
+  const markDepositPaid = (bookingId: string) => {
+    const b = bookingsRef.current.find((x) => x.id === bookingId);
+    if (b && b.paymentStatus === 'Unpaid') patchBooking(bookingId, { paymentStatus: 'Deposit paid' });
+  };
+
+  /** A fine (e.g. a traffic challan) that came in after a rental was closed: the server adds it to the balance due. */
+  const addChargeAfterClose = async (bookingId: string, amount: number, label: string): Promise<boolean> => {
+    try {
+      const res = await api<{ booking: Booking }>(`/admin/bookings/${enc(bookingId)}/charges-after-close`, { method: 'POST', body: { amount, label } });
+      takeServerBooking(res.booking);
+      showToast(`${label} added to ${bookingId}'s balance due · customer told`);
       return true;
     } catch (e) {
       showToast((e as Error).message);
@@ -1026,6 +1034,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         recordToll,
         deleteToll,
         correctFastagBalance,
+        addChargeAfterClose,
+        markDepositPaid,
         rechargeFastag,
         maintenanceLogs,
         addMaintenanceRecord,

@@ -49,7 +49,8 @@ export class RealtimeInterceptor implements NestInterceptor {
     }
 
     if (path.startsWith('/admin/bookings')) {
-      this.realtime.notifyStaff('bookings', 'vehicles');
+      // Closing and charges after closing also write the finance book (settings) and toll records
+      this.realtime.notifyStaff('bookings', 'vehicles', 'settings', 'records');
       this.realtime.notifyAllCustomers('vehicles');
       const cid = typeof body?.customerId === 'string' ? body.customerId : undefined;
       if (cid) this.realtime.notifyCustomer(cid, 'bookings');

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { TODAY } from '../../lib/today';
-import { EXPENSE_CATEGORIES, fetchLedgerExtras, INCOME_CATEGORIES, type LedgerCategory, type LedgerEntry } from '../../services/finance';
+import { chargesOutstanding, EXPENSE_CATEGORIES, fetchLedgerExtras, fetchPayments, INCOME_CATEGORIES, outstandingFor, type LedgerCategory, type LedgerEntry } from '../../services/finance';
 import { useResource } from '../../services/mockClient';
 
 /** AppContext entries plus records the finance service holds, so every money figure in the portal agrees. */
@@ -10,6 +10,27 @@ export function useLedger() {
   const res = useResource(fetchLedgerExtras);
   const entries = useMemo<LedgerEntry[]>(() => [...(res.data ?? []), ...financeEntries], [res.data, financeEntries]);
   return { entries, extrasLoading: res.loading && !res.data, error: res.error, reload: res.reload };
+}
+
+/**
+ * Money customers still owe (not income until it is received): rent on bookings that went ahead (confirmed, on rent
+ * or closed) without a full rent receipt, and return charges above the deposit on closed rentals.
+ */
+export function useToCollect() {
+  const { bookings } = useApp();
+  const res = useResource(fetchPayments);
+  return useMemo(() => {
+    const payments = res.data ?? [];
+    const rentRows = bookings.map((b) => ({ b, due: outstandingFor(b, payments) })).filter((r) => r.due > 0);
+    const chargeRows = bookings.map((b) => ({ b, due: chargesOutstanding(b, payments) })).filter((r) => r.due > 0);
+    return {
+      loading: !res.data,
+      rent: rentRows.reduce((s, r) => s + r.due, 0),
+      rentCount: rentRows.length,
+      charges: chargeRows.reduce((s, r) => s + r.due, 0),
+      chargesCount: chargeRows.length,
+    };
+  }, [bookings, res.data]);
 }
 
 export const sumCategories = (entries: { category: LedgerCategory; amount: number }[], cats: LedgerCategory[]) =>
@@ -21,6 +42,10 @@ export const totalExpense = (entries: LedgerEntry[]) => sumCategories(entries, E
 /** Non-operating escrow totals: deposits held vs deposits refunded. */
 export const totalDepositsCollected = (entries: LedgerEntry[]) => sumCategories(entries, ['Security deposit']);
 export const totalDepositsRefunded = (entries: LedgerEntry[]) => sumCategories(entries, ['Deposit refund']);
+/** Deposit money used to pay return charges at closing (counted as income; no longer held). */
+export const totalDepositsApplied = (entries: LedgerEntry[]) => entries.filter((e) => e.depositApplied).reduce((s, e) => s + e.amount, 0);
+/** Deposits still held for customers: received − used for charges − refunded. */
+export const depositsHeld = (entries: LedgerEntry[]) => totalDepositsCollected(entries) - totalDepositsApplied(entries) - totalDepositsRefunded(entries);
 
 export const PERIODS = ['This month', 'Last month', 'Last 3 months', 'All time'] as const;
 export type Period = (typeof PERIODS)[number];

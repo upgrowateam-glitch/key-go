@@ -10,6 +10,7 @@ import { BookingsService } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
 import { TrackingService } from './tracking.service';
+import { FINANCE_BOOK_KEY } from './finance-book';
 import { FleetCareService } from './fleet-care.service';
 
 export const SETTING_INSPECTION_RATES = 'inspections.rates';
@@ -314,7 +315,13 @@ export class InspectionsService {
     const fine = read('fineCharges', Number(b.fineCharges) || 0, 'fine');
     const damage = read('damageCharges', Number(b.damageCharges) || 0, 'damage');
     const total = fuel + toll + fine + damage;
-    const deposit = Math.max(0, Math.round(Number(b.depositAmount) || 0));
+    // Only the deposit the customer actually paid (receipts) can cover charges or be refunded
+    const book = obj(await this.store.setting<Json>(FINANCE_BOOK_KEY, {}));
+    const receipts = ((book.payments as Json[]) ?? []).filter((p) => p.bookingId === bookingId && p.status === 'Received');
+    const sumOf = (stages: (string | undefined)[]) => receipts.filter((p) => stages.includes(p.stage as string | undefined)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const depositPlanned = Math.max(0, Math.round(Number(b.depositAmount) || 0));
+    const deposit = Math.round(sumOf(['deposit']));
+    const rentReceived = sumOf(['balance', undefined]);
     const fromDeposit = Math.min(deposit, total);
     const settlement = {
       fuel,
@@ -323,13 +330,17 @@ export class InspectionsService {
       damage,
       total,
       deposit,
+      depositPlanned,
+      noDepositReceipt: deposit === 0 && depositPlanned > 0,
       fromDeposit,
       refund: deposit - fromDeposit,
       balanceDue: total - fromDeposit,
       by: by.name,
       on: new Date().toISOString(),
     };
-    const paymentStatus = settlement.balanceDue > 0 ? row.paymentStatus : settlement.refund > 0 ? 'REFUNDED' : 'PAID';
+    // "Paid" only when the rent was really received; otherwise the booking keeps its status and shows under To collect
+    const rentPaid = rentReceived >= (Number(b.totalAmount) || 0);
+    const paymentStatus = rentPaid && settlement.balanceDue === 0 ? (settlement.refund > 0 ? 'REFUNDED' : 'PAID') : row.paymentStatus;
     const booking = await this.bookings.setServerDetails(
       bookingId,
       { settlement, keylessUnlocked: false },
@@ -345,6 +356,11 @@ export class InspectionsService {
     );
     if (b.agreementId) await this.store.patch('agreements', String(b.agreementId), { status: 'Closed' });
     await this.bookings.refreshVehicleStatus(row.vehicleId);
+    await this.postClosingMoney(bookingId, b, settlement);
+    // Tolls on this rental are now billed (in the settlement)
+    for (const l of await this.store.listWhere('fastagLogs', (x) => x.bookingId === bookingId && !x.billedToCustomer)) {
+      await this.store.patch('fastagLogs', String(l.id), { billedToCustomer: true, billedAs: 'closing', billedBy: by.name, billedAt: new Date().toISOString() });
+    }
 
     const summary = [
       total ? `Charges ${inr(total)}${deposit ? ` (${inr(fromDeposit)} taken from your deposit)` : ''}.` : 'No extra charges.',
@@ -360,6 +376,46 @@ export class InspectionsService {
       this.whatsapp.sendText(String(b.customerPhone), `Hi ${first}, thank you for driving with KeyGo! Booking ${bookingId} is closed. ${summary}`).catch(() => undefined);
     }
     return { booking, settlement, customerId: row.customerId ?? undefined };
+  }
+
+  /**
+   * The money side of closing, written once into the finance book (under its lock):
+   * - charges paid from the deposit become income (tolls as "Toll recovery", the rest as "Fine collection"), marked
+   *   as taken from the deposit so the deposits held go down by the same amount;
+   * - the rest of the deposit becomes a refund to pay.
+   * Rent is not booked here: it is income when it is received (its receipt), and anything unpaid shows under To collect.
+   */
+  private async postClosingMoney(bookingId: string, b: Json, s: { toll: number; fromDeposit: number; refund: number }) {
+    await this.store.withLock(FINANCE_BOOK_KEY, async () => {
+      const book = obj(await this.store.setting<Json>(FINANCE_BOOK_KEY, {}));
+      const extras = ((book.ledgerExtras as Json[]) ?? []).slice();
+      const refunds = ((book.refunds as Json[]) ?? []).slice();
+      if (extras.some((e) => e.closeOf === bookingId)) return; // already posted
+      const date = todayIst();
+      const stamp = `${Date.now().toString(36).toUpperCase()}`;
+      const tollPart = Math.min(s.toll, s.fromDeposit);
+      const otherPart = s.fromDeposit - tollPart;
+      const entry = (category: string, amount: number, n: number) => ({
+        id: `LED-${stamp}${n}`,
+        date,
+        category,
+        direction: 'in',
+        amount,
+        vehicleId: String(b.vehicleId ?? ''),
+        reference: `${bookingId} · ${category === 'Toll recovery' ? 'tolls' : 'return charges'} from the deposit`,
+        bookingId,
+        depositApplied: true,
+        closeOf: bookingId,
+        session: true,
+      });
+      const fresh: Json[] = [];
+      if (otherPart > 0) fresh.push(entry('Fine collection', otherPart, 1));
+      if (tollPart > 0) fresh.push(entry('Toll recovery', tollPart, 2));
+      const nextRefunds = s.refund > 0 && !refunds.some((r) => r.bookingId === bookingId && r.fromClosing)
+        ? [{ id: `RFD-${stamp}`, bookingId, customerName: b.customerName, amount: s.refund, withheld: s.fromDeposit, reason: s.fromDeposit > 0 ? 'Security deposit settlement after return charges' : 'Full security deposit refund', date, status: 'Pending', fromClosing: true }, ...refunds]
+        : refunds;
+      await this.store.saveSetting(FINANCE_BOOK_KEY, { ...book, ledgerExtras: [...fresh, ...extras], refunds: nextRefunds }, 'rental-close');
+    });
   }
 
   /** Keeps a saved inspection from being changed by a later save from the admin portal. */

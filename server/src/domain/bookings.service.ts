@@ -183,7 +183,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    */
   async confirmQuote(id: string, opts: { byCustomer?: boolean; markPaid?: boolean } = {}) {
     const b = await this.checkConfirmable(id, opts);
-    const markPaid = opts.markPaid ?? !opts.byCustomer;
+    // Confirming never claims a payment: payment status changes only when money is really recorded (receipts)
+    const markPaid = opts.markPaid ?? false;
     return this.patchBooking(id, { status: 'Confirmed', ...(markPaid && b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
   }
 

@@ -345,13 +345,8 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
     const amount = Number(toll.amount) || 0;
     let how: 'toll charges' | 'balance due';
     if (row.status === 'COMPLETED') {
-      const s = obj(obj(row.details).settlement);
-      const settlement = { ...s, lateTolls: (Number(s.lateTolls) || 0) + amount, toll: (Number(s.toll) || 0) + amount, total: (Number(s.total) || 0) + amount, balanceDue: (Number(s.balanceDue) || 0) + amount };
-      await this.bookings.setServerDetails(row.id, { settlement }, { tollChargesPaise: (row.tollChargesPaise ?? 0) + amount * 100 });
+      await this.addAfterClose(row.id, amount, 'toll', `A toll of ${inr(amount)} at ${toll.plazaName} (${toll.dateTime})`);
       how = 'balance due';
-      if (row.customerId) {
-        await this.store.notify({ type: 'booking', customerId: row.customerId, title: 'Toll added to your booking', message: `A toll of ${inr(amount)} at ${toll.plazaName} (${toll.dateTime}) during booking ${row.id} came in after the rental was closed. Please pay it at the KeyGo counter.` });
-      }
     } else if (row.status === 'ACTIVE') {
       await this.bookings.setServerDetails(row.id, {}, { tollChargesPaise: (row.tollChargesPaise ?? 0) + amount * 100 });
       how = 'toll charges';
@@ -367,6 +362,37 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
       saved = next.find((l) => l.id === id)!;
     }
     return { toll: saved, booking: bookingToApi(await this.bookings.getBooking(row.id)), customerId: row.customerId ?? undefined, how };
+  }
+
+  /**
+   * Adds a toll or a fine that came in after a rental was closed to what the customer still owes (the booking's
+   * balance due), and tells the customer. It is paid at the counter as "Return charges".
+   */
+  async addAfterClose(bookingId: string, amountIn: unknown, kind: 'toll' | 'fine', what: string) {
+    const amount = Math.round(Number(amountIn));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) throw new BadRequestException('Enter the amount.');
+    const row = await this.bookings.getBooking(bookingId);
+    if (row.status !== 'COMPLETED') throw new BadRequestException('Only a closed rental can get charges added afterwards.');
+    const s = obj(obj(row.details).settlement);
+    const add = (k: string) => (Number(s[k]) || 0) + amount;
+    const settlement =
+      kind === 'toll'
+        ? { ...s, lateTolls: add('lateTolls'), toll: add('toll'), total: add('total'), balanceDue: add('balanceDue') }
+        : { ...s, lateFines: add('lateFines'), fine: add('fine'), total: add('total'), balanceDue: add('balanceDue') };
+    const booking = await this.bookings.setServerDetails(
+      row.id,
+      { settlement },
+      kind === 'toll' ? { tollChargesPaise: (row.tollChargesPaise ?? 0) + amount * 100 } : { fineChargesPaise: (row.fineChargesPaise ?? 0) + amount * 100 },
+    );
+    if (row.customerId) {
+      await this.store.notify({
+        type: 'booking',
+        customerId: row.customerId,
+        title: kind === 'toll' ? 'Toll added to your booking' : 'Fine added to your booking',
+        message: `${what} during booking ${row.id} came in after the rental was closed. Please pay it at the KeyGo counter.`,
+      });
+    }
+    return { booking, customerId: row.customerId ?? undefined };
   }
 
   /** Removes a wrong toll entry and puts the amount back on the car's balance (not once it is billed). */
