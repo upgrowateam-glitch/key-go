@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
 import { Bell, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, Send, XCircle } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
     Badge,
@@ -36,6 +36,7 @@ import { useStaffSession } from '../../components/portal/PortalShell';
 import { canAccess } from '../../services/auth';
 import { ago, useGpsFeed } from '../../services/gps';
 import { extensionLabel, extensionSummary } from '../../services/extensions';
+import { chargesOutstanding, fetchPayments, type PaymentRecord } from '../../services/finance';
 import { ExtendRentalSheet } from './ExtendRentalSheet';
 import { ExtensionsCard } from './ExtensionsCard';
 import { CancelBookingSheet, ChangeDatesSheet } from './BookingChangeSheets';
@@ -71,7 +72,20 @@ export default function RentalHubScreen() {
   // Staff edits override the pre-filled values; untouched fields follow the latest records
   const [pendingAction, setPendingAction] = useState<'confirm' | 'cancel' | null>(null);
   const [edits, setEdits] = useState<{ fuel?: string; toll?: string; fine?: string; damage?: string }>({});
-  const suggestedFuel = ret?.fuelShortfallCharge ?? (pickup && ret && pickup.fuelPercent > ret.fuelPercent ? Math.round(((pickup.fuelPercent - ret.fuelPercent) / 100) * 3000) : 0);
+  const suggestedFuel = ret?.fuelShortfallCharge ?? 0;
+  const [closing, setClosing] = useState(false);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  useEffect(() => {
+    let live = true;
+    fetchPayments()
+      .then((p) => {
+        if (live) setPayments(p);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [booking?.status]);
   const fuel = edits.fuel ?? String(suggestedFuel);
   const toll = edits.toll ?? String(billedTolls + unbilledTolls);
   const fine = edits.fine ?? '0';
@@ -255,7 +269,13 @@ export default function RentalHubScreen() {
         );
       }
       case 6: {
-        const settle = () => completeRental(booking.id, { fuelCharges: settlement.fuel, tollCharges: settlement.toll, fineCharges: settlement.fine, damageCharges: settlement.damage });
+        const settle = async () => {
+          if (closing) return;
+          setClosing(true);
+          await completeRental(booking.id, { fuelCharges: settlement.fuel, tollCharges: settlement.toll, fineCharges: settlement.fine, damageCharges: settlement.damage });
+          setClosing(false);
+        };
+        const newMarks = ret?.damageMarks.filter((m) => !m.existing).length ?? 0;
         return (
           <FormScope onSubmit={settle}>
           <Card>
@@ -282,7 +302,7 @@ export default function RentalHubScreen() {
                 keyboardType="numeric"
                 hint={agreement?.fines.length ? 'Tap a rule below to add, or enter an amount' : 'Late return, traffic challans, etc.'}
               />
-              <Field label="Damage charges (₹)" value={damage} onChangeText={setDamage} keyboardType="numeric" hint={ret?.damageMarks.length ? `${ret.damageMarks.length} new damage mark(s) at return` : 'No new damage recorded'} />
+              <Field label="Damage charges (₹)" value={damage} onChangeText={setDamage} keyboardType="numeric" hint={newMarks ? `${newMarks} new damage mark(s) at return` : 'No new damage recorded'} />
             </FormRow>
             {agreement?.fines.length ? (
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4, marginBottom: 8 }}>
@@ -303,12 +323,15 @@ export default function RentalHubScreen() {
             <Line label={settlement.due ? 'Balance due from customer' : 'Refund to customer'} value={formatINR(settlement.due || settlement.refund)} strong />
             <View style={styles.actionsRow}>
               <Button
-                label="Complete rental"
+                label={closing ? 'Closing…' : 'Complete rental'}
+                disabled={closing}
                 icon={(c) => <CheckCircle2 size={16} color={c} />}
-                onPress={settle}
+                onPress={() => void settle()}
               />
             </View>
-            <Text style={styles.cardSub}>Completing records deductions, logs any deposit refund in Billing → Payments &amp; Refunds, and releases the vehicle.</Text>
+            <Text style={styles.cardSub}>
+              Charges are taken from the deposit first. The rest of the deposit is logged as a refund in Billing → Payments &amp; Refunds; anything above the deposit stays on the booking as balance due. The car is released.
+            </Text>
           </Card>
           </FormScope>
         );
@@ -329,7 +352,28 @@ export default function RentalHubScreen() {
             <Line label="Damage" value={formatINR(booking.damageCharges ?? 0)} />
             <Line label="Km driven" value={formatKm(booking.kmDriven ?? 0)} />
             <Divider />
-            <Line label="Deposit refunded" value={formatINR(Math.max(0, booking.depositAmount - extras))} strong />
+            {booking.settlement ? (
+              <>
+                <Line label="Taken from the deposit" value={formatINR(booking.settlement.fromDeposit)} />
+                <Line label="Deposit refund" value={formatINR(booking.settlement.refund)} strong />
+                {booking.settlement.balanceDue > 0 ? (
+                  <>
+                    <Line label="Balance due after the deposit" value={formatINR(booking.settlement.balanceDue)} />
+                    <Line label="Still to collect" value={formatINR(chargesOutstanding(booking, payments))} strong />
+                    {chargesOutstanding(booking, payments) > 0 ? (
+                      <View style={styles.actionsRow}>
+                        <Button label="Record payment (Return charges)" icon={(c) => <Receipt size={16} color={c} />} onPress={() => router.push('/finance?tab=payments-and-refunds' as any)} />
+                      </View>
+                    ) : (
+                      <Badge label="Balance paid" tone="success" />
+                    )}
+                  </>
+                ) : null}
+                <Text style={styles.cardSub}>Closed by {booking.settlement.by}</Text>
+              </>
+            ) : (
+              <Line label="Deposit refunded" value={formatINR(Math.max(0, booking.depositAmount - extras))} strong />
+            )}
           </Card>
         );
       }

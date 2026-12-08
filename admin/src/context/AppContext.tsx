@@ -23,6 +23,7 @@ import {
   RentalTerm,
   RentalPurpose,
   BookingClassification,
+  Settlement,
 } from '../types';
 import { DEFAULT_AUTOMATIONS, DEFAULT_LOYALTY_TIERS, DEFAULT_NOTIFICATION_SETTINGS, newId } from '../config/defaults';
 import { api } from '../lib/api';
@@ -33,7 +34,7 @@ import { serverDoc, type ServerDoc } from '../lib/serverState';
 import { hasPendingListSaves, useSyncedList } from '../lib/syncedList';
 import { TODAY } from '../lib/today';
 import { useAdminToken, useRealtimeSync } from '../services/realtime';
-import { addLedgerEntry, createRefund } from '../services/finance';
+import { addLedgerEntry, createRefund, fetchPayments, rentReceipts } from '../services/finance';
 import { addDutyRecord } from '../services/people';
 import { loadWorkspace, type Workspace } from '../services/workspace';
 
@@ -77,7 +78,7 @@ export interface SignAgreementInput {
   fines: AgreementFine[];
 }
 
-export type InspectionInput = Omit<InspectionRecord, 'id' | 'bookingId' | 'vehicleNumber' | 'date' | 'type' | 'damagesMarked'>;
+export type InspectionInput = Pick<InspectionRecord, 'inspectorName' | 'fuelPercent' | 'odometerKm' | 'damageMarks' | 'photoFileIds' | 'notes' | 'fuelShortfallCharge' | 'checklist'>;
 
 export interface SettlementInput {
   fuelCharges: number;
@@ -132,9 +133,9 @@ interface AppContextType {
   signAgreement: (bookingId: string, input: SignAgreementInput) => Promise<Agreement | null>;
   /** Asks the customer to sign in the app (notification, and WhatsApp when linked). */
   askToSign: (bookingId: string) => Promise<void>;
-  recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => InspectionRecord;
+  recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => Promise<InspectionRecord | null>;
   updateTripOdometer: (bookingId: string, odometerKm: number) => void;
-  completeRental: (bookingId: string, settlement: SettlementInput) => void;
+  completeRental: (bookingId: string, settlement: SettlementInput) => Promise<boolean>;
   toggleKeylessUnlock: (bookingId: string) => void;
   extendRental: (bookingId: string, extraDays: number) => void;
   showBooking: (b: Partial<Booking> & { id: string }) => void;
@@ -322,7 +323,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     onError: onSaveError,
   });
   const [agreements, setAgreements, agreementsRef, setAgreementsLocal] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
-  const [inspections, setInspections, , setInspectionsLocal] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
+  const [inspections, setInspections, inspectionsRef, setInspectionsLocal] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
   const [staffPunches, setStaffPunches, , setStaffPunchesLocal] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
   const [fastagLogs, setFastagLogs, , setFastagLogsLocal] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
   const [maintenanceLogs, setMaintenanceLogs, , setMaintenanceLogsLocal] = useSyncedList<MaintenanceRecord>(records('maintenanceLogs'), recordSync('maintenanceLogs'));
@@ -598,44 +599,20 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     }
   };
 
-  const recordInspection = (
-    bookingId: string,
-    type: InspectionRecord['type'],
-    input: InspectionInput
-  ): InspectionRecord => {
-    const b = bookings.find((x) => x.id === bookingId)!;
-    const record: InspectionRecord = {
-      ...input,
-      id: newId('INSP'),
-      bookingId,
-      vehicleNumber: b.vehicleNumber,
-      type,
-      damagesMarked: input.damageMarks.map((d) => `${d.zone} — ${d.kind} (${d.severity})`),
-      date: `${TODAY} ${nowLabel()}`,
-    };
-    setInspections((prev) => [record, ...prev]);
-    if (type === 'Pickup') {
-      patchBooking(bookingId, {
-        pickupInspectionId: record.id,
-        status: 'Active',
-        startOdometerKm: input.odometerKm,
-        kmDriven: 0,
-        paymentStatus: 'Paid',
-      });
-      followBookings(b.vehicleId);
-      showToast('Pickup inspection saved · rental is now active');
-    } else {
-      const start = b.startOdometerKm ?? input.odometerKm;
-      patchBooking(bookingId, {
-        returnInspectionId: record.id,
-        endOdometerKm: input.odometerKm,
-        kmDriven: Math.max(0, input.odometerKm - start),
-        damageCharges: input.estimatedDamageCost,
-      });
-      updateVehicle(b.vehicleId, { odometerKm: input.odometerKm, fuelLevelPercent: input.fuelPercent });
-      showToast('Return inspection saved · ready to settle');
+  /** Saves the pickup or return inspection on the server (it checks, locks the report and hands over or receives the car). */
+  const recordInspection = async (bookingId: string, type: InspectionRecord['type'], input: InspectionInput): Promise<InspectionRecord | null> => {
+    try {
+      const res = await api<{ inspection: InspectionRecord; booking: Booking }>(`/admin/bookings/${enc(bookingId)}/inspection`, { method: 'POST', body: { ...input, type } });
+      setInspectionsLocal([res.inspection, ...inspectionsRef.current.filter((i) => i.id !== res.inspection.id)]);
+      takeServerBooking(res.booking);
+      const v = vehiclesRef.current.find((x) => x.id === res.booking.vehicleId);
+      if (v) setVehiclesLocal(vehiclesRef.current.map((x) => (x.id === v.id ? { ...x, odometerKm: input.odometerKm, fuelLevelPercent: input.fuelPercent, status: type === 'Pickup' ? 'On Rent' : x.status } : x)));
+      showToast(type === 'Pickup' ? 'Pickup inspection saved · car handed over' : 'Return inspection saved · ready to settle');
+      return res.inspection;
+    } catch (e) {
+      showToast((e as Error).message);
+      return null;
     }
-    return record;
   };
 
   const updateTripOdometer = (bookingId: string, odometerKm: number) => {
@@ -652,46 +629,54 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     showToast(`Odometer updated · ${kmDriven.toLocaleString('en-IN')} km driven`);
   };
 
-  const completeRental = (bookingId: string, s: SettlementInput) => {
-    const b = bookings.find((x) => x.id === bookingId);
-    if (!b) return;
-    if (!b.returnInspectionId) {
-      showToast('Complete the return inspection before closing this rental.');
-      return;
+  /**
+   * Closes the rental on the server (it takes the charges from the deposit first and records any balance due), then
+   * books the income, the deposit refund and the tolls here.
+   */
+  const completeRental = async (bookingId: string, s: SettlementInput): Promise<boolean> => {
+    const b = bookingsRef.current.find((x) => x.id === bookingId);
+    if (!b) return false;
+    let st: Settlement;
+    try {
+      const res = await api<{ booking: Booking; settlement: Settlement }>(`/admin/bookings/${enc(bookingId)}/complete`, { method: 'POST', body: s });
+      takeServerBooking(res.booking);
+      st = res.settlement;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
     }
-    const extra = s.fuelCharges + s.tollCharges + s.fineCharges + s.damageCharges;
-    const refundAmt = Math.max(0, b.depositAmount - extra);
-    patchBooking(bookingId, {
-      status: 'Completed',
-      paymentStatus: refundAmt > 0 ? 'Refunded' : 'Paid',
-      fuelCharges: s.fuelCharges,
-      tollCharges: s.tollCharges,
-      fineCharges: s.fineCharges,
-      damageCharges: s.damageCharges,
-      completedAt: TODAY,
-      keylessUnlocked: false,
-    });
     followBookings(b.vehicleId);
-    setAgreements((prev) => prev.map((a) => (a.bookingId === bookingId ? { ...a, status: 'Closed' } : a)));
-    const extraCharges = s.fineCharges + s.damageCharges + s.fuelCharges;
+    setAgreementsLocal(agreementsRef.current.map((a) => (a.bookingId === bookingId ? { ...a, status: 'Closed' } : a)));
+    // Rental income: only the part not already booked by rental receipts (counter or online), so it is not counted twice
+    const rentLeft = Math.max(0, b.totalAmount - rentReceipts(b.id, await fetchPayments().catch(() => [])));
+    // Charges are income only for what the deposit covered; a balance due is booked when the customer pays it
+    const chargesCovered = Math.min(st.fromDeposit, st.fuel + st.fine + st.damage);
     setFinanceEntries((prev) => [
-      { id: newId('FIN'), date: TODAY, category: 'Rental income', direction: 'in', amount: b.totalAmount, vehicleId: b.vehicleId, reference: b.id },
-      ...(extraCharges > 0
-        ? [{ id: newId('FIN'), date: TODAY, category: 'Fine collection' as const, direction: 'in' as const, amount: extraCharges, vehicleId: b.vehicleId, reference: `${b.id} settlement charges` }]
+      ...(rentLeft > 0 ? [{ id: newId('FIN'), date: TODAY, category: 'Rental income' as const, direction: 'in' as const, amount: rentLeft, vehicleId: b.vehicleId, reference: b.id }] : []),
+      ...(chargesCovered > 0
+        ? [{ id: newId('FIN'), date: TODAY, category: 'Fine collection' as const, direction: 'in' as const, amount: chargesCovered, vehicleId: b.vehicleId, reference: `${b.id} return charges from deposit` }]
         : []),
       ...prev,
     ]);
-    if (b.depositAmount > 0 && refundAmt > 0) {
+    if (st.refund > 0) {
       void createRefund({
         bookingId: b.id,
         customerName: b.customerName,
-        amount: refundAmt,
-        withheld: Math.min(b.depositAmount, extra),
-        reason: extra > 0 ? 'Security deposit settlement after return charges' : 'Full security deposit refund',
+        amount: st.refund,
+        withheld: st.fromDeposit,
+        reason: st.fromDeposit > 0 ? 'Security deposit settlement after return charges' : 'Full security deposit refund',
       }).catch(() => undefined);
     }
     setFastagLogs((prev) => prev.map((l) => (l.bookingId === bookingId ? { ...l, billedToCustomer: true } : l)));
-    showToast(extra > 0 ? `Rental completed · ₹${extra.toLocaleString('en-IN')} deducted from deposit` : 'Rental completed · deposit refund recorded');
+    const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+    showToast(
+      st.balanceDue > 0
+        ? `Rental closed · ${inr(st.balanceDue)} still due from the customer`
+        : st.total > 0
+          ? `Rental closed · ${inr(st.total)} taken from the deposit${st.refund ? `, ${inr(st.refund)} to refund` : ''}`
+          : 'Rental closed · deposit refund recorded'
+    );
+    return true;
   };
 
   const toggleKeylessUnlock = (bookingId: string) => {

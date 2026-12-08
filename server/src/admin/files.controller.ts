@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { CurrentUser, StaffOnly, type AuthPayload } from '../auth/auth.decorators';
 import { can } from '../auth/permissions';
 import { PrismaService } from '../prisma/prisma.service';
+import { InspectionsService } from '../domain/inspections.service';
 
 const ALLOWED = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -27,6 +28,7 @@ export class FilesController {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly inspections: InspectionsService,
     config: ConfigService,
   ) {
     this.root = resolve(config.get<string>('FILE_STORAGE_DIR') || './storage');
@@ -63,6 +65,7 @@ export class FilesController {
     const file = await this.prisma.storedFile.findUnique({ where: { id } });
     if (!file) return;
     if (file.category === 'identity') throw new ForbiddenException('Identity documents are removed from the customer or driver page.');
+    if (await this.inspections.photoInUse(id)) throw new ForbiddenException('This photo belongs to a saved inspection report and is kept.');
     await this.prisma.storedFile.delete({ where: { id } });
     rmSync(join(this.root, file.path), { force: true });
   }

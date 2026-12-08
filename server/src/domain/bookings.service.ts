@@ -12,7 +12,7 @@ import { bookingIdPrefix, bookingRules, nextBookingId, quoteValidUntil, reminder
 
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 /** Details only the server writes (the apps send back older copies of a booking, which must not undo them). */
-const SERVER_DETAILS = ['reminderLog', 'quoteValidUntil', 'quoteSentAt', 'quoteSentBy', 'quoteRenewedAt'] as const;
+const SERVER_DETAILS = ['reminderLog', 'quoteValidUntil', 'quoteSentAt', 'quoteSentBy', 'quoteRenewedAt', 'pickupInspectionId', 'returnInspectionId', 'settlement'] as const;
 /** Lock that makes the day's booking numbers be given out one at a time. */
 const BOOKING_ID_LOCK = 51_302_611;
 /** "26 Nov 10:00 AM" */
@@ -411,8 +411,38 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     await this.checkDriver(id, data);
     const previous = await this.prisma.booking.findUnique({
       where: { id },
-      select: { vehicleId: true, status: true, pickupAt: true, returnAt: true, reminderSent: true, details: true },
+      select: {
+        vehicleId: true,
+        status: true,
+        pickupAt: true,
+        returnAt: true,
+        reminderSent: true,
+        details: true,
+        startOdometerKm: true,
+        endOdometerKm: true,
+        damageChargesPaise: true,
+        fuelChargesPaise: true,
+        tollChargesPaise: true,
+        fineChargesPaise: true,
+        completedAt: true,
+      },
     });
+    // Handing over (Active) and closing (Completed) happen only through the inspection and close steps on the server.
+    // An older copy of a booking sent by an app keeps the server's status, readings and charges.
+    if (previous?.status === 'ACTIVE' || previous?.status === 'COMPLETED') {
+      if (data.status !== previous.status) data.status = previous.status;
+      data.startOdometerKm = previous.startOdometerKm;
+      data.endOdometerKm = previous.endOdometerKm;
+      data.damageChargesPaise = previous.damageChargesPaise;
+      data.fuelChargesPaise = previous.fuelChargesPaise;
+      if (previous.status === 'COMPLETED') {
+        data.tollChargesPaise = previous.tollChargesPaise;
+        data.fineChargesPaise = previous.fineChargesPaise;
+        data.completedAt = previous.completedAt;
+      }
+    }
+    if (data.status === 'ACTIVE' && previous?.status !== 'ACTIVE') throw new BadRequestException('Hand over the car with the pickup inspection.');
+    if (data.status === 'COMPLETED' && previous?.status !== 'COMPLETED') throw new BadRequestException('Only a rental in progress can be closed, after the return inspection.');
     const pickupAt = data.pickupAt as Date;
     const returnAt = data.returnAt as Date;
     // Date and time clash check before a booking starts holding the car (or moves while holding it)
@@ -436,9 +466,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       else if (previous) delete details[k];
     }
     if (pickupMoved && previous) delete details.reminderLog;
-    if (previous?.status === 'ACTIVE' && data.status === 'COMPLETED' && !details.returnInspectionId) {
-      throw new BadRequestException('Complete the return inspection before closing this rental.');
-    }
     data.details = details as Prisma.InputJsonValue;
     try {
       const saved = await this.prisma.booking.upsert({ where: { id }, create: { ...data, id }, update: data });

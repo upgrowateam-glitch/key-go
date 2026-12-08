@@ -25,7 +25,7 @@ export default function BookingDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, inspections, agreements, currentCustomerId, cancelBooking, today } = useApp();
+  const { bookings, vehicles, inspections, agreements, payments, currentCustomerId, cancelBooking, today } = useApp();
   const [confirmCancel, setConfirmCancel] = React.useState(false);
 
   // Customers can only open their own bookings
@@ -45,6 +45,11 @@ export default function BookingDetailScreen() {
   const agreement = agreements.find((a) => a.id === booking.agreementId);
   const enc = encodeURIComponent(booking.id);
   const due = amountDue(booking);
+  // Return charges above the deposit, less what was paid at the counter
+  const chargesLeft = Math.max(
+    0,
+    (booking.settlement?.balanceDue ?? 0) - payments.filter((p) => p.bookingId === booking.id && p.status === 'Received' && p.stage === 'charges').reduce((s, p) => s + p.amount, 0)
+  );
   const open = booking.status !== 'Completed' && booking.status !== 'Cancelled';
   const cancellable = booking.status === 'Quoted' || booking.status === 'Pending' || booking.status === 'Confirmed';
 
@@ -96,7 +101,15 @@ export default function BookingDetailScreen() {
           <Line label="Vehicle number" value={booking.vehicleNumber} />
           <Divider />
           <Line label="At pickup" value={pickup ? `Fuel ${pickup.fuelPercent}% · ${formatKm(pickup.odometerKm)} · ${pickup.damageMarks.length} damage mark(s)` : 'KeyGo staff will inspect the car with you'} />
-          <Line label="At return" value={ret ? `Fuel ${ret.fuelPercent}% · ${formatKm(ret.odometerKm)} · ${ret.damageMarks.length} damage mark(s)` : 'Inspected when you bring the car back'} />
+          <Line
+            label="At return"
+            value={ret ? `Fuel ${ret.fuelPercent}% · ${formatKm(ret.odometerKm)} · ${ret.damageMarks.filter((d) => !d.existing).length} new damage mark(s)` : 'Inspected when you bring the car back'}
+          />
+          {pickup || ret ? (
+            <View style={{ marginTop: 8 }}>
+              <Button label="Inspection reports & photos" size="sm" variant="outline" onPress={() => router.push('/account/inspections' as never)} />
+            </View>
+          ) : null}
         </Card>
       </Section>
 
@@ -113,6 +126,22 @@ export default function BookingDetailScreen() {
             <>
               <Line label="Fuel, tolls, fines & damage" value={formatINR((booking.fuelCharges ?? 0) + (booking.tollCharges ?? 0) + (booking.fineCharges ?? 0) + (booking.damageCharges ?? 0))} />
               <Line label="Km driven" value={formatKm(booking.kmDriven ?? 0)} />
+              {booking.settlement ? (
+                <>
+                  <Line label="Taken from your deposit" value={formatINR(booking.settlement.fromDeposit)} />
+                  <Line label="Deposit refund" value={formatINR(booking.settlement.refund)} strong />
+                  {chargesLeft > 0 ? (
+                    <View style={{ marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: colors.dangerGlow }}>
+                      <Text style={{ color: colors.danger, fontSize: 14, fontWeight: '800' }}>Balance to pay: {formatINR(chargesLeft)}</Text>
+                      <Text style={{ color: colors.txt, fontSize: 12, marginTop: 4 }}>
+                        The return charges were more than your deposit. Please pay this at the KeyGo counter; you&apos;ll get a receipt in the app.
+                      </Text>
+                    </View>
+                  ) : booking.settlement.balanceDue > 0 ? (
+                    <Line label="Return charges balance" value="Paid" strong />
+                  ) : null}
+                </>
+              ) : null}
             </>
           ) : null}
         </Card>

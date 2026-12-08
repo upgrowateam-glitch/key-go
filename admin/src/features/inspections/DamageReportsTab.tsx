@@ -110,7 +110,8 @@ export default function DamageReportsTab() {
   const rows = useMemo<DamageRow[]>(() => {
     if (!data) return [];
     const fromInspections = inspections.flatMap((r) =>
-      r.damageMarks.map((m): DamageRow => {
+      // A return mark that was already recorded at pickup is the same damage: list it once (from the pickup)
+      r.damageMarks.filter((m) => !m.existing).map((m): DamageRow => {
         const key = `${r.id}:${m.id}`;
         const o = data.overlays[key];
         const b = bookings.find((x) => x.id === r.bookingId);

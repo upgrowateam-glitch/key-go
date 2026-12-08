@@ -397,11 +397,14 @@ const ZONE_SHAPES: { zone: CarZone; x: number; y: number; w: number; h: number; 
 /** Top-down car diagram. Tap a panel to mark/unmark damage on it. */
 export function CarDamageDiagram({
   marks,
+  earlierMarks,
   onZonePress,
   width = 220,
   readOnly,
 }: {
   marks: DamageMark[];
+  /** Damage already recorded before (at pickup): drawn grey with a dashed edge, not counted as new. */
+  earlierMarks?: DamageMark[];
   onZonePress?: (zone: CarZone) => void;
   width?: number;
   readOnly?: boolean;
@@ -410,7 +413,7 @@ export function CarDamageDiagram({
   const height = (width / 200) * 390;
   const severityFill = (zone: CarZone) => {
     const m = marks.filter((d) => d.zone === zone);
-    if (!m.length) return null;
+    if (!m.length) return earlierMarks?.some((d) => d.zone === zone) ? { bg: colors.bg2, text: colors.muted, border: colors.muted, earlier: true } : null;
     if (m.some((d) => d.severity === 'Major')) return colors.status.sold;
     if (m.some((d) => d.severity === 'Moderate')) return colors.status.maintenance;
     return { bg: colors.highlightSoft, text: colors.warmText, border: colors.highlight };
@@ -424,6 +427,7 @@ export function CarDamageDiagram({
         {ZONE_SHAPES.map((z) => {
           const sev = severityFill(z.zone);
           const count = marks.filter((d) => d.zone === z.zone).length;
+          const earlierCount = earlierMarks?.filter((d) => d.zone === z.zone).length ?? 0;
           return (
             <G key={z.zone} onPress={readOnly ? undefined : () => onZonePress?.(z.zone)}>
               <Rect
@@ -435,12 +439,13 @@ export function CarDamageDiagram({
                 fill={sev ? sev.bg : colors.card}
                 stroke={sev ? sev.border : colors.lineStrong}
                 strokeWidth={sev ? 2 : 1}
+                strokeDasharray={sev && 'earlier' in sev ? '4 3' : undefined}
               />
-              {count > 0 ? (
+              {count > 0 || earlierCount > 0 ? (
                 <>
-                  <Circle cx={z.x + z.w / 2} cy={z.y + z.h / 2} r={8} fill={colors.danger} />
+                  <Circle cx={z.x + z.w / 2} cy={z.y + z.h / 2} r={8} fill={count > 0 ? colors.danger : colors.muted} />
                   <SvgText x={z.x + z.w / 2} y={z.y + z.h / 2 + 3.5} fontSize="10" fontWeight="bold" fill="#FFFFFF" textAnchor="middle">
-                    {count}
+                    {count > 0 ? count : earlierCount}
                   </SvgText>
                 </>
               ) : null}

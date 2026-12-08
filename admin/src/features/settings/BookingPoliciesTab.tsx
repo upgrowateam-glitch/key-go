@@ -3,7 +3,16 @@ import { Text, View } from 'react-native';
 import { Card, ChipGroup, Field, FormRow, FormScope, Section, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useThemedStyles } from '../../theme';
-import { bookingRulesStore, DEFAULT_BOOKING_RULES, policiesStore, type BookingPolicies, type BookingRulesSetting } from '../../services/settings';
+import {
+  bookingRulesStore,
+  DEFAULT_BOOKING_RULES,
+  DEFAULT_INSPECTION_RATES,
+  inspectionRatesStore,
+  policiesStore,
+  type BookingPolicies,
+  type BookingRulesSetting,
+  type InspectionRatesSetting,
+} from '../../services/settings';
 import { SelectField } from '../../components/portal/SelectField';
 import { WithStore } from '../notifications/listControls';
 import { FormActions, isWholeNumber, makeSettingsStyles } from './formParts';
@@ -16,7 +25,49 @@ export default function BookingPoliciesTab() {
     <View>
       <WithStore store={bookingRulesStore}>{(rules, save) => <BookingRulesForm rules={rules} save={save} />}</WithStore>
       <WithStore store={policiesStore}>{(policies, save) => <PoliciesForm policies={policies} save={save} />}</WithStore>
+      <WithStore store={inspectionRatesStore}>{(rates, save) => <InspectionRatesForm rates={rates} save={save} />}</WithStore>
     </View>
+  );
+}
+
+/** Return inspection charges: the fuel rate and the suggested repair cost for each damage severity. */
+function InspectionRatesForm({ rates, save }: { rates: InspectionRatesSetting; save: (r: InspectionRatesSetting) => void }) {
+  const { showToast } = useApp();
+  const start = { ...DEFAULT_INSPECTION_RATES, ...rates, damage: { ...DEFAULT_INSPECTION_RATES.damage, ...(rates?.damage ?? {}) } };
+  const toText = (r: InspectionRatesSetting) => ({ fuel: String(r.fuelPer10Percent), Minor: String(r.damage.Minor), Moderate: String(r.damage.Moderate), Major: String(r.damage.Major) });
+  const [form, setForm] = useState(toText(start));
+  const [tried, setTried] = useState(false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(toText(start));
+  const err = (v: string) => (isWholeNumber(v) && Number(v) <= 1_000_000 ? undefined : 'Enter an amount in rupees');
+  const errors = { fuel: err(form.fuel), Minor: err(form.Minor), Moderate: err(form.Moderate), Major: err(form.Major) };
+  const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v.replace(/[^0-9]/g, '') }));
+  const onSave = () => {
+    setTried(true);
+    if (Object.values(errors).some(Boolean)) return;
+    save({ fuelPer10Percent: Number(form.fuel), damage: { Minor: Number(form.Minor), Moderate: Number(form.Moderate), Major: Number(form.Major) } });
+    showToast('Inspection rates saved');
+  };
+  return (
+    <Section title="Return inspection charges" subtitle="Suggested on the return inspection; staff can change each amount">
+      <Card>
+        <FormScope onSubmit={onSave}>
+          <Field
+            label="Fuel charge for every 10% of the tank (₹)"
+            value={form.fuel}
+            onChangeText={set('fuel')}
+            keyboardType="numeric"
+            error={tried ? errors.fuel : undefined}
+            hint={`Example: returned 30% lower than at pickup = ₹${((Number(form.fuel) || 0) * 3).toLocaleString('en-IN')}`}
+          />
+          <FormRow>
+            <Field label="Minor damage (₹)" value={form.Minor} onChangeText={set('Minor')} keyboardType="numeric" error={tried ? errors.Minor : undefined} />
+            <Field label="Moderate damage (₹)" value={form.Moderate} onChangeText={set('Moderate')} keyboardType="numeric" error={tried ? errors.Moderate : undefined} />
+            <Field label="Major damage (₹)" value={form.Major} onChangeText={set('Major')} keyboardType="numeric" error={tried ? errors.Major : undefined} />
+          </FormRow>
+          <FormActions dirty={dirty} onSave={onSave} onReset={() => setForm(toText(start))} />
+        </FormScope>
+      </Card>
+    </Section>
   );
 }
 

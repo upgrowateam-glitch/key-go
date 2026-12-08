@@ -6,6 +6,7 @@ import { AREA_LABELS, areaOfCollection, areaOfSetting, can, isPrivateSetting, OP
 import { rethrowDbError } from '../common/prisma-errors';
 import { BookingsService } from '../domain/bookings.service';
 import { FINANCE_BOOK_KEY, mergeFinanceBook } from '../domain/finance-book';
+import { InspectionsService } from '../domain/inspections.service';
 import { AgreementsService } from '../domain/agreements.service';
 import { customerFromApi, customerToApi, revealAadhaar, type IdentityDocWithFile, type Json } from '../domain/mappers';
 import { normaliseLicence } from '../domain/licence';
@@ -65,6 +66,7 @@ export class AdminController {
     private readonly realtime: RealtimeService,
     private readonly payments: PaymentsService,
     private readonly agreements: AgreementsService,
+    private readonly inspections: InspectionsService,
   ) {}
 
   /** Identity documents of one customer (or all customers), for the customer views. */
@@ -221,12 +223,18 @@ export class AdminController {
 
   @Put('records/:collection/:id')
   @ApiOperation({ summary: 'Create or replace one record' })
-  put(@Param('collection') collection: string, @Param('id') id: string, @Body() body: Json, @CurrentUser() me: AuthPayload) {
+  async put(@Param('collection') collection: string, @Param('id') id: string, @Body() body: Json, @CurrentUser() me: AuthPayload) {
     if (PROTECTED_COLLECTIONS.has(collection)) throw new ForbiddenException('Use the Driver pay screen for salaries, advances and deductions.');
     ensure(me, areaOfCollection(checkName('collection', collection)), 'edit');
     const name = checkName('record', id);
     // A signed agreement keeps what was signed (signature, terms, money, fingerprint); only its status and notes change
     if (collection === 'agreements') return this.agreements.protectSigned(name, body).then((safe) => this.store.put(collection, name, safe));
+    // A saved inspection report is locked: a later save from the portal gets the stored report back unchanged
+    if (collection === 'inspections') {
+      const safe = await this.inspections.protectLocked(name, body);
+      if (!safe) throw new ForbiddenException('Inspection reports are saved from the inspection screen.');
+      return safe === body ? this.store.put(collection, name, body) : safe;
+    }
     return this.store.put(collection, name, body);
   }
 
@@ -236,6 +244,7 @@ export class AdminController {
   async remove(@Param('collection') collection: string, @Param('id') id: string, @CurrentUser() me: AuthPayload) {
     if (PROTECTED_COLLECTIONS.has(collection)) throw new ForbiddenException('Use the Driver pay screen for salaries, advances and deductions.');
     ensure(me, areaOfCollection(checkName('collection', collection)), 'edit');
+    if (collection === 'inspections' && (await this.inspections.isLocked(id))) throw new ForbiddenException('A saved inspection report cannot be deleted.');
     // A deleted driver's licence, ID and police verification files are deleted too
     const driver = collection === 'drivers' ? await this.store.get('drivers', id) : null;
     await this.store.remove(collection, checkName('record', id));

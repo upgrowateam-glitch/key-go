@@ -25,6 +25,9 @@ export const EXPENSE_CATEGORIES: LedgerCategory[] = ['Maintenance', 'Loan EMI', 
 export const PAYMENT_METHODS = ['UPI', 'Card', 'Bank transfer', 'Cash'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
+/** deposit: refundable security deposit · balance: the rental · charges: return charges above the deposit. */
+export type PaymentStage = 'deposit' | 'balance' | 'charges';
+
 export interface PaymentRecord {
   id: string;
   receiptNo?: string;
@@ -32,7 +35,7 @@ export interface PaymentRecord {
   orderId?: string;
   gateway?: 'Razorpay' | 'Manual';
   mode?: 'razorpay' | 'test';
-  stage?: 'deposit' | 'balance';
+  stage?: PaymentStage;
   bookingId: string;
   customerId?: string;
   customerName: string;
@@ -149,28 +152,28 @@ export const findLikelyDuplicate = (list: PaymentRecord[], bookingId: string, am
   list.find((p) => p.status === 'Received' && p.bookingId === bookingId && p.amount === amount && Math.abs(daysBetween(p.date, date)) <= 7);
 
 export interface PaymentInput {
-  booking: Pick<Booking, 'id' | 'customerName' | 'vehicleId'>;
+  booking: Pick<Booking, 'id' | 'customerName' | 'vehicleId'> & { customerId?: string };
   method: PaymentMethod;
   amount: number;
   date: string;
   /** Optional for cash, where a receipt reference is generated. */
   txnRef: string;
-  /** Distinguishes refundable security deposits (held separately) from rental revenue. */
-  stage?: 'deposit' | 'balance';
+  /** Distinguishes refundable security deposits (held separately) from rental revenue and return charges. */
+  stage?: PaymentStage;
 }
 
 export const recordPayment = async (input: PaymentInput) => {
   const txnRef = input.txnRef.trim() || `CASH-${input.date.replace(/-/g, '')}-${newId('R').slice(2)}`;
-  const stage: 'deposit' | 'balance' = input.stage ?? 'balance';
+  const stage: PaymentStage = input.stage ?? 'balance';
   const { payments, ledgerExtras } = current();
   if (findPaymentByRef(payments, txnRef)) throw new Error(`Transaction reference ${txnRef} is already recorded.`);
   const ledger = ledgerEntry({
     date: input.date,
-    category: stage === 'deposit' ? 'Security deposit' : 'Rental income',
+    category: stage === 'deposit' ? 'Security deposit' : stage === 'charges' ? 'Fine collection' : 'Rental income',
     direction: 'in',
     amount: input.amount,
     vehicleId: input.booking.vehicleId,
-    reference: `${input.booking.id} · ${txnRef}${stage === 'deposit' ? ' (deposit)' : ''}`,
+    reference: `${input.booking.id} · ${txnRef}${stage === 'deposit' ? ' (deposit)' : stage === 'charges' ? ' (return charges)' : ''}`,
   });
   const created: PaymentRecord = {
     id: newId('PAY'),
@@ -179,6 +182,7 @@ export const recordPayment = async (input: PaymentInput) => {
     gateway: 'Manual',
     stage,
     bookingId: input.booking.id,
+    customerId: input.booking.customerId,
     customerName: input.booking.customerName,
     method: input.method,
     amount: input.amount,
@@ -250,7 +254,7 @@ export const isBillable = (b: Booking) => b.status === 'Confirmed' || b.status =
 export function amountReceived(b: Booking, list: PaymentRecord[]) {
   const base = b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.totalAmount : 0;
   const recorded = list
-    .filter((p) => p.session && p.status === 'Received' && p.bookingId === b.id && p.stage !== 'deposit')
+    .filter((p) => p.session && p.status === 'Received' && p.bookingId === b.id && p.stage !== 'deposit' && p.stage !== 'charges')
     .reduce((s, p) => s + p.amount, 0);
   return base + recorded;
 }
@@ -263,6 +267,14 @@ export function depositReceived(b: Booking, list: PaymentRecord[]) {
   if (fromPayments > 0) return fromPayments;
   return b.paymentStatus === 'Deposit paid' || b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? b.depositAmount : 0;
 }
+
+/** Return charges above the deposit that the customer still owes (after any "Return charges" payments). */
+export const chargesOutstanding = (b: Booking, list: PaymentRecord[]) =>
+  Math.max(0, (b.settlement?.balanceDue ?? 0) - list.filter((p) => p.status === 'Received' && p.bookingId === b.id && p.stage === 'charges').reduce((s, p) => s + p.amount, 0));
+
+/** The rental paid through receipts (portal or online), not counting deposits or return charges. */
+export const rentReceipts = (bookingId: string, list: PaymentRecord[]) =>
+  list.filter((p) => p.status === 'Received' && p.bookingId === bookingId && p.stage !== 'deposit' && p.stage !== 'charges').reduce((s, p) => s + p.amount, 0);
 
 export const outstandingFor = (b: Booking, list: PaymentRecord[]) => (isBillable(b) ? Math.max(0, b.totalAmount - amountReceived(b, list)) : 0);
 

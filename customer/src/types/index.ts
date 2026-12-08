@@ -170,6 +170,8 @@ export interface Booking {
   tollCharges?: number;
   fineCharges?: number;
   completedAt?: string;
+  /** When the rental was closed: charges, what came from the deposit, the refund and any balance to pay. */
+  settlement?: { fuel: number; toll: number; fine: number; damage: number; total: number; deposit: number; fromDeposit: number; refund: number; balanceDue: number };
 }
 
 export type VerificationStatus = 'Verified' | 'Pending' | 'Not uploaded' | 'Rejected';
@@ -274,6 +276,8 @@ export interface DamageMark {
   kind: 'Scratch' | 'Dent' | 'Crack' | 'Paint chip';
   severity: 'Minor' | 'Moderate' | 'Major';
   estimatedCost: number;
+  /** Return only: already recorded at pickup, so not charged. */
+  existing?: boolean;
 }
 
 export interface InspectionRecord {
@@ -290,8 +294,15 @@ export interface InspectionRecord {
   /** Photo angles captured (placeholders in the UI phase). */
   photosCaptured: string[];
   notes?: string;
+  /** Return: cost of the new damage only. */
   estimatedDamageCost: number;
   date: string;
+  photoFileIds?: Record<string, string>;
+  /** Saved by KeyGo's server (has a PDF and photos you can open). */
+  locked?: boolean;
+  kmDriven?: number;
+  fuelDrop?: number;
+  fuelShortfallCharge?: number;
 }
 
 export interface FASTagLog {
@@ -506,7 +517,7 @@ export interface CustomerPayment {
   orderId?: string;
   gateway?: 'Razorpay' | 'Manual';
   mode?: 'razorpay' | 'test';
-  stage?: 'deposit' | 'balance';
+  stage?: 'deposit' | 'balance' | 'charges';
   bookingId: string;
   customerId?: string;
   customerName: string;

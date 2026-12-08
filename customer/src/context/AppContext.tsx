@@ -95,7 +95,7 @@ interface AppContextType {
   /** Signs on the server (AGR-<booking ID>); null when refused (the reason is shown). */
   signAgreement: (bookingId: string, input: SignAgreementInput) => Promise<Agreement | null>;
   /** Opens a signed agreement or a payment receipt as a PDF (works on the phone). */
-  openPdf: (kind: 'agreement' | 'receipt', id: string) => Promise<void>;
+  openPdf: (kind: 'agreement' | 'receipt' | 'inspection', id: string) => Promise<void>;
   toggleKeylessUnlock: (bookingId: string) => void;
   /** Shows the server's copy of a booking after an extension request. */
   showBooking: (b: Booking) => void;
@@ -363,9 +363,10 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     }
   };
 
-  const openPdf = async (kind: 'agreement' | 'receipt', id: string) => {
+  const openPdf = async (kind: 'agreement' | 'receipt' | 'inspection', id: string) => {
     try {
-      const { url } = await api<{ url: string }>(`/me/${kind === 'agreement' ? 'agreements' : 'payments'}/${encodeURIComponent(id)}/pdf-link`, { method: 'POST' });
+      const folder = kind === 'agreement' ? 'agreements' : kind === 'inspection' ? 'inspections' : 'payments';
+      const { url } = await api<{ url: string }>(`/me/${folder}/${encodeURIComponent(id)}/pdf-link`, { method: 'POST' });
       await Linking.openURL(url);
     } catch (e) {
       showToast((e as Error).message);

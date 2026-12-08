@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BookingsService } from './bookings.service';
 import { DEFAULT_PENALTIES, DEFAULT_TERMS, SETTING_PENALTIES, SETTING_TERMS } from './defaults';
 import { FINANCE_BOOK_KEY } from './finance-book';
+import { InspectionsService } from './inspections.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
@@ -74,6 +75,7 @@ export class AgreementsService {
     private readonly bookings: BookingsService,
     private readonly jwt: JwtService,
     private readonly whatsapp: WhatsAppService,
+    private readonly inspections: InspectionsService,
   ) {}
 
   /** The terms in force: the active clauses of Rental Agreements → Terms, with their version. */
@@ -386,7 +388,7 @@ export class AgreementsService {
       this.header(doc, company, p.status === 'Voided' ? 'Payment receipt (VOID)' : 'Payment receipt', String(p.receiptNo ?? p.id));
       this.heading(doc, 'Payment');
       this.row(doc, 'Amount received', money(p.amount), true);
-      this.row(doc, 'For', p.stage === 'deposit' ? 'Refundable security deposit' : 'Rental');
+      this.row(doc, 'For', p.stage === 'deposit' ? 'Refundable security deposit' : p.stage === 'charges' ? 'Return charges (balance after the deposit)' : 'Rental');
       this.row(doc, 'Date', dayLabel(p.date));
       this.row(doc, 'Method', String(p.method ?? ''));
       this.row(doc, 'Transaction reference', String(p.txnRef ?? ''));
@@ -402,11 +404,96 @@ export class AgreementsService {
     return { file, name: `${p.receiptNo ?? p.id}.pdf`, payment: p };
   }
 
+  /** A pickup or return inspection report as a PDF, with its photos. */
+  async inspectionPdf(id: string): Promise<{ file: Buffer; name: string; inspection: Json }> {
+    const insp = await this.inspections.getInspection(id);
+    const company = await this.company();
+    const ret = insp.type === 'Return';
+    const pickup = ret && insp.pickupInspectionId ? await this.store.get('inspections', String(insp.pickupInspectionId)) : null;
+    const marks = (Array.isArray(insp.damageMarks) ? insp.damageMarks : []) as Json[];
+    const checklist = (insp.checklist && typeof insp.checklist === 'object' ? insp.checklist : {}) as Json;
+    const photoIds = (insp.photoFileIds && typeof insp.photoFileIds === 'object' ? insp.photoFileIds : {}) as Json;
+    const photos: { slot: string; path: string }[] = [];
+    for (const [slot, fileId] of Object.entries(photoIds)) {
+      try {
+        const f = await this.inspections.photoFile(String(fileId));
+        if (f.mimeType === 'image/jpeg' || f.mimeType === 'image/png') photos.push({ slot, path: f.path });
+      } catch {
+        // a missing photo is listed but not drawn
+      }
+    }
+    const km = (n: unknown) => `${Math.round(Number(n) || 0).toLocaleString('en-IN')} km`;
+    const file = await this.render((doc) => {
+      this.header(doc, company, `${ret ? 'Return' : 'Pickup'} inspection`, id);
+      this.heading(doc, 'Rental');
+      this.row(doc, 'Booking', String(insp.bookingId ?? ''));
+      if (insp.customerName) this.row(doc, 'Customer', String(insp.customerName));
+      this.row(doc, 'Vehicle', `${insp.vehicleName ?? ''} · ${insp.vehicleNumber ?? ''}`);
+      this.row(doc, 'Inspected by', String(insp.inspectorName ?? ''));
+      this.row(doc, 'Date', when(insp.date));
+      this.heading(doc, 'Readings');
+      this.row(doc, 'Odometer', km(insp.odometerKm));
+      this.row(doc, 'Fuel level', `${insp.fuelPercent ?? 0}%`);
+      if (ret && pickup) {
+        this.row(doc, 'At pickup', `${km(pickup.odometerKm)} · fuel ${pickup.fuelPercent}%`);
+        this.row(doc, 'Distance driven', km(insp.kmDriven));
+        this.row(doc, 'Fuel used', Number(insp.fuelDrop) ? `${insp.fuelDrop}% lower than at pickup` : 'Returned at or above the pickup level');
+      }
+      const items = Object.entries(checklist);
+      if (items.length) {
+        this.heading(doc, 'Condition checklist');
+        items.forEach(([item, ok]) => this.row(doc, item, ok ? 'OK' : 'Issue'));
+      }
+      this.heading(doc, ret ? 'Damage found at return' : 'Existing damage (not charged)');
+      if (!marks.length) this.row(doc, 'No damage marked', '');
+      marks.forEach((m) =>
+        this.row(doc, `${m.zone} · ${m.kind} (${m.severity})`, !ret ? 'Existing' : m.existing ? 'Already at pickup · not charged' : money(m.estimatedCost))
+      );
+      if (ret) {
+        this.heading(doc, 'Charges from this inspection');
+        this.row(doc, 'New damage', money(insp.estimatedDamageCost));
+        this.row(doc, 'Fuel', money(insp.fuelShortfallCharge));
+        this.row(doc, 'Total', money((Number(insp.estimatedDamageCost) || 0) + (Number(insp.fuelShortfallCharge) || 0)), true);
+        doc.fontSize(8.5).fillColor('#5B6560').text('Final charges are settled when the rental is closed (taken from the security deposit first).', 48, doc.y + 4, { width: 499 });
+      }
+      if (insp.notes) {
+        this.heading(doc, 'Notes');
+        doc.text(String(insp.notes), 48, doc.y, { width: 499 });
+      }
+      if (photos.length) {
+        doc.addPage();
+        this.heading(doc, `Photos (${photos.length})`);
+        const w = 240, h = 170;
+        let i = 0;
+        let top = doc.y + 4;
+        for (const p of photos) {
+          const col = i % 2;
+          if (col === 0 && i > 0) top += h + 26;
+          if (top + h + 20 > 800) {
+            doc.addPage();
+            top = 56;
+          }
+          const x = 48 + col * (w + 19);
+          try {
+            doc.image(p.path, x, top, { fit: [w, h], align: 'center', valign: 'center' });
+          } catch {
+            doc.rect(x, top, w, h).strokeColor('#DCE3DE').stroke();
+          }
+          doc.font('Helvetica').fontSize(9).fillColor('#3C4741').text(p.slot, x, top + h + 4, { width: w, align: 'center' });
+          i++;
+        }
+      }
+    });
+    return { file, name: `${id}.pdf`, inspection: insp };
+  }
+
   // ---------------------------------------------------------------- links for the phone app
 
   /** A link the app can open in the browser to get a PDF (valid 15 minutes; only for the customer's own documents). */
-  async pdfLink(kind: 'agreement' | 'receipt', id: string, customerId: string, apiOrigin: string) {
-    if (kind === 'agreement') {
+  async pdfLink(kind: 'agreement' | 'receipt' | 'inspection', id: string, customerId: string, apiOrigin: string) {
+    if (kind === 'inspection') {
+      await this.inspections.checkCustomerInspection(id, customerId);
+    } else if (kind === 'agreement') {
       const a = await this.store.get('agreements', id);
       if (!a) throw new NotFoundException('Agreement not found.');
       const row = a.bookingId ? await this.prisma.booking.findUnique({ where: { id: String(a.bookingId) }, select: { customerId: true } }) : null;
@@ -414,7 +501,8 @@ export class AgreementsService {
     } else {
       const book = await this.store.setting<Json>(FINANCE_BOOK_KEY, {});
       const p = ((book?.payments as Json[]) ?? []).find((x) => x.id === id || x.receiptNo === id);
-      if (!p || p.customerId !== customerId) throw new ForbiddenException();
+      const owner = p?.bookingId ? await this.prisma.booking.findUnique({ where: { id: String(p.bookingId) }, select: { customerId: true } }) : null;
+      if (!p || (p.customerId !== customerId && owner?.customerId !== customerId)) throw new ForbiddenException();
     }
     const token = await this.jwt.signAsync({ purpose: 'pdf', kind, id }, { expiresIn: '15m' });
     return { url: `${apiOrigin}/public/pdf/${encodeURIComponent(token)}`, expiresInMinutes: 15 };
@@ -428,6 +516,6 @@ export class AgreementsService {
       throw new ForbiddenException('This link has expired. Open the document from the app again.');
     }
     if (payload.purpose !== 'pdf' || !payload.id) throw new ForbiddenException();
-    return payload.kind === 'receipt' ? this.receiptPdf(payload.id) : this.agreementPdf(payload.id);
+    return payload.kind === 'receipt' ? this.receiptPdf(payload.id) : payload.kind === 'inspection' ? this.inspectionPdf(payload.id) : this.agreementPdf(payload.id);
   }
 }

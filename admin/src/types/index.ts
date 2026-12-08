@@ -213,6 +213,23 @@ export interface Booking {
   tollCharges?: number;
   fineCharges?: number;
   completedAt?: string;
+  /** Written by the server when the rental is closed: charges, what came from the deposit, refund and balance due. */
+  settlement?: Settlement;
+}
+
+export interface Settlement {
+  fuel: number;
+  toll: number;
+  fine: number;
+  damage: number;
+  total: number;
+  deposit: number;
+  fromDeposit: number;
+  refund: number;
+  /** Charges above the deposit that the customer still owes (paid at the counter as "Return charges"). */
+  balanceDue: number;
+  by: string;
+  on: string;
 }
 
 export type VerificationStatus = 'Verified' | 'Pending' | 'Not uploaded' | 'Rejected';
@@ -338,6 +355,8 @@ export interface DamageMark {
   kind: 'Scratch' | 'Dent' | 'Crack' | 'Paint chip';
   severity: 'Minor' | 'Moderate' | 'Major';
   estimatedCost: number;
+  /** Return only: the same damage was recorded at pickup, so it is not charged. */
+  existing?: boolean;
 }
 
 export interface InspectionRecord {
@@ -358,8 +377,18 @@ export interface InspectionRecord {
   /** Suggested fuel shortfall charge (₹) recorded during return inspection. */
   fuelShortfallCharge?: number;
   notes?: string;
+  /** Return: cost of the new damage only (marks already there at pickup are not charged). */
   estimatedDamageCost: number;
   date: string;
+  /** Saved by the server; locked reports cannot be changed. */
+  locked?: boolean;
+  checklist?: Record<string, boolean>;
+  recordedBy?: string;
+  customerId?: string;
+  kmDriven?: number;
+  fuelDrop?: number;
+  suggestedFuelCharge?: number;
+  pickupInspectionId?: string;
 }
 
 export interface FASTagLog {

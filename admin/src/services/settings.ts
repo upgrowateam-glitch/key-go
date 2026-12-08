@@ -132,6 +132,16 @@ export const DEFAULT_BOOKING_RULES: BookingRulesSetting = {
 
 export const bookingRulesStore = createStore<BookingRulesSetting>('settings.bookingRules', DEFAULT_BOOKING_RULES);
 
+/** Level 7 return charges the server suggests: fuel per 10% of tank, and repair cost by damage severity. */
+export interface InspectionRatesSetting {
+  fuelPer10Percent: number;
+  damage: { Minor: number; Moderate: number; Major: number };
+}
+
+export const DEFAULT_INSPECTION_RATES: InspectionRatesSetting = { fuelPer10Percent: 300, damage: { Minor: 1500, Moderate: 5000, Major: 15000 } };
+
+export const inspectionRatesStore = createStore<InspectionRatesSetting>('inspections.rates', DEFAULT_INSPECTION_RATES);
+
 export interface PaymentSettings {
   cash: boolean;
   upi: boolean;

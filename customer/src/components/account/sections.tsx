@@ -1,5 +1,5 @@
 import React, { ReactNode, useState } from 'react';
-import { AppState, Linking, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, Image, Linking, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { api } from '../../lib/api';
 import { extensionLabel, extensionSummary } from '../../lib/extensions';
 import { useRouter } from 'expo-router';
@@ -34,7 +34,7 @@ import { formatDate, formatINR, formatKm } from '../../lib/format';
 import { ratesFor } from '../../data/pricing';
 import { changePassword, signOut, signOutEverywhere } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
-import type { Booking, Customer, VerificationStatus } from '../../types';
+import type { Booking, Customer, InspectionRecord, VerificationStatus } from '../../types';
 import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormScope, FormSheet, KeyValueGrid, ProgressBar, StatusBadge, type Tone } from '../kit';
 import { additionalCharges, depositState, dueOn, myBookings, paidOn } from './money';
 
@@ -271,35 +271,96 @@ function AgreementsBody() {
 
 function InspectionsBody() {
   const { mine, inspections } = useMe();
-  const styles = useThemedStyles(makeStyles);
   const byId = new Map(mine.map((b) => [b.id, b]));
   const list = inspections.filter((r) => byId.has(r.bookingId)).sort((a, b) => b.date.localeCompare(a.date));
   if (!list.length) return <Empty title="No inspection reports" message="KeyGo staff check the car with you at pickup and return." icon={(c) => <ClipboardCheck size={22} color={c} />} />;
   return (
     <View style={{ gap: 12 }}>
       {list.map((r) => (
-        <Card key={r.id}>
-          <View style={styles.cardHead}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.itemTitle}>
-                {r.type} check · {byId.get(r.bookingId)?.vehicleName}
-              </Text>
-              <Text style={styles.itemSub}>
-                {r.vehicleNumber} · {formatDate(r.date)} · by {r.inspectorName}
-              </Text>
-            </View>
-            <Badge label={r.type} tone={r.type === 'Pickup' ? 'info' : 'violet'} />
-          </View>
-          <Divider />
-          <Row label="Fuel" value={`${r.fuelPercent}%`} />
-          <Row label="Odometer" value={formatKm(r.odometerKm)} />
-          <Row label="Photos taken" value={String(r.photosCaptured.length)} />
-          <Row label="Damage marks" value={r.damageMarks.length ? r.damageMarks.map((d) => `${d.kind} (${d.zone}, ${d.severity})`).join(', ') : 'None'} />
-          {r.estimatedDamageCost ? <Row label="Estimated damage cost" value={formatINR(r.estimatedDamageCost)} strong /> : null}
-          {r.notes ? <Text style={[styles.itemSub, { marginTop: 8 }]}>Notes: {r.notes}</Text> : null}
-        </Card>
+        <InspectionCard key={r.id} r={r} vehicleName={byId.get(r.bookingId)?.vehicleName} />
       ))}
     </View>
+  );
+}
+
+/** One pickup or return report: readings, damage (new versus already there at pickup), charges, photos and the PDF. */
+function InspectionCard({ r, vehicleName }: { r: InspectionRecord; vehicleName?: string }) {
+  const { openPdf, showToast } = useApp();
+  const styles = useThemedStyles(makeStyles);
+  const colors = useThemeColors();
+  const [photos, setPhotos] = useState<Record<string, string> | null>(null);
+  const [loading, setLoading] = useState(false);
+  const isReturn = r.type === 'Return';
+  const fresh = r.damageMarks.filter((d) => !d.existing);
+  const earlier = r.damageMarks.filter((d) => d.existing);
+  const fuelCharge = r.fuelShortfallCharge ?? 0;
+  const markText = (d: InspectionRecord['damageMarks'][number]) => `${d.kind} · ${d.zone} (${d.severity})`;
+
+  const showPhotos = async () => {
+    if (photos) {
+      setPhotos(null);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api<{ photos: Record<string, string> }>(`/me/inspections/${encodeURIComponent(r.id)}/photo-links`, { method: 'POST' });
+      setPhotos(res.photos);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Card>
+      <View style={styles.cardHead}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.itemTitle}>
+            {r.type} check · {vehicleName}
+          </Text>
+          <Text style={styles.itemSub}>
+            {r.vehicleNumber} · {formatDate(r.date)} · by {r.inspectorName}
+          </Text>
+        </View>
+        <Badge label={r.type} tone={r.type === 'Pickup' ? 'info' : 'violet'} />
+      </View>
+      <Divider />
+      <Row label="Fuel" value={`${r.fuelPercent}%${isReturn && r.fuelDrop ? ` (${r.fuelDrop}% lower than pickup)` : ''}`} />
+      <Row label="Odometer" value={formatKm(r.odometerKm)} />
+      {isReturn && r.kmDriven !== undefined ? <Row label="Distance driven" value={formatKm(r.kmDriven)} /> : null}
+      <Row label="Photos taken" value={String(r.photosCaptured.length)} />
+      {isReturn ? (
+        <>
+          <Row label="New damage" value={fresh.length ? fresh.map(markText).join(', ') : 'None'} />
+          {earlier.length ? <Row label="Already there at pickup (not charged)" value={earlier.map(markText).join(', ')} /> : null}
+          {r.estimatedDamageCost ? <Row label="New damage cost" value={formatINR(r.estimatedDamageCost)} /> : null}
+          {fuelCharge ? <Row label="Fuel charge" value={formatINR(fuelCharge)} /> : null}
+          {r.estimatedDamageCost || fuelCharge ? <Row label="Charges from this check" value={formatINR(r.estimatedDamageCost + fuelCharge)} strong /> : null}
+        </>
+      ) : (
+        <Row label="Existing damage noted (not charged to you)" value={r.damageMarks.length ? r.damageMarks.map(markText).join(', ') : 'None'} />
+      )}
+      {r.notes ? <Text style={[styles.itemSub, { marginTop: 8 }]}>Notes: {r.notes}</Text> : null}
+      {r.locked ? (
+        <>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+            <Button label={loading ? 'Loading…' : photos ? 'Hide photos' : 'View photos'} size="sm" variant="outline" disabled={loading} onPress={() => void showPhotos()} />
+            <Button label="Report (PDF)" size="sm" variant="outline" onPress={() => void openPdf('inspection', r.id)} />
+          </View>
+          {photos ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+              {Object.entries(photos).map(([slot, uri]) => (
+                <View key={slot} style={{ width: '48%', gap: 4 }}>
+                  <Image source={{ uri }} style={{ width: '100%', aspectRatio: 4 / 3, borderRadius: 10, backgroundColor: colors.bg2 }} resizeMode="cover" accessibilityLabel={`${slot} photo`} />
+                  <Text style={[styles.itemSub, { textAlign: 'center' }]}>{slot}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </>
+      ) : null}
+    </Card>
   );
 }
 

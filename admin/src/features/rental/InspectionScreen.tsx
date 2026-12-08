@@ -29,11 +29,11 @@ import {
 } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { deleteFile, uploadFile } from '../../lib/api';
+import { api, deleteFile, downloadFromServer, uploadFile } from '../../lib/api';
 import { downloadInspectionPdf } from '../../lib/documentsPdf';
 import { compressPhotoFile, PHOTO_ACCEPT, PHOTO_MAX_INPUT_BYTES, pickFile } from '../../lib/filePicker';
 import { formatINR, formatKm } from '../../lib/format';
-import { CHECKLIST_ITEMS, getChecklist, saveChecklist, SUGGESTED_COST } from '../../services/inspections';
+import { CHECKLIST_ITEMS, getChecklist, SUGGESTED_COST } from '../../services/inspections';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { CarZone, DamageMark, InspectionRecord } from '../../types';
 import { readSession } from '../../services/auth';
@@ -43,8 +43,24 @@ const REQUIRED_PHOTOS = ['Front', 'Rear', 'Left side', 'Right side'];
 const KINDS = ['Scratch', 'Dent', 'Crack', 'Paint chip'] as const;
 const SEVERITIES = ['Minor', 'Moderate', 'Major'] as const;
 const severityTone = (s: DamageMark['severity']): Tone => (s === 'Major' ? 'danger' : s === 'Moderate' ? 'warning' : 'highlight');
-/** Default fuel shortfall charge rate per 100% tank drop when returned below pickup fuel level. */
-const FULL_TANK_VALUE_INR = 3000;
+
+/** Settings → Inspection rates (the server's defaults until the owner changes them). */
+interface InspectionRates {
+  fuelPer10Percent: number;
+  damage: Record<DamageMark['severity'], number>;
+}
+const DEFAULT_RATES: InspectionRates = { fuelPer10Percent: 300, damage: SUGGESTED_COST };
+
+/** Marks the return damage that was already recorded at pickup (one pickup mark covers one return mark of the same type on the same panel). */
+export function flagExisting(marks: DamageMark[], pickupMarks: DamageMark[] | undefined): DamageMark[] {
+  const earlier = (pickupMarks ?? []).map((m) => `${m.zone}|${m.kind}`);
+  return marks.map((m) => {
+    const at = earlier.indexOf(`${m.zone}|${m.kind}`);
+    if (at < 0) return { ...m, existing: false };
+    earlier.splice(at, 1);
+    return { ...m, existing: true };
+  });
+}
 
 export default function InspectionScreen() {
   const styles = useThemedStyles(makeStyles);
@@ -76,13 +92,20 @@ export default function InspectionScreen() {
   const [severity, setSeverity] = useState<DamageMark['severity']>('Minor');
   const [cost, setCost] = useState(String(SUGGESTED_COST.Minor));
   const [triedSave, setTriedSave] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [rates, setRates] = useState<InspectionRates>(DEFAULT_RATES);
 
-  // Auto-suggest fuel shortfall charge at Return whenever fuel drops below Pickup (until staff edits it)
   useEffect(() => {
-    if (type !== 'Return' || !pickupRecord || fuelChargeEdited) return;
-    const drop = Math.max(0, pickupRecord.fuelPercent - fuel);
-    setFuelCharge(drop > 0 ? String(Math.round((drop / 100) * FULL_TANK_VALUE_INR)) : '0');
-  }, [type, pickupRecord, fuel, fuelChargeEdited]);
+    let live = true;
+    api<InspectionRates>('/admin/inspection-rates')
+      .then((r) => {
+        if (live && r?.damage) setRates(r);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   if (!booking || !vehicle) {
     return (
@@ -97,10 +120,26 @@ export default function InspectionScreen() {
   const startOdo = booking.startOdometerKm ?? pickupRecord?.odometerKm;
   const odoError =
     !odoNum ? 'Enter the odometer reading' : type === 'Return' && startOdo && odoNum < startOdo ? `Must be at least ${formatKm(startOdo)} (pickup reading)` : undefined;
-  const missingPhotos = REQUIRED_PHOTOS.filter((p) => !photos.includes(p));
-  const totalCost = marks.reduce((s, m) => s + m.estimatedCost, 0);
-  const fuelShortfallNum = Math.max(0, parseInt(fuelCharge.replace(/[^0-9]/g, ''), 10) || 0);
-  const canSave = !odoError && missingPhotos.length === 0 && inspector.trim().length > 1;
+  const missingPhotos = REQUIRED_PHOTOS.filter((p) => !photoFileIds[p]);
+  // At return, damage already recorded at pickup is shown but not charged
+  const flagged = type === 'Return' ? flagExisting(marks, pickupRecord?.damageMarks) : marks;
+  const totalCost = flagged.filter((m) => !m.existing).reduce((s, m) => s + m.estimatedCost, 0);
+  const fuelDrop = type === 'Return' && pickupRecord ? Math.max(0, pickupRecord.fuelPercent - fuel) : 0;
+  const suggestedFuel = fuelDrop > 0 ? Math.round((fuelDrop / 10) * rates.fuelPer10Percent) : 0;
+  const fuelChargeText = fuelChargeEdited ? fuelCharge : String(suggestedFuel);
+  const fuelShortfallNum = Math.max(0, parseInt(fuelChargeText.replace(/[^0-9]/g, ''), 10) || 0);
+  const needsAgreement = type === 'Pickup' && !booking.agreementId;
+  const notReady =
+    type === 'Pickup'
+      ? booking.status !== 'Confirmed'
+        ? 'Only a confirmed booking can be handed over.'
+        : needsAgreement
+          ? 'Sign the rental agreement before handing over the car.'
+          : undefined
+      : booking.status !== 'Active'
+        ? 'The car has not been handed over yet.'
+        : undefined;
+  const canSave = !odoError && missingPhotos.length === 0 && inspector.trim().length > 1 && !notReady;
 
   const capturePhoto = async (slot: string) => {
     const picked = await pickFile(PHOTO_ACCEPT, 'environment');
@@ -143,7 +182,7 @@ export default function InspectionScreen() {
     setEditingZone(zone);
     setKind('Scratch');
     setSeverity('Minor');
-    setCost(String(SUGGESTED_COST.Minor));
+    setCost(String(rates.damage.Minor));
   };
 
   const addMark = () => {
@@ -155,29 +194,32 @@ export default function InspectionScreen() {
     setEditingZone(null);
   };
 
-  const save = () => {
+  const save = async () => {
     setTriedSave(true);
-    if (!canSave) return;
-    const saved = recordInspection(booking.id, type, {
+    if (!canSave || saving || busySlot) return;
+    setSaving(true);
+    const saved = await recordInspection(booking.id, type, {
       inspectorName: inspector.trim(),
       fuelPercent: fuel,
       odometerKm: odoNum,
-      damageMarks: marks,
-      photosCaptured: photos,
-      photoFileIds: Object.keys(photoFileIds).length ? photoFileIds : undefined,
-      fuelShortfallCharge: type === 'Return' && fuelShortfallNum > 0 ? fuelShortfallNum : undefined,
+      damageMarks: marks.map(({ existing: _e, ...m }) => m),
+      photoFileIds,
+      checklist,
+      // The server works out the suggested fuel charge from the same rate; a changed amount is sent as typed
+      fuelShortfallCharge: type === 'Return' ? fuelShortfallNum : undefined,
       notes: notes.trim() || undefined,
-      // Pre-existing damage at pickup is recorded but not charged
-      estimatedDamageCost: type === 'Return' ? totalCost : 0,
     });
-    saveChecklist(saved.id, checklist);
+    setSaving(false);
+    if (!saved) return;
     router.replace(`/bookings/${encodeURIComponent(booking.id)}` as any);
   };
 
   // ---------------- Read-only view of a saved inspection
   if (existing) {
-    const savedChecklist = getChecklist(existing.id);
-    const pickupChecklist = pickupRecord ? getChecklist(pickupRecord.id) : undefined;
+    const savedChecklist = existing.checklist ?? getChecklist(existing.id);
+    const pickupChecklist = pickupRecord ? (pickupRecord.checklist ?? getChecklist(pickupRecord.id)) : undefined;
+    const newMarks = existing.damageMarks.filter((m) => !m.existing);
+    const olderMarks = existing.damageMarks.filter((m) => m.existing);
     const checklistRegressions =
       type === 'Return' && savedChecklist && pickupChecklist
         ? CHECKLIST_ITEMS.filter((item) => pickupChecklist[item] && !savedChecklist[item])
@@ -203,14 +245,16 @@ export default function InspectionScreen() {
                 size="sm"
                 icon={(c) => <Download size={14} color={c} />}
                 onPress={() =>
-                  downloadInspectionPdf({
-                    inspection: existing,
-                    booking,
-                    vehicle,
-                    pickupRecord: type === 'Return' ? pickupRecord : undefined,
-                    checklist: savedChecklist,
-                    checklistItems: CHECKLIST_ITEMS,
-                  })
+                  existing.locked
+                    ? downloadFromServer(`/admin/inspections/${encodeURIComponent(existing.id)}/pdf`, `${existing.id}.pdf`).catch((e) => showToast((e as Error).message))
+                    : downloadInspectionPdf({
+                        inspection: existing,
+                        booking,
+                        vehicle,
+                        pickupRecord: type === 'Return' ? pickupRecord : undefined,
+                        checklist: savedChecklist,
+                        checklistItems: CHECKLIST_ITEMS,
+                      })
                 }
               />
             </View>
@@ -229,15 +273,17 @@ export default function InspectionScreen() {
                       { label: 'Inspector', value: existing.inspectorName },
                       { label: 'Odometer', value: formatKm(existing.odometerKm) },
                       { label: 'Fuel level', value: `${existing.fuelPercent}%` },
-                      { label: type === 'Return' ? 'Est. damage charge' : 'Pre-existing damage', value: type === 'Return' ? formatINR(existing.estimatedDamageCost) : `${existing.damageMarks.length} mark(s)` },
+                      { label: type === 'Return' ? 'New damage charge' : 'Pre-existing damage', value: type === 'Return' ? formatINR(existing.estimatedDamageCost) : `${existing.damageMarks.length} mark(s)` },
                     ]}
                   />
                   <ProgressBar value={existing.fuelPercent / 100} tone="primary" />
                   {type === 'Return' && existing.fuelShortfallCharge ? (
                     <Text style={[styles.muted, { marginTop: 10, fontWeight: '700' }]}>
-                      Suggested fuel shortfall charge: {formatINR(existing.fuelShortfallCharge)}
+                      Fuel charge: {formatINR(existing.fuelShortfallCharge)}
+                      {existing.suggestedFuelCharge !== undefined && existing.suggestedFuelCharge !== existing.fuelShortfallCharge ? ` (suggested ${formatINR(existing.suggestedFuelCharge)})` : ''}
                     </Text>
                   ) : null}
+                  {existing.locked ? <Text style={[styles.muted, { marginTop: 8 }]}>Saved by {existing.recordedBy ?? existing.inspectorName} · locked, cannot be changed</Text> : null}
                 </Card>
               </Section>
 
@@ -309,7 +355,7 @@ export default function InspectionScreen() {
                   {existing.damageMarks.length === 0 ? (
                     <EmptyState title="No damage recorded" compact />
                   ) : (
-                    existing.damageMarks.map((m) => <MarkRow key={m.id} mark={m} />)
+                    [...newMarks, ...olderMarks].map((m) => <MarkRow key={m.id} mark={m} />)
                   )}
                 </Card>
               </Section>
@@ -336,7 +382,8 @@ export default function InspectionScreen() {
           side={
             <Section title="Damage map" style={{ marginTop: 16 }}>
               <Card>
-                <CarDamageDiagram marks={existing.damageMarks} readOnly width={200} />
+                <CarDamageDiagram marks={newMarks} earlierMarks={type === 'Return' ? olderMarks : undefined} readOnly width={200} />
+                {type === 'Return' && olderMarks.length ? <Text style={[styles.muted, { marginTop: 10, textAlign: 'center' }]}>Grey: already there at pickup, not charged</Text> : null}
               </Card>
             </Section>
           }
@@ -394,16 +441,16 @@ export default function InspectionScreen() {
               </Card>
             </Section>
 
-            <Section title="Photos" subtitle={`Front, rear and both sides are required · ${photos.length}/${PHOTO_SLOTS.length} captured`}>
+            <Section title="Photos" subtitle={`Front, rear and both sides are required · ${Object.keys(photoFileIds).length}/${PHOTO_SLOTS.length} taken`}>
               <PhotoCaptureGrid
                 slots={PHOTO_SLOTS}
-                captured={photos}
+                captured={photos.filter((p) => photoFileIds[p])}
                 photoFileIds={photoFileIds}
                 busySlot={busySlot}
                 onPickPhoto={(s) => void capturePhoto(s)}
                 onRemovePhoto={removePhoto}
                 columns={cols(2, 4, 4)}
-                onToggle={(s) => setPhotos((prev) => (prev.includes(s) ? prev.filter((p) => p !== s) : [...prev, s]))}
+                onToggle={(s) => void capturePhoto(s)}
               />
               {triedSave && missingPhotos.length ? <Text style={styles.error}>Missing photos: {missingPhotos.join(', ')}</Text> : null}
             </Section>
@@ -459,17 +506,23 @@ export default function InspectionScreen() {
               </Section>
             ) : null}
 
-            <Section title="Damage report" subtitle={type === 'Pickup' ? 'Record existing damage — it will not be charged to this customer.' : 'Record new damage found at return.'}>
+            <Section
+              title="Damage report"
+              subtitle={
+                type === 'Pickup'
+                  ? 'Record existing damage. It will not be charged to this customer.'
+                  : 'Mark the damage you see now. Damage already recorded at pickup is shown as "already there" and not charged.'
+              }>
               <Card padded={false}>
                 {marks.length === 0 ? (
                   <EmptyState title="No damage marked" message="Tap a panel on the car diagram to add a scratch, dent or crack." compact />
                 ) : (
-                  marks.map((m) => <MarkRow key={m.id} mark={m} onRemove={() => setMarks((prev) => prev.filter((x) => x.id !== m.id))} />)
+                  flagged.map((m) => <MarkRow key={m.id} mark={m} onRemove={() => setMarks((prev) => prev.filter((x) => x.id !== m.id))} />)
                 )}
                 {marks.length ? (
                   <View style={styles.totalRow}>
-                    <Text style={styles.totalLabel}>{type === 'Return' ? 'Estimated damage cost' : 'Pre-existing damage (not charged)'}</Text>
-                    <Text style={styles.totalValue}>{formatINR(totalCost)}</Text>
+                    <Text style={styles.totalLabel}>{type === 'Return' ? 'New damage cost' : 'Existing damage (not charged)'}</Text>
+                    <Text style={styles.totalValue}>{type === 'Return' ? formatINR(totalCost) : `${marks.length} mark(s)`}</Text>
                   </View>
                 ) : null}
               </Card>
@@ -478,15 +531,15 @@ export default function InspectionScreen() {
                   <Text style={styles.label}>Additional return charges (carried into rental settlement)</Text>
                   <Field
                     label="Fuel shortfall charge (₹)"
-                    value={fuelCharge}
+                    value={fuelChargeText}
                     onChangeText={(v) => {
                       setFuelChargeEdited(true);
                       setFuelCharge(v);
                     }}
                     keyboardType="numeric"
                     hint={
-                      pickupRecord && pickupRecord.fuelPercent > fuel
-                        ? `Suggested from ${pickupRecord.fuelPercent - fuel}% fuel drop since pickup`
+                      fuelDrop > 0
+                        ? `Suggested ${formatINR(suggestedFuel)}: ${fuelDrop}% lower than pickup × ${formatINR(rates.fuelPer10Percent)} per 10% (Settings → Inspection rates)`
                         : 'No fuel drop recorded'
                     }
                   />
@@ -500,17 +553,24 @@ export default function InspectionScreen() {
               <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Anything else to note (cleanliness, accessories, spare tyre…)" style={{ marginTop: 14 }} />
             </Section>
 
+            {notReady ? <Text style={[styles.error, { marginTop: 16 }]}>{notReady}</Text> : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 20 }}>
-              <Button label={`Save ${type.toLowerCase()} inspection`} size="lg" onPress={save} />
+              <Button
+                label={saving ? 'Saving…' : type === 'Pickup' ? 'Save & hand over the car' : 'Save return inspection'}
+                size="lg"
+                disabled={saving || !!busySlot || !!notReady}
+                onPress={() => void save()}
+              />
               <Button label="Cancel" size="lg" variant="ghost" onPress={() => router.back()} />
             </View>
-            {triedSave && !canSave ? <Text style={styles.error}>Complete the highlighted fields to save.</Text> : null}
+            <Text style={[styles.muted, { marginTop: 8 }]}>Once saved, the report is locked and cannot be changed.</Text>
+            {triedSave && !canSave && !notReady ? <Text style={styles.error}>Complete the highlighted fields to save.</Text> : null}
           </View>
         }
         side={
           <Section title="Mark damage" subtitle="Tap a panel · front is at the top" style={{ marginTop: 16 }}>
             <Card>
-              <CarDamageDiagram marks={marks} onZonePress={openZone} width={230} />
+              <CarDamageDiagram marks={flagged.filter((m) => !m.existing)} earlierMarks={type === 'Return' ? pickupRecord?.damageMarks : undefined} onZonePress={openZone} width={230} />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, justifyContent: 'center' }}>
                 <Badge label="Minor" tone="highlight" />
                 <Badge label="Moderate" tone="warning" />
@@ -518,7 +578,7 @@ export default function InspectionScreen() {
               </View>
               {type === 'Return' && pickupRecord?.damageMarks.length ? (
                 <View style={{ marginTop: 14 }}>
-                  <Text style={styles.label}>Already present at pickup</Text>
+                  <Text style={styles.label}>Already present at pickup (grey, not charged)</Text>
                   {pickupRecord.damageMarks.map((m) => (
                     <Text key={m.id} style={styles.muted}>
                       • {m.zone} — {m.kind} ({m.severity})
@@ -551,7 +611,7 @@ export default function InspectionScreen() {
           value={severity}
           onChange={(s) => {
             setSeverity(s);
-            setCost(String(SUGGESTED_COST[s]));
+            setCost(String(rates.damage[s]));
           }}
         />
         <Field
@@ -560,7 +620,11 @@ export default function InspectionScreen() {
           value={cost}
           onChangeText={setCost}
           keyboardType="numeric"
-          hint="Suggested amount — adjust to the workshop estimate."
+          hint={
+            type === 'Return' && editingZone && flagExisting([...marks, { id: 'x', zone: editingZone, kind, severity, estimatedCost: 0 }], pickupRecord?.damageMarks)[marks.length].existing
+              ? 'This looks like damage already recorded at pickup: it will not be charged.'
+              : 'Suggested amount from Settings → Inspection rates. Adjust to the workshop estimate.'
+          }
         />
       </FormSheet>
     </Screen>
@@ -576,8 +640,9 @@ function MarkRow({ mark, onRemove }: { mark: DamageMark; onRemove?: () => void }
         <Text style={styles.markTitle}>{mark.zone}</Text>
         <Text style={styles.muted}>{mark.kind}</Text>
       </View>
+      {mark.existing ? <Badge label="Already at pickup" tone="neutral" /> : null}
       <Badge label={mark.severity} tone={severityTone(mark.severity)} />
-      <Text style={styles.markCost}>{formatINR(mark.estimatedCost)}</Text>
+      <Text style={[styles.markCost, mark.existing ? { color: colors.muted, textDecorationLine: 'line-through' } : null]}>{formatINR(mark.estimatedCost)}</Text>
       {onRemove ? (
         <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Remove ${mark.zone} damage`} onPress={onRemove} style={{ padding: 6 }}>
           <Trash2 size={16} color={colors.danger} />

@@ -155,6 +155,8 @@ export function areaOfSetting(key: string): Area {
       return 'finance';
     case 'fleet':
       return 'fleet';
+    case 'inspections':
+      return 'inspections';
     case 'maintenance':
       return 'maintenance';
     case 'marketing':
