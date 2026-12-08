@@ -68,6 +68,8 @@ export interface QuoteInput {
   classification: BookingClassification;
   discount?: number;
   driverId?: string;
+  /** A customer code (KG1001…) or partner code for commission (checked by the server). */
+  referralCode?: string;
 }
 
 export interface SignAgreementInput {
@@ -177,8 +179,10 @@ interface AppContextType {
   /** Links a driver to a booking (updates both the booking and the driver's assignments). */
   assignDriverToBooking: (bookingId: string, driverId: string) => void;
   staffPunches: StaffPunch[];
-  toggleDutyPunch: (staffId: string) => void;
-  markStaffAttendance: (staffId: string, day: number, mark: AttendanceMark) => void;
+  /** Level 11: the server records the punch with its own clock (in when out, out when in). */
+  toggleDutyPunch: (staffId: string) => Promise<boolean>;
+  /** Marks or corrects a day of the current month, with a reason (kept in the day's history). */
+  markStaffAttendance: (staffId: string, day: number, mark: AttendanceMark, reason?: string) => Promise<boolean>;
 
   // Business features
   commissions: CustomerCodeCommission[];
@@ -329,7 +333,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   });
   const [agreements, setAgreements, agreementsRef, setAgreementsLocal] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
   const [inspections, setInspections, inspectionsRef, setInspectionsLocal] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
-  const [staffPunches, setStaffPunches, , setStaffPunchesLocal] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
+  const [staffPunches, setStaffPunches, staffPunchesRef, setStaffPunchesLocal] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
   const [fastagLogs, setFastagLogs, fastagLogsRef, setFastagLogsLocal] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
   const [maintenanceLogs, setMaintenanceLogs, , setMaintenanceLogsLocal] = useSyncedList<MaintenanceRecord>(records('maintenanceLogs'), recordSync('maintenanceLogs'));
   const [maintenanceReminders, setMaintenanceReminders, , setMaintenanceRemindersLocal] = useSyncedList<MaintenanceReminder>(records('maintenanceReminders'), recordSync('maintenanceReminders'));
@@ -531,7 +535,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       manualDiscount: input.discount ?? 0,
     };
     try {
-      const saved = await api<Booking>('/admin/bookings', { method: 'POST', body: booking });
+      const saved = await api<Booking>('/admin/bookings', { method: 'POST', body: { ...booking, referralCode: input.referralCode || undefined } });
       takeServerBooking({ ...booking, ...saved });
       showToast(`Quotation ${saved.id} created`);
       return saved;
@@ -872,65 +876,34 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     showToast(`${d.name} assigned to ${bookingId}`);
   };
 
-  const toggleDutyPunch = (staffId: string) => {
-    const p = staffPunches.find((x) => x.id === staffId);
-    if (!p) return;
-    const isOut = p.status === 'Punched Out';
-    const now = nowLabel();
-    const todayDay = Number(TODAY.slice(8, 10)) || 1;
-    if (isOut) {
-      setStaffPunches((prev) =>
-        prev.map((x) =>
-          x.id === staffId
-            ? {
-                ...x,
-                status: 'Punched In',
-                punchIn: now,
-                punchOut: undefined,
-                attendance: setAttendanceDay(x.attendance, todayDay, 'P'),
-              }
-            : x
-        )
+  const takeStaff = (saved: StaffPunch) => setStaffPunchesLocal(staffPunchesRef.current.map((x) => (x.id === saved.id ? saved : x)));
+
+  const toggleDutyPunch = async (staffId: string): Promise<boolean> => {
+    try {
+      const res = await api<{ staff: StaffPunch; action: 'in' | 'out'; day: { inLabel?: string; outLabel?: string; hours?: number; late?: boolean; lateMinutes?: number; overtime?: number } }>(`/admin/staff/${enc(staffId)}/punch`, { method: 'POST' });
+      takeStaff(res.staff);
+      showToast(
+        res.action === 'in'
+          ? `${res.staff.staffName} punched in at ${res.day.inLabel}${res.day.late ? ` · ${res.day.lateMinutes} min late` : ''}`
+          : `${res.staff.staffName} punched out at ${res.day.outLabel} · ${res.day.hours} h${res.day.overtime ? ` (${res.day.overtime} h overtime)` : ''}`
       );
-      showToast(`${p.staffName} punched in at ${now}`);
-      return;
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
     }
-    const worked = elapsedShiftHours(p.punchIn, now);
-    const overtime = Math.max(0, Math.round((worked - 8) * 10) / 10);
-    const mark: AttendanceMark = worked > 0 && worked < 4.5 ? 'H' : 'P';
-    setStaffPunches((prev) =>
-      prev.map((x) =>
-        x.id === staffId
-          ? {
-              ...x,
-              status: 'Punched Out',
-              punchOut: now,
-              hoursWorked: worked,
-              hoursThisMonth: Math.round((x.hoursThisMonth + worked) * 10) / 10,
-              overtimeHours: Math.round((x.overtimeHours + overtime) * 10) / 10,
-              attendance: setAttendanceDay(x.attendance, todayDay, mark),
-            }
-          : x
-      )
-    );
-    void addDutyRecord({
-      personId: p.id,
-      personName: p.staffName,
-      kind: 'Staff',
-      date: TODAY,
-      start: p.punchIn,
-      end: now,
-      hours: worked,
-      overtime,
-      note: 'Duty punch',
-    }).catch(() => undefined);
-    showToast(`${p.staffName} punched out at ${now} · ${worked} h logged`);
   };
 
-  const markStaffAttendance = (staffId: string, day: number, mark: AttendanceMark) => {
-    setStaffPunches((prev) =>
-      prev.map((x) => (x.id === staffId ? { ...x, attendance: setAttendanceDay(x.attendance, day, mark) } : x))
-    );
+  const markStaffAttendance = async (staffId: string, day: number, mark: AttendanceMark, reason = 'Marked in Attendance'): Promise<boolean> => {
+    const date = `${TODAY.slice(0, 8)}${String(day).padStart(2, '0')}`;
+    try {
+      const res = await api<{ staff: StaffPunch }>(`/admin/staff/${enc(staffId)}/attendance`, { method: 'POST', body: { date, mark, reason } });
+      takeStaff(res.staff);
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
+    }
   };
 
   // ---------- Business features ----------

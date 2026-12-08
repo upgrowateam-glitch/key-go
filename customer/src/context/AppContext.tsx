@@ -50,6 +50,8 @@ export interface QuoteInput {
   term: RentalTerm;
   purpose: RentalPurpose;
   classification: BookingClassification;
+  /** A friend's or partner code for this booking (the server checks it). */
+  referralCode?: string;
 }
 
 export interface SignAgreementInput {
@@ -273,6 +275,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
           returnTime: booking.returnTime,
           term: booking.term,
           purpose: booking.purpose,
+          referralCode: input.referralCode || undefined,
         },
       })
     )

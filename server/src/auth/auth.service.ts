@@ -146,6 +146,7 @@ export class AuthService {
       throw new ConflictException('An account with this phone number already exists. Sign in instead, or contact KeyGo support.');
     }
     const firstName = input.firstName.trim();
+    const referredBy = await this.checkReferralCode(input.referralCode);
     const customer = await this.prisma.customer.create({
       data: {
         firstName,
@@ -154,8 +155,9 @@ export class AuthService {
         phone,
         dob: dateOnly(input.dob),
         passwordHash: await hash(input.password, 10),
-        customerCode: await this.freeCustomerCode(firstName),
+        customerCode: await this.freeCustomerCode(),
         trustRating: 0,
+        ...(referredBy ? { details: { referredBy, referredOn: new Date().toISOString() } } : {}),
       },
     });
     return { token: await this.sign({ sub: customer.id, kind: 'customer', name: customer.firstName, ver: 0 }), customer: customerToApi(customer) };
@@ -184,13 +186,25 @@ export class AuthService {
     else await this.prisma.customer.update({ where: { id: me.sub }, data: { tokenVersion: { increment: 1 } } });
   }
 
-  /** Referral code like "KGANA482", unique across customers. */
-  private async freeCustomerCode(firstName: string) {
-    const stem = `KG${firstName.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'CUS'}`;
-    for (let i = 0; i < 20; i++) {
-      const code = `${stem}${Math.floor(100 + Math.random() * 900)}`;
+  /** The customer's own code: KG1001, KG1002… (the next free number; older codes like "KGANA482" keep working). */
+  private async freeCustomerCode() {
+    const rows = await this.prisma.$queryRaw<{ n: number | null }[]>`SELECT MAX(CAST(SUBSTRING(customer_code FROM 3) AS INTEGER)) AS n FROM customers WHERE customer_code ~ '^KG[0-9]{1,9}$'`;
+    let next = Math.max(1001, (Number(rows[0]?.n) || 1000) + 1);
+    for (let i = 0; i < 20; i++, next++) {
+      const code = `KG${next}`;
       if (!(await this.prisma.customer.count({ where: { customerCode: code } }))) return code;
     }
-    return `${stem}${Date.now().toString(36).toUpperCase()}`;
+    return `KG${Date.now()}`;
+  }
+
+  /** A referral code typed at sign-up: a customer's code or an active partner code (Marketing → Customer commission). */
+  private async checkReferralCode(input: unknown) {
+    const code = typeof input === 'string' ? input.trim().toUpperCase().replace(/\s+/g, '') : '';
+    if (!code) return undefined;
+    if (await this.prisma.customer.count({ where: { customerCode: code } })) return code;
+    const partners = await this.prisma.appRecord.findMany({ where: { collection: 'commissions' }, select: { data: true } });
+    const partner = partners.map((p) => p.data as Record<string, unknown>).find((d) => String(d.code ?? '').toUpperCase() === code);
+    if (partner && partner.active !== false) return code;
+    throw new BadRequestException(`Referral code ${code} was not found. Check it, or leave it empty.`);
   }
 }

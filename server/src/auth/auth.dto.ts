@@ -46,6 +46,12 @@ export class RegisterCustomerDto {
   @MinLength(6, { message: 'Use at least 6 characters for the password.' })
   @MaxLength(100)
   password: string;
+
+  /** A friend's code (e.g. KG1001) or a partner code, if someone referred this customer. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  referralCode?: string;
 }
 
 export class AcceptInviteDto {

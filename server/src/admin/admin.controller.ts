@@ -7,6 +7,7 @@ import { rethrowDbError } from '../common/prisma-errors';
 import { BookingsService } from '../domain/bookings.service';
 import { FINANCE_BOOK_KEY, mergeFinanceBook } from '../domain/finance-book';
 import { InspectionsService } from '../domain/inspections.service';
+import { StaffTimeService } from '../domain/staff-time.service';
 import { AgreementsService } from '../domain/agreements.service';
 import { customerFromApi, customerToApi, revealAadhaar, type IdentityDocWithFile, type Json } from '../domain/mappers';
 import { normaliseLicence } from '../domain/licence';
@@ -26,6 +27,8 @@ function ensure(me: AuthPayload, area: Area, access: Exclude<Access, 'none'>) {
 
 /** Records with their own routes and audit log (driver pay). */
 const PROTECTED_COLLECTIONS = new Set(['driverPayEntries', 'driverSalaries', 'driverPayslips']);
+/** Written only by the server (Level 11): attendance days and commission payouts. Readable as usual. */
+const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts']);
 
 const maskLicence = (n: string | null) => (n ? `${n.slice(0, 4)} ••••${n.slice(-4)}` : undefined);
 
@@ -67,6 +70,7 @@ export class AdminController {
     private readonly payments: PaymentsService,
     private readonly agreements: AgreementsService,
     private readonly inspections: InspectionsService,
+    private readonly staffTime: StaffTimeService,
   ) {}
 
   /** Identity documents of one customer (or all customers), for the customer views. */
@@ -225,10 +229,13 @@ export class AdminController {
   @ApiOperation({ summary: 'Create or replace one record' })
   async put(@Param('collection') collection: string, @Param('id') id: string, @Body() body: Json, @CurrentUser() me: AuthPayload) {
     if (PROTECTED_COLLECTIONS.has(collection)) throw new ForbiddenException('Use the Driver pay screen for salaries, advances and deductions.');
+    if (SERVER_ONLY_COLLECTIONS.has(collection)) throw new ForbiddenException('These records are kept by KeyGo (punches, attendance corrections and payouts are made from their screens).');
     ensure(me, areaOfCollection(checkName('collection', collection)), 'edit');
     const name = checkName('record', id);
     // A signed agreement keeps what was signed (signature, terms, money, fingerprint); only its status and notes change
     if (collection === 'agreements') return this.agreements.protectSigned(name, body).then((safe) => this.store.put(collection, name, safe));
+    // Punch times, attendance and hours belong to the server (Attendance screen); profile, shift and pay can change
+    if (collection === 'staffPunches') return this.staffTime.protect(name, body).then((safe) => this.store.put(collection, name, safe));
     // A saved inspection report is locked: a later save from the portal gets the stored report back unchanged
     if (collection === 'inspections') {
       const safe = await this.inspections.protectLocked(name, body);
@@ -243,6 +250,7 @@ export class AdminController {
   @ApiOperation({ summary: 'Delete one record' })
   async remove(@Param('collection') collection: string, @Param('id') id: string, @CurrentUser() me: AuthPayload) {
     if (PROTECTED_COLLECTIONS.has(collection)) throw new ForbiddenException('Use the Driver pay screen for salaries, advances and deductions.');
+    if (SERVER_ONLY_COLLECTIONS.has(collection)) throw new ForbiddenException('These records are kept by KeyGo and cannot be deleted here.');
     ensure(me, areaOfCollection(checkName('collection', collection)), 'edit');
     if (collection === 'inspections' && (await this.inspections.isLocked(id))) throw new ForbiddenException('A saved inspection report cannot be deleted.');
     // A deleted driver's licence, ID and police verification files are deleted too

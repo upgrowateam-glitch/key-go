@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CheckCircle2, Download, IndianRupee, RotateCcw, Timer, Wallet } from 'lucide-react-native';
 import { Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, Field, Grid, Section, SegmentedControl, StatTile, type Column } from '../../components/kit';
@@ -7,8 +7,8 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR, formatINRCompact } from '../../lib/format';
-import { useResource } from '../../services/mockClient';
-import { fetchPayouts, markPayoutPaid } from '../../services/people';
+import { api } from '../../lib/api';
+import { AttendanceRulesSection } from './AttendanceRules';
 import { useThemedStyles, type ThemeColors } from '../../theme';
 import { monthCaption } from '../finance/useLedger';
 import { CsvButton, FilterGroup, ListToolbar, Pager, SearchField, TotalRow, usePaged } from '../finance/tableTools';
@@ -16,6 +16,25 @@ import { CsvButton, FilterGroup, ListToolbar, Pager, SearchField, TotalRow, useP
 const KINDS = ['All', 'Staff'] as const;
 const STATUS = ['All', 'Unpaid', 'Paid'] as const;
 const SORTS = ['Name', 'Net payable'] as const;
+
+/** A month's salary as the server works it out (overtime from the attendance records). */
+interface ServerPayrollRow {
+  staffId: string;
+  staffName: string;
+  role: string;
+  base: number;
+  allowance: number;
+  overtimeHours: number;
+  overtimeRate: number;
+  overtimePay: number;
+  deductions: number;
+  net: number;
+  present: number;
+  absent: number;
+  leave: number;
+  late: number;
+  paid: { amount: number; txnRef: string; paidOn: string } | null;
+}
 
 interface PayrollRow {
   id: string;
@@ -36,8 +55,22 @@ export default function PayrollTab() {
   const styles = useThemedStyles(makeStyles);
   const { cols, isPhone } = useResponsive();
   const { staffPunches, today, showToast } = useApp();
-  const res = useResource(fetchPayouts);
-  const [otRateText, setOtRateText] = useState('150');
+  const [data, setData] = useState<{ month: string; rows: ServerPayrollRow[] } | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const month = today.slice(0, 7);
+  const load = useCallback(() => {
+    api<{ month: string; rows: ServerPayrollRow[] }>(`/admin/staff/payroll?month=${month}`).then(
+      (d) => {
+        setData(d);
+        setLoadError('');
+      },
+      (e: Error) => setLoadError(e.message)
+    );
+  }, [month]);
+  const version = staffPunches.map((x) => `${x.id}${x.baseSalary}${x.tripAllowance}${x.deductions}${x.overtimeHours}${(x as { otRatePerHour?: number }).otRatePerHour ?? ''}`).join('|');
+  useEffect(() => {
+    load();
+  }, [load, version]);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<(typeof KINDS)[number]>('All');
   const [status, setStatus] = useState<(typeof STATUS)[number]>('All');
@@ -45,34 +78,25 @@ export default function PayrollTab() {
   const [paying, setPaying] = useState<PayrollRow | null>(null);
   const [actionError, setActionError] = useState<string>();
 
-  const month = today.slice(0, 7);
   const monthName = monthCaption(month, true);
-  const otRate = Number(otRateText);
-  const otRateError = otRateText.trim() === '' || Number.isNaN(otRate) || otRate < 0 ? 'Enter a valid rate' : undefined;
-  const safeRate = otRateError ? 0 : otRate;
 
-  const all = useMemo<PayrollRow[]>(() => {
-    const paid = (id: string) => res.data?.find((p) => p.personId === id && p.month === month);
-    const staff: PayrollRow[] = staffPunches.map((s) => {
-      const otEstimate = s.overtimeHours * safeRate;
-      const payout = paid(s.id);
-      return {
-        id: s.id,
-        name: s.staffName,
-        role: s.role,
-        kind: 'Staff',
-        base: s.baseSalary,
-        variable: s.tripAllowance,
-        otHours: s.overtimeHours,
-        otEstimate,
-        deductions: s.deductions,
-        net: payout?.amount ?? s.baseSalary + s.tripAllowance + otEstimate - s.deductions,
-        paidRef: payout?.txnRef,
-      };
-    });
-    // Drivers are paid in the Driver Pay tab (salary, trip commission, advances, deductions)
-    return staff;
-  }, [staffPunches, safeRate, res.data, month]);
+  const all = useMemo<PayrollRow[]>(
+    () =>
+      (data?.rows ?? []).map((r) => ({
+        id: r.staffId,
+        name: r.staffName,
+        role: `${r.role} · ${r.present} present${r.absent ? ` · ${r.absent} absent` : ''}${r.late ? ` · ${r.late} late` : ''}`,
+        kind: 'Staff' as const,
+        base: r.base,
+        variable: r.allowance,
+        otHours: r.overtimeHours,
+        otEstimate: r.overtimePay,
+        deductions: r.deductions,
+        net: r.paid?.amount ?? r.net,
+        paidRef: r.paid?.txnRef,
+      })),
+    [data]
+  );
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -120,7 +144,7 @@ export default function PayrollTab() {
     },
     { key: 'base', label: 'Base salary', minWidth: 110, align: 'right', value: (r) => formatINR(r.base) },
     { key: 'variable', label: 'Allowance / commission', minWidth: 130, align: 'right', value: (r) => formatINR(r.variable) },
-    { key: 'ot', label: 'Overtime (est.)', minWidth: 130, align: 'right', value: (r) => `${formatINR(r.otEstimate)} · ${r.otHours}h` },
+    { key: 'ot', label: 'Overtime pay', minWidth: 130, align: 'right', value: (r) => `${formatINR(r.otEstimate)} · ${r.otHours}h` },
     { key: 'deductions', label: 'Deductions', minWidth: 100, align: 'right', value: (r) => (r.deductions ? `−${formatINR(r.deductions)}` : formatINR(0)) },
     { key: 'net', label: 'Net payable', minWidth: 110, align: 'right', render: (r) => <Text style={[styles.cellStrong, { textAlign: 'right' }]}>{formatINR(r.net)}</Text> },
     {
@@ -134,7 +158,7 @@ export default function PayrollTab() {
             <Text style={styles.sub}>{r.paidRef}</Text>
           </View>
         ) : (
-          <Button label="Mark paid" size="sm" variant="outline" disabled={!!otRateError} onPress={() => setPaying(r)} />
+          <Button label="Mark paid" size="sm" variant="outline" onPress={() => setPaying(r)} />
         ),
     },
   ];
@@ -145,33 +169,30 @@ export default function PayrollTab() {
     setPaying(null);
     setActionError(undefined);
     try {
-      const payout = await markPayoutPaid({ personId: target.id, personName: target.name, month, amount: target.net });
-      showToast(`${target.name} paid ${formatINR(target.net)} · ${payout.txnRef}`);
-      res.reload();
+      const r = await api<{ paid: { amount: number; txnRef: string } }>(`/admin/staff/${encodeURIComponent(target.id)}/pay`, { method: 'POST', body: { month } });
+      showToast(`${target.name} paid ${formatINR(r.paid.amount)} · ${r.paid.txnRef} · posted to Billing`);
+      load();
     } catch (e) {
       setActionError((e as Error).message);
     }
   };
 
-  if (res.error || (res.loading && !res.data)) return <ResourceState loading={res.loading} error={res.error} onRetry={res.reload} />;
+  if (!data) return <ResourceState loading={!loadError} error={loadError || undefined} onRetry={load} />;
 
   return (
     <View>
       <Grid cols={cols(2, 4, 4)} style={{ marginTop: 8 }}>
-        <StatTile emphasis label="Payroll (est.)" value={formatINRCompact(netAll)} hint={`${monthName}, incl. estimates`} icon={(c) => <IndianRupee size={16} color={c} />} />
+        <StatTile emphasis label="Payroll" value={formatINRCompact(netAll)} hint={monthName} icon={(c) => <IndianRupee size={16} color={c} />} />
         <StatTile label="Paid" value={formatINRCompact(paidAll)} hint={`${all.filter((r) => r.paidRef).length} of ${all.length} people`} tone="success" icon={(c) => <CheckCircle2 size={16} color={c} />} />
         <StatTile label="Still to pay" value={formatINRCompact(netAll - paidAll)} tone="warning" icon={(c) => <Wallet size={16} color={c} />} />
         <StatTile label="Overtime" value={`${all.reduce((s, r) => s + r.otHours, 0)} h`} hint={formatINR(all.reduce((s, r) => s + r.otEstimate, 0))} tone="info" icon={(c) => <Timer size={16} color={c} />} />
       </Grid>
 
-      <Section title="Staff salary summary" subtitle="Net payable = base + allowance + overtime estimate − deductions. Drivers are paid in the Driver Pay tab.">
+      <Section title="Staff salary summary" subtitle="Net payable = base + allowance + overtime pay − deductions. Overtime comes from the attendance records (hours beyond each person's shift). Drivers are paid in the Driver Pay tab.">
         <Card style={{ marginBottom: 12 }}>
           <View style={[{ flexDirection: 'row', gap: 16, alignItems: 'flex-start' }, isPhone && { flexDirection: 'column', alignItems: 'stretch' }]}>
-            <View style={{ flex: 1, maxWidth: isPhone ? undefined : 260 }}>
-              <Field label="Overtime rate (₹ per hour)" value={otRateText} onChangeText={setOtRateText} keyboardType="number-pad" error={otRateError} hint="Configurable · pending business rules" />
-            </View>
-            <Text style={[styles.sub, { flex: 1, marginTop: isPhone ? 0 : 24 }]}>
-              Overtime and commission are estimates until the policies are confirmed. Base salary, trip allowance and deductions come from staff records. Marking someone paid records the amount shown, gives it a reference and posts it to Finance. No money moves.
+            <Text style={[styles.sub, { flex: 1 }]}>
+              Base salary, allowance, deductions and each person's overtime rate are set on their staff record (Staff directory → Edit). People without their own rate use the default rate in Attendance rules below. "Mark paid" records the month once, with a reference, and posts it to Billing as Salary. Pay the person by bank or cash as usual; KeyGo does not move the money.
             </Text>
           </View>
         </Card>
@@ -254,6 +275,7 @@ export default function PayrollTab() {
         onConfirm={confirmPay}
         onCancel={() => setPaying(null)}
       />
+      <AttendanceRulesSection />
     </View>
   );
 }

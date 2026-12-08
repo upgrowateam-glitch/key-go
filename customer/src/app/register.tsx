@@ -13,7 +13,7 @@ import { register } from '../services/auth';
 export default function RegisterScreen() {
   const router = useRouter();
   const { showToast } = useApp();
-  const [form, setForm] = useState({ firstName: '', lastName: '', phone: '', email: '', dob: '', password: '' });
+  const [form, setForm] = useState({ firstName: '', lastName: '', phone: '', email: '', dob: '', password: '', referralCode: '' });
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,7 +34,7 @@ export default function RegisterScreen() {
     if (Object.values(errors).some(Boolean)) return;
     setBusy(true);
     try {
-      await register(form);
+      await register({ ...form, referralCode: form.referralCode.trim().toUpperCase() || undefined });
       showToast('Account created. Upload your documents from Profile before pickup.');
       router.replace('/(tabs)' as any);
     } catch (e) {
@@ -115,6 +115,12 @@ export default function RegisterScreen() {
           icon={<Lock size={18} color={GLASS.soft} />}
           required
           error={tried ? errors.password : undefined}
+        />
+        <GlassField
+          label="Referral code (optional)"
+          value={form.referralCode}
+          onChangeText={set('referralCode')}
+          placeholder="A friend's code, e.g. KG1001"
         />
         {error ? <Text style={{ color: GLASS.error, fontSize: 13, marginBottom: 10, fontWeight: '600' }}>{error}</Text> : null}
         <Button label={busy ? 'Creating account…' : 'Create account'} variant="highlight" fullWidth size="lg" disabled={busy} onPress={submit} />

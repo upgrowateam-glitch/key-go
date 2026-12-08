@@ -122,6 +122,8 @@ const COLLECTION_AREA: Record<string, Area> = {
   agreements: 'agreements',
   inspections: 'inspections',
   staffPunches: 'people',
+  staffAttendance: 'people',
+  commissionPayouts: 'finance',
   drivers: 'people',
   driverPayEntries: 'people',
   driverSalaries: 'people',

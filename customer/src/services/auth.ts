@@ -86,6 +86,8 @@ export interface RegistrationInput {
   email: string;
   dob: string;
   password: string;
+  /** A friend's code (e.g. KG1001) or a partner code, if someone referred you. */
+  referralCode?: string;
 }
 
 export async function register(input: RegistrationInput) {

@@ -1,6 +1,6 @@
 import { useRouter } from '@/shims/expo-router';
 import { CheckCircle2, Download, IndianRupee, Pencil, Percent, Plus, Settings2, Tag, Trash2, Users } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import {
     Avatar,
@@ -25,13 +25,12 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR, formatINRCompact } from '../../lib/format';
-import { addLedgerEntry } from '../../services/finance';
+import { api } from '../../lib/api';
 import {
     BASIS_LABELS,
     calculateCommission,
     commissionRulesStore,
     EARN_LABELS,
-    eligibleRentalAmount,
     vehicleRatesStore,
     type CommissionBasis,
     type CommissionEarnTrigger,
@@ -58,6 +57,33 @@ function parsePercent(raw: string): { value?: number; error?: string } {
 
 const calculate = calculateCommission;
 
+/** One booking with a code, as the server works it out (agreed amount × percentage, earned once closed and paid). */
+export interface CommissionRow {
+  bookingId: string;
+  code: string;
+  kind: 'customer' | 'partner';
+  ownerName: string;
+  ownerCustomerId?: string;
+  source: 'booking' | 'sign-up';
+  customerName: string;
+  vehicleName: string;
+  status: string;
+  base: number;
+  percent: number;
+  note: string;
+  commission: number;
+  state: 'Paid' | 'Earned' | 'Waiting for rent' | 'Not closed yet' | 'Cancelled' | 'No commission';
+  paidRef?: string;
+}
+const STATE_TONE: Record<CommissionRow['state'], 'success' | 'warning' | 'info' | 'neutral' | 'danger'> = {
+  Paid: 'success',
+  Earned: 'warning',
+  'Waiting for rent': 'info',
+  'Not closed yet': 'neutral',
+  Cancelled: 'neutral',
+  'No commission': 'neutral',
+};
+
 export default function CustomerCommissionTab() {
   return (
     <WithStore store={commissionRulesStore}>
@@ -71,19 +97,23 @@ function CustomerCommissionInner({ rules, setRules }: { rules: CommissionRuleCon
   const { cols } = useResponsive();
   const [filter, setFilter] = useState<StatusFilter>('All');
   const [createOpen, setCreateOpen] = useState(false);
+  const [serverRows, setServerRows] = useState<CommissionRow[]>([]);
+  const [payFor, setPayFor] = useState<{ code: string; ownerName: string; amount: number } | null>(null);
+  const reloadRows = useCallback(() => {
+    api<{ rows: CommissionRow[] }>('/admin/commission')
+      .then((r) => setServerRows(r.rows))
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    reloadRows();
+  }, [reloadRows, bookings, commissions, rules]);
+  const unpaidOf = (code: string) => serverRows.filter((r) => r.code === code.toUpperCase() && r.state === 'Earned').reduce((s, r) => s + r.commission, 0);
 
+  // Figures for a code come from the server's commission list (bookings that carry the code)
   const metricsFor = (c: CustomerCodeCommission) => {
-    const codeCustIds = new Set(customers.filter((cu) => cu.customerCode === c.code).map((cu) => cu.id));
-    const matched = bookings.filter((b) => {
-      if (!b.customerId || !codeCustIds.has(b.customerId)) return false;
-      if (rules.earnOn === 'completed' ? b.status !== 'Completed' : b.status === 'Cancelled' || b.status === 'Quoted' || b.status === 'Pending') return false;
-      if (c.vehicleIds.length > 0 && !c.vehicleIds.includes(b.vehicleId)) return false;
-      return true;
-    });
-    const liveRevenue = matched.reduce((s, b) => s + eligibleRentalAmount(b, rules.basis), 0);
-    const revenue = matched.length > 0 ? liveRevenue : c.totalRevenueGenerated;
-    const count = matched.length > 0 ? matched.length : c.totalBookings;
-    return { count, revenue, commission: calculate(revenue, c.commissionPercent), isLive: matched.length > 0 };
+    const mine = serverRows.filter((r) => r.code === c.code.toUpperCase() && r.state !== 'Cancelled');
+    const counted = mine.filter((r) => r.state === 'Earned' || r.state === 'Paid');
+    return { count: mine.length, revenue: counted.reduce((s, r) => s + r.base, 0), commission: counted.reduce((s, r) => s + r.commission, 0), isLive: true, unpaid: unpaidOf(c.code), pending: mine.filter((r) => r.state === 'Not closed yet' || r.state === 'Waiting for rent').length };
   };
 
   const filtered = useMemo(() => commissions.filter((c) => (filter === 'All' ? true : filter === 'Active' ? c.active : !c.active)), [commissions, filter]);
@@ -175,14 +205,21 @@ function CustomerCommissionInner({ rules, setRules }: { rules: CommissionRuleCon
           <Grid cols={cols(1, 1, 2)} gap={16}>
             {rows.map((c) => {
               const m = metricsFor(c);
-              return <CommissionCard key={c.code} c={c} metrics={m} rules={rules} today={today} />;
+              return <CommissionCard key={c.code} c={c} metrics={m} rules={rules} today={today} onPay={() => setPayFor({ code: c.code.toUpperCase(), ownerName: c.ownerName, amount: m.unpaid })} />;
             })}
           </Grid>
         )}
         <Pager controls={list} />
       </Section>
 
+      <CommissionByBooking rows={serverRows} onPay={(code, ownerName, amount) => setPayFor({ code, ownerName, amount })} />
+
       <WithStore store={vehicleRatesStore}>{(rates, setRates) => <VehicleRatesSection rates={rates} setRates={setRates} rules={rules} />}</WithStore>
+
+      <PayoutSheet target={payFor} onClose={() => setPayFor(null)} onPaid={() => {
+        setPayFor(null);
+        reloadRows();
+      }} />
 
       <CreateCodeSheet visible={createOpen} defaultPct={rules.defaultPercent} onClose={() => setCreateOpen(false)} />
     </View>
@@ -274,11 +311,13 @@ function CommissionCard({
   metrics,
   rules,
   today,
+  onPay,
 }: {
   c: CustomerCodeCommission;
-  metrics: { count: number; revenue: number; commission: number; isLive: boolean };
+  metrics: { count: number; revenue: number; commission: number; isLive: boolean; unpaid: number; pending: number };
   rules: CommissionRuleConfig;
   today: string;
+  onPay: () => void;
 }) {
   const { vehicles, customers, updateCommission, showToast } = useApp();
   const colors = useThemeColors();
@@ -286,7 +325,6 @@ function CommissionCard({
   const router = useRouter();
   const [draft, setDraft] = useState(String(c.commissionPercent));
   const [confirmOff, setConfirmOff] = useState(false);
-  const [paying, setPaying] = useState(false);
 
   const parsed = parsePercent(draft);
   const dirty = parsed.value !== undefined && parsed.value !== c.commissionPercent;
@@ -301,20 +339,6 @@ function CommissionCard({
     showToast(`${c.code} set to ${parsed.value}%`);
   };
 
-  const recordPayout = () => {
-    setPaying(false);
-    if (calculated <= 0) return;
-    void addLedgerEntry({
-      date: today,
-      category: 'Commission',
-      direction: 'out',
-      amount: calculated,
-      reference: `${c.code} · ${c.ownerName} (${pct}% on ${BASIS_LABELS[rules.basis]})`,
-    }).then(
-      () => showToast(`${formatINR(calculated)} commission recorded in Billing`),
-      (e: Error) => showToast(e.message)
-    );
-  };
 
   const setActive = (next: boolean) => {
     updateCommission(c.code, { active: next });
@@ -345,9 +369,9 @@ function CommissionCard({
       </View>
 
       <View style={styles.statsRow}>
-        <MiniStat label="Eligible bookings" value={String(metrics.count)} hint={metrics.isLive ? 'From matching rentals' : 'Baseline count'} />
+        <MiniStat label="Bookings with this code" value={String(metrics.count)} hint={metrics.pending ? `${metrics.pending} not closed or not paid yet` : 'All counted'} />
         <MiniStat label="Eligible rental" value={formatINR(metrics.revenue)} hint={rules.basis === 'net' ? 'Before GST' : rules.basis === 'discounted_net' ? 'After discount' : 'Incl. GST'} />
-        <MiniStat label={`Commission at ${pct}%`} value={formatINR(calculated)} hint={`${pct}% of eligible`} strong />
+        <MiniStat label="Commission earned" value={formatINR(metrics.commission)} hint={metrics.unpaid ? `${formatINR(metrics.unpaid)} to pay` : 'Nothing to pay'} strong />
       </View>
 
       <View style={styles.pctRow}>
@@ -364,7 +388,7 @@ function CommissionCard({
         <View style={{ paddingTop: 22, flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           <Button label="Save" size="sm" disabled={!dirty} onPress={save} />
           {dirty || parsed.error ? <Button label="Undo" size="sm" variant="ghost" onPress={() => setDraft(String(c.commissionPercent))} /> : null}
-          {calculated > 0 ? <Button label="Record payout" size="sm" variant="outline" onPress={() => setPaying(true)} /> : null}
+          {metrics.unpaid > 0 ? <Button label={`Pay ${formatINR(metrics.unpaid)}`} size="sm" variant="outline" onPress={onPay} /> : null}
         </View>
       </View>
 
@@ -393,6 +417,8 @@ function CommissionCard({
           ))}
         </View>
       )}
+
+      <Text style={[styles.meta, { marginTop: 6 }]}>Preview at {pct}%: {formatINR(calculated)} on {formatINR(metrics.revenue)}</Text>
 
       <Text style={styles.subhead}>Customers using this code</Text>
       {codeCustomers.length === 0 ? (
@@ -427,14 +453,7 @@ function CommissionCard({
           setConfirmOff(false);
         }}
       />
-      <ConfirmDialog
-        visible={paying}
-        title={`Record commission payout for ${c.code}?`}
-        message={`Posts ${formatINR(calculated)} (${pct}% of ${formatINR(metrics.revenue)}) as a Commission expense in Billing for ${c.ownerName}.`}
-        confirmLabel="Record payout"
-        onCancel={() => setPaying(false)}
-        onConfirm={recordPayout}
-      />
+
     </Card>
   );
 }
@@ -832,3 +851,84 @@ const makeStyles = (colors: ThemeColors) =>
       fontWeight: '700',
     },
   });
+
+/** Every booking that carries a customer or partner code, with its commission and where it stands. */
+function CommissionByBooking({ rows, onPay }: { rows: CommissionRow[]; onPay: (code: string, ownerName: string, amount: number) => void }) {
+  const styles = useThemedStyles(makeStyles);
+  const owed = new Map<string, { ownerName: string; amount: number }>();
+  for (const r of rows.filter((x) => x.state === 'Earned')) {
+    const cur = owed.get(r.code) ?? { ownerName: r.ownerName, amount: 0 };
+    cur.amount += r.commission;
+    owed.set(r.code, cur);
+  }
+  const columns: Column<CommissionRow>[] = [
+    { key: 'booking', label: 'Booking', minWidth: 120, value: (r) => r.bookingId },
+    { key: 'code', label: 'Code', minWidth: 140, render: (r) => <View><Text style={styles.vehicleName}>{r.code}</Text><Text style={styles.meta}>{r.ownerName}{r.kind === 'partner' ? ' · partner' : ''}</Text></View> },
+    { key: 'customer', label: 'Customer', minWidth: 140, render: (r) => <View><Text style={styles.vehicleName}>{r.customerName}</Text><Text style={styles.meta}>{r.source === 'sign-up' ? 'Referred at sign-up' : 'Code on booking'}</Text></View> },
+    { key: 'base', label: 'Amount', minWidth: 100, align: 'right', value: (r) => formatINR(r.base) },
+    { key: 'pct', label: '%', minWidth: 60, align: 'right', value: (r) => `${r.percent}%` },
+    { key: 'commission', label: 'Commission', minWidth: 110, align: 'right', value: (r) => formatINR(r.commission) },
+    { key: 'state', label: 'Status', minWidth: 140, render: (r) => <View style={{ gap: 2 }}><Badge label={r.state} tone={STATE_TONE[r.state]} />{r.paidRef ? <Text style={styles.meta}>{r.paidRef}</Text> : null}</View> },
+  ];
+  return (
+    <Section title="Commission by booking" subtitle="Customer codes (KG1001…) and partner codes. Earned once the rental is closed and its rent received.">
+      {owed.size ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+          {[...owed.entries()].map(([code, o]) => (
+            <Button key={code} label={`Pay ${code} · ${formatINR(o.amount)}`} size="sm" variant="outline" onPress={() => onPay(code, o.ownerName, o.amount)} />
+          ))}
+        </View>
+      ) : null}
+      <DataTable columns={columns} rows={rows} rowKey={(r) => r.bookingId} empty={<EmptyState compact title="No bookings with a code yet" message="When a customer signs up or books with a code, the booking appears here." />} />
+    </Section>
+  );
+}
+
+/** Pays a code's earned commission through the server (recorded once in Billing). */
+function PayoutSheet({ target, onClose, onPaid }: { target: { code: string; ownerName: string; amount: number } | null; onClose: () => void; onPaid: () => void }) {
+  const { showToast } = useApp();
+  const [method, setMethod] = useState<'UPI' | 'Bank transfer' | 'Cash'>('UPI');
+  const [reference, setReference] = useState('');
+  const [saving, setSaving] = useState(false);
+  const pay = async () => {
+    if (!target || saving) return;
+    if (reference.trim().length < 4) {
+      showToast('Enter the payment reference');
+      return;
+    }
+    setSaving(true);
+    try {
+      const r = await api<{ amount: number; bookings: number }>(`/admin/commission/${encodeURIComponent(target.code)}/pay`, { method: 'POST', body: { method, reference: reference.trim() } });
+      showToast(`${formatINR(r.amount)} commission paid to ${target.ownerName} (${r.bookings} booking(s)) · posted to Billing`);
+      setReference('');
+      onPaid();
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <FormSheet
+      visible={!!target}
+      title={target ? `Pay commission · ${target.code}` : ''}
+      onClose={onClose}
+      onSubmit={() => void pay()}
+      footer={
+        <>
+          <Button label="Cancel" variant="ghost" onPress={onClose} />
+          <Button label={saving ? 'Saving…' : `Record payment${target ? ` of ${formatINR(target.amount)}` : ''}`} disabled={saving} onPress={() => void pay()} />
+        </>
+      }>
+      {target ? (
+        <>
+          <Text style={{ fontSize: 13, marginBottom: 12 }}>
+            {formatINR(target.amount)} earned and unpaid for {target.ownerName}. Pay them by UPI, bank or cash as usual, then record it here. It is posted once to Billing as Commission.
+          </Text>
+          <SegmentedControl options={['UPI', 'Bank transfer', 'Cash'] as const} value={method} onChange={setMethod} />
+          <Field label="Payment reference" required value={reference} onChangeText={setReference} placeholder="UPI / bank reference or cash receipt no." style={{ marginTop: 12 }} />
+        </>
+      ) : null}
+    </FormSheet>
+  );
+}

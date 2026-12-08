@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Clock, Download, LogIn, LogOut, Phone, RotateCcw, Timer, UserCheck } from 'lucide-react-native';
-import { Avatar, Button, Card, ChipGroup, ConfirmDialog, DataTable, Divider, EmptyState, Grid, KeyValueGrid, Section, SegmentedControl, StatTile, StatusBadge, type Column } from '../../components/kit';
+import { Avatar, Button, Card, ChipGroup, ConfirmDialog, DataTable, Divider, EmptyState, Field, FormSheet, Grid, KeyValueGrid, Section, SegmentedControl, StatTile, StatusBadge, type Column } from '../../components/kit';
+import { api } from '../../lib/api';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -51,6 +52,27 @@ function markColors(colors: ThemeColors, m: AttendanceMark) {
   }
 }
 
+/** One day of one person, as the server records it (punch times from the server's clock). */
+interface ServerDay {
+  staffId: string;
+  staffName: string;
+  date: string;
+  inLabel?: string;
+  outLabel?: string;
+  hours?: number;
+  overtime?: number;
+  mark?: AttendanceMark;
+  late?: boolean;
+  lateMinutes?: number;
+  earlyLeave?: boolean;
+  corrected?: boolean;
+  history?: { reason: string; by: string }[];
+}
+interface MonthAttendance {
+  rows: { staffId: string; late: number; earlyLeave: number; days: ServerDay[] }[];
+  rules: { lateGraceMinutes: number; halfDayHours: number };
+}
+
 function summarise(s: StaffPunch) {
   const count = (m: AttendanceMark) => s.attendance.filter((x) => x === m).length;
   return { P: count('P'), A: count('A'), L: count('L'), H: count('H'), W: count('W') };
@@ -63,6 +85,23 @@ export default function AttendanceTab() {
   const { staffPunches, toggleDutyPunch, markStaffAttendance, today, showToast } = useApp();
   const cal = useMemo(() => monthGeometry(today), [today]);
   const res = useResource(fetchDutyRecords);
+  // The month as the server keeps it: one record per person per day
+  const [month, setMonth] = useState<MonthAttendance | null>(null);
+  const [marking, setMarking] = useState<{ staff: StaffPunch; day: number; mark: AttendanceMark } | null>(null);
+  const [reason, setReason] = useState('');
+  const version = staffPunches.map((s) => `${s.id}${s.status}${s.hoursThisMonth}${s.attendance.join('')}`).join('|');
+  useEffect(() => {
+    let live = true;
+    api<MonthAttendance>(`/admin/staff/attendance?month=${today.slice(0, 7)}`)
+      .then((m) => {
+        if (live) setMonth(m);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [version, today]);
+  const lateOf = (id: string) => month?.rows.find((r) => r.staffId === id)?.late ?? 0;
   const [calendarStaff, setCalendarStaff] = useState<string>(staffPunches[0]?.id ?? '');
   const [punching, setPunching] = useState<StaffPunch | null>(null);
   const [query, setQuery] = useState('');
@@ -73,31 +112,40 @@ export default function AttendanceTab() {
   const kpis = useMemo(
     () => ({
       punchedIn: staffPunches.filter((s) => s.status === 'Punched In').length,
-      hours: staffPunches.reduce((s, x) => s + x.hoursThisMonth, 0),
+      hours: Math.round(staffPunches.reduce((s, x) => s + x.hoursThisMonth, 0) * 10) / 10,
+      late: (month?.rows ?? []).reduce((s, r) => s + r.late, 0),
       overtime: staffPunches.reduce((s, x) => s + x.overtimeHours, 0),
     }),
-    [staffPunches]
+    [staffPunches, month]
   );
 
   // Today's row comes from the live punch state; history comes from the duty log.
   const duty = useMemo<DutyRecord[]>(() => {
-    const live: DutyRecord[] = staffPunches.map((s) => ({
-      id: `live-${s.id}`,
-      personId: s.id,
-      personName: s.staffName,
-      kind: 'Staff',
-      date: today,
-      start: s.punchIn,
-      end: s.status === 'Punched In' ? 'On duty' : (s.punchOut ?? '—'),
-      hours: s.hoursWorked,
-      overtime: 0,
-    }));
+    const live: DutyRecord[] = (month?.rows ?? []).flatMap((r) =>
+      r.days
+        .filter((d) => d.inLabel || d.mark)
+        .map((d) => ({
+          id: `day-${d.staffId}-${d.date}`,
+          personId: d.staffId,
+          personName: d.staffName,
+          kind: 'Staff' as const,
+          date: d.date,
+          start: d.inLabel ?? '—',
+          end: d.inLabel && !d.outLabel ? 'On duty' : (d.outLabel ?? '—'),
+          hours: d.hours ?? 0,
+          overtime: d.overtime ?? 0,
+          note: [d.mark ? MARK_LABEL[d.mark] : '', d.late ? `Late ${d.lateMinutes} min` : '', d.earlyLeave ? 'Left early' : '', d.corrected ? `Corrected: ${d.history?.[d.history.length - 1]?.reason ?? ''}` : '']
+            .filter(Boolean)
+            .join(' · '),
+        }))
+    );
+    const serverDays = new Set(live.map((d) => `${d.personId}|${d.date}`));
     const q = query.trim().toLowerCase();
-    return [...live, ...(res.data ?? [])]
+    return [...live, ...(res.data ?? []).filter((r) => !serverDays.has(`${r.personId}|${r.date}`))]
       .filter((r) => kind === 'All' || r.kind === kind)
       .filter((r) => !q || `${r.personName} ${r.date} ${r.note ?? ''}`.toLowerCase().includes(q))
       .sort((a, b) => b.date.localeCompare(a.date) || a.personName.localeCompare(b.personName));
-  }, [staffPunches, res.data, today, kind, query]);
+  }, [month, res.data, kind, query]);
   const paged = usePaged(duty);
   const filtered = !!query.trim() || kind !== 'All';
 
@@ -112,6 +160,7 @@ export default function AttendanceTab() {
     })),
     { key: 'hours', label: `Hours (${cal.shortLabel.slice(0, 3)})`, minWidth: 100, align: 'right', value: (s) => `${s.hoursThisMonth} h` },
     { key: 'ot', label: 'Overtime', minWidth: 90, align: 'right', value: (s) => `${s.overtimeHours} h` },
+    { key: 'late', label: 'Late days', minWidth: 90, align: 'right', value: (s) => String(lateOf(s.id)) },
   ];
 
   const dutyColumns: Column<DutyRecord>[] = [
@@ -126,24 +175,34 @@ export default function AttendanceTab() {
   ];
 
   const applyPunch = () => {
-    if (punching) {
-      toggleDutyPunch(punching.id);
-      setTimeout(() => void res.reload(), 300);
-    }
+    if (punching) void toggleDutyPunch(punching.id);
     setPunching(null);
+  };
+  const saveMark = async () => {
+    if (!marking) return;
+    if (reason.trim().length < 3) {
+      showToast('Give a reason for the change');
+      return;
+    }
+    if (await markStaffAttendance(marking.staff.id, marking.day, marking.mark, reason.trim())) {
+      showToast(`${marking.staff.staffName} · day ${marking.day} marked ${MARK_LABEL[marking.mark]}`);
+      setMarking(null);
+      setReason('');
+    }
   };
 
   const nextMark = (cur?: AttendanceMark): AttendanceMark => MARKS[(MARKS.indexOf(cur ?? 'W') + 1) % MARKS.length];
 
   return (
     <View>
-      <Grid cols={cols(2, 3, 3)} style={{ marginTop: 8 }}>
+      <Grid cols={cols(2, 2, 4)} style={{ marginTop: 8 }}>
         <StatTile label="On duty now" value={kpis.punchedIn} hint={`of ${staffPunches.length} staff`} tone="success" icon={(c) => <UserCheck size={16} color={c} />} />
         <StatTile label="Hours this month" value={`${kpis.hours} h`} hint={cal.label} tone="info" icon={(c) => <Timer size={16} color={c} />} />
-        <StatTile label="Overtime" value={`${kpis.overtime} h`} hint={`${cal.label} (>8h shifts)`} tone="warning" icon={(c) => <Clock size={16} color={c} />} />
+        <StatTile label="Overtime" value={`${kpis.overtime} h`} hint="Beyond each person's own shift" tone="warning" icon={(c) => <Clock size={16} color={c} />} />
+        <StatTile label="Late arrivals" value={kpis.late} hint={`After shift start + ${month?.rules.lateGraceMinutes ?? 10} min`} tone={kpis.late ? 'danger' : 'success'} icon={(c) => <Timer size={16} color={c} />} />
       </Grid>
 
-      <Section title="Team on shift" subtitle="Punching out calculates worked hours automatically and records the duty log">
+      <Section title="Team on shift" subtitle="Punch times are taken from KeyGo's server clock (India time); hours, overtime and late arrival are worked out from each person's shift">
         {staffPunches.length === 0 ? (
           <Card>
             <EmptyState title="No staff yet" message="Staff profiles will appear here." />
@@ -157,7 +216,7 @@ export default function AttendanceTab() {
         )}
       </Section>
 
-      <Section title={`Attendance · ${cal.label}`} subtitle="Tap any past or today tile to cycle P / A / L / H / W">
+      <Section title={`Attendance · ${cal.label}`} subtitle="Tap a day to mark or correct it (present, absent, leave, half day, weekly off) with a reason">
         <View style={{ marginBottom: 12 }}>
           <ChipGroup
             options={staffPunches.map((s) => s.id)}
@@ -174,9 +233,8 @@ export default function AttendanceTab() {
                 staff={current}
                 cal={cal}
                 onCycleDay={(day, curMark) => {
-                  const m = nextMark(curMark);
-                  markStaffAttendance(current.id, day, m);
-                  showToast(`${current.staffName} · day ${day} marked ${MARK_LABEL[m]}`);
+                  setReason('');
+                  setMarking({ staff: current, day, mark: nextMark(curMark) });
                 }}
               />
               <View style={styles.legend}>
@@ -279,6 +337,26 @@ export default function AttendanceTab() {
           </View>
         )}
       </Section>
+
+      <FormSheet
+        visible={!!marking}
+        title={marking ? `${marking.staff.staffName} · day ${marking.day}` : ''}
+        onClose={() => setMarking(null)}
+        onSubmit={() => void saveMark()}
+        footer={
+          <>
+            <Button label="Cancel" variant="ghost" onPress={() => setMarking(null)} />
+            <Button label="Save" onPress={() => void saveMark()} />
+          </>
+        }>
+        {marking ? (
+          <>
+            <ChipGroup options={MARKS} value={marking.mark} onChange={(mark) => setMarking({ ...marking, mark })} labels={MARK_LABEL} />
+            <Field label="Reason" required value={reason} onChangeText={setReason} placeholder="e.g. Sick leave, forgot to punch, weekly off" style={{ marginTop: 14 }} />
+            <Text style={styles.sub}>The change and the reason are kept with the day.</Text>
+          </>
+        ) : null}
+      </FormSheet>
 
       <ConfirmDialog
         visible={!!punching}

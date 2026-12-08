@@ -503,6 +503,8 @@ export interface StaffPunch {
   tripAllowance: number;
   deductions: number;
   netPayable: number;
+  /** Overtime pay per hour for this person (empty = the default in Attendance rules). */
+  otRatePerHour?: number;
   status: 'Punched In' | 'Punched Out';
   /** Attendance for the current month, day 1 first. */
   attendance: AttendanceMark[];

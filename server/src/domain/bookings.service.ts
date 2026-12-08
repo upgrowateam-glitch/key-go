@@ -8,6 +8,7 @@ import { computeQuote, type Term } from './pricing';
 import { pricingRules, SETTING_PRICING, type PricingRules } from './catalog';
 import { codeNumber, normaliseRegistration, vehicleCode } from './vehicle-rules';
 import { bookingFromApi, bookingToApi, currentRate, ratesToApi, vehicleFromApi, vehicleToApi, type Json } from './mappers';
+import { CommissionService } from './commission.service';
 import { bookingIdPrefix, bookingRules, nextBookingId, quoteValidUntil, reminderDueAt, SETTING_BOOKING_RULES, wallNow, type BookingRules } from './booking-rules';
 
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
@@ -25,6 +26,8 @@ const SERVER_DETAILS = [
   'odometerUpdate',
   'gpsStartKm',
   'overdueAlert',
+  'referral',
+  'commissionPaid',
 ] as const;
 /** Lock that makes the day's booking numbers be given out one at a time. */
 const BOOKING_ID_LOCK = 51_302_611;
@@ -51,6 +54,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly commission?: CommissionService,
   ) {}
 
   /** Give older cars a fleet code, then keep statuses right as days pass (a booking's pickup day arriving). */
@@ -136,7 +140,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (!vehicle) throw new NotFoundException('Vehicle not found.');
     if (vehicle.status === 'SOLD' || vehicle.status === 'MAINTENANCE') throw new BadRequestException('This car is not available for booking.');
     await this.checkBookingPolicies({ customerId: data.customerId, pickupAt: data.pickupAt as Date, purpose: String(data.purpose), byCustomer: !!opts.byCustomer });
-    const details = { ...obj(data.details), quoteValidUntil: quoteValidUntil(now, rules).toISOString() };
+    // A customer or partner code: typed for this booking, or the one the customer signed up with
+    const referral = this.commission ? await this.commission.forNewBooking(body.referralCode, data.customerId) : {};
+    const details: Json = { ...obj(data.details), ...referral, quoteValidUntil: quoteValidUntil(now, rules).toISOString() };
+    delete details.referralCode;
     const prefix = bookingIdPrefix(now);
     const saved = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(${BOOKING_ID_LOCK}::bigint)::text AS locked`;

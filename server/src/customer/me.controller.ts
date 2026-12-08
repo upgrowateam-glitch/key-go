@@ -31,6 +31,8 @@ class CreateBookingDto {
   @IsString() @MaxLength(12) returnTime: string;
   @IsIn(['Daily', 'Weekly', 'Monthly']) term: Term;
   @IsIn(['Personal', 'Business', 'Outstation', 'Vacation']) purpose: string;
+  /** A friend's or partner code for this booking (checked by the server). */
+  @IsOptional() @IsString() @MaxLength(30) referralCode?: string;
 }
 
 class ExtendDto {
@@ -187,6 +189,7 @@ export class MeController {
       term: body.term,
       purpose: body.purpose,
       classification: 'Online',
+      referralCode: body.referralCode,
       baseRatePerDay: q.ratePerDay,
       subtotal: q.subtotal,
       discount: q.manualDiscount + q.termDiscount,

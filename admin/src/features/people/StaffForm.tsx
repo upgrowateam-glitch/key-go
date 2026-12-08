@@ -25,6 +25,8 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
     shift: staff?.shift ?? '09:00 – 18:00',
     baseSalary: staff ? String(staff.baseSalary) : '',
     tripAllowance: staff ? String(staff.tripAllowance) : '0',
+    deductions: staff ? String(staff.deductions ?? 0) : '0',
+    otRate: staff?.otRatePerHour !== undefined && staff?.otRatePerHour !== null ? String(staff.otRatePerHour) : '',
     employeeCode: profile?.employeeCode ?? '',
     email: profile?.email ?? '',
     branch: profile?.branch ?? '',
@@ -42,6 +44,8 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
     phone: f.phone.trim() && !PHONE.test(f.phone.trim()) ? 'Enter a valid phone number' : undefined,
     baseSalary: f.baseSalary.trim() && !/^\d{1,7}$/.test(f.baseSalary.trim()) ? 'Whole rupees' : undefined,
     tripAllowance: f.tripAllowance.trim() && !/^\d{1,7}$/.test(f.tripAllowance.trim()) ? 'Whole rupees' : undefined,
+    deductions: f.deductions.trim() && !/^\d{1,7}$/.test(f.deductions.trim()) ? 'Whole rupees' : undefined,
+    otRate: f.otRate.trim() && !/^\d{1,6}$/.test(f.otRate.trim()) ? 'Whole rupees per hour' : undefined,
     joinedOn: !ISO.test(f.joinedOn) ? 'Use YYYY-MM-DD' : undefined,
     email: f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()) ? 'Enter a valid email' : undefined,
     shift: f.shift.trim() ? shiftProblem(f.shift) : undefined,
@@ -61,7 +65,10 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
       shift: f.shift.trim() || '09:00 – 18:00',
       baseSalary: salary,
       tripAllowance: allowance,
-      netPayable: salary + allowance - (staff?.deductions ?? 0),
+      deductions: Number(f.deductions || 0),
+      // Empty = use the default overtime rate in Payroll → Attendance rules
+      otRatePerHour: f.otRate.trim() ? Number(f.otRate) : undefined,
+      netPayable: salary + allowance - Number(f.deductions || 0),
     };
     if (staff) updateStaff(staff.id, punch);
     else
@@ -77,8 +84,9 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
         overtimeHours: 0,
         baseSalary: salary,
         tripAllowance: allowance,
-        deductions: 0,
-        netPayable: salary + allowance,
+        deductions: punch.deductions,
+        otRatePerHour: punch.otRatePerHour,
+        netPayable: punch.netPayable,
         status: 'Punched Out',
         attendance: [],
       });
@@ -140,6 +148,10 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
       <FormRow>
         <Field label="Monthly salary (₹)" value={f.baseSalary} onChangeText={set('baseSalary')} keyboardType="number-pad" placeholder="0" error={err('baseSalary')} />
         <Field label="Trip allowance (₹)" value={f.tripAllowance} onChangeText={set('tripAllowance')} keyboardType="number-pad" error={err('tripAllowance')} />
+      </FormRow>
+      <FormRow>
+        <Field label="Monthly deductions (₹)" value={f.deductions} onChangeText={set('deductions')} keyboardType="number-pad" error={err('deductions')} hint="PF, advances and the like" />
+        <Field label="Overtime rate (₹ per hour)" value={f.otRate} onChangeText={set('otRate')} keyboardType="number-pad" placeholder="Default" hint="Empty = the default in Payroll → Attendance rules" error={err('otRate')} />
       </FormRow>
       <Text style={{ color: colors.txt, fontSize: 12, fontWeight: '700', marginBottom: 6 }}>Employment</Text>
       <ChipGroup options={EMPLOYMENT} value={f.employment} onChange={(v) => setF((p) => ({ ...p, employment: v }))} />

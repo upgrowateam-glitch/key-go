@@ -53,6 +53,8 @@ export function CreateBookingTab() {
   const [purpose, setPurpose] = useState<RentalPurpose>('Personal');
   const [classOverride, setClassOverride] = useState<BookingClassification | null>(null);
   const [discount, setDiscount] = useState('0');
+  const [code, setCode] = useState('');
+  const [codeInfo, setCodeInfo] = useState<{ ok: boolean; text: string } | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Booking | null>(null);
@@ -117,6 +119,30 @@ export function CreateBookingTab() {
     returnDate: !validDate(returnDate) ? 'Pick a date' : datesValid && days < 1 ? 'Return must be after pickup' : undefined,
     discount: /[^\d.\s]/.test(discount) ? 'Enter an amount in ₹' : undefined,
   };
+  // A customer or partner code: checked as staff type it (the server checks it again when saving)
+  useEffect(() => {
+    const c = code.trim().toUpperCase();
+    if (c.length < 3) {
+      setCodeInfo(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => {
+      api<{ code: string; kind?: string; ownerName?: string; active?: boolean; found?: boolean }>(`/admin/codes/${encodeURIComponent(c)}`)
+        .then((r) => {
+          if (!live) return;
+          if (r.found === false) setCodeInfo({ ok: false, text: 'Code not found' });
+          else if (!r.active) setCodeInfo({ ok: false, text: `${r.code} is not active` });
+          else setCodeInfo({ ok: true, text: `${r.kind === 'partner' ? 'Partner' : 'Customer'} code of ${r.ownerName}` });
+        })
+        .catch(() => undefined);
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [code]);
+  if (codeInfo && !codeInfo.ok) errors.code = codeInfo.text;
   const hasErrors = Object.values(errors).some(Boolean);
   const err = (k: string) => (submitted ? errors[k] : undefined);
 
@@ -139,6 +165,7 @@ export function CreateBookingTab() {
         purpose,
         classification,
         discount: discountNum,
+        referralCode: code.trim().toUpperCase() || undefined,
       });
       if (!b) return;
       if (!confirm) {
@@ -374,6 +401,15 @@ export function CreateBookingTab() {
               hint="Applied after the term discount, before GST"
               error={err('discount')}
               style={{ marginTop: 8, marginBottom: 6 }}
+            />
+            <Field
+              label="Customer or partner code"
+              value={code}
+              onChangeText={setCode}
+              placeholder="Optional, e.g. KG1001"
+              hint={codeInfo?.ok ? codeInfo.text : 'For referral commission. If empty, the code the customer signed up with is used.'}
+              error={err('code')}
+              style={{ marginBottom: 6 }}
             />
             <QuoteLine label="Subtotal" value={formatINR(quote.subtotal)} />
             <QuoteLine label={`GST (${Math.round(pricingRules().taxRate * 100)}%)`} value={formatINR(quote.tax)} />

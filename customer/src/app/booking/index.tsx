@@ -125,6 +125,27 @@ export default function BookingFlowScreen() {
   };
 
   const [paying, setPaying] = useState(false);
+  // A friend's or partner code for this booking (optional; KeyGo's server checks it)
+  const [refCode, setRefCode] = useState('');
+  const [refInfo, setRefInfo] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    const c = refCode.trim().toUpperCase();
+    if (c.length < 3) return;
+    let live = true;
+    const t = setTimeout(() => {
+      api<{ valid: boolean; from?: string }>(`/public/codes/${encodeURIComponent(c)}`)
+        .then((r) => {
+          if (live) setRefInfo(r.valid ? { ok: true, text: `Code from ${r.from}` } : { ok: false, text: 'This code was not found' });
+        })
+        .catch(() => undefined);
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [refCode]);
+  // Only show the check for the code as it is now (a short or emptied code shows nothing)
+  const refShown = refCode.trim().length >= 3 ? refInfo : null;
   const next = async () => {
     setTriedNext(true);
     if (step === 0 && !tripValid) return;
@@ -141,6 +162,7 @@ export default function BookingFlowScreen() {
         term,
         purpose: d.purpose,
         classification: 'Online',
+        referralCode: refCode.trim().toUpperCase() || undefined,
       }, () => {
         // The server refused the quote (car taken, too little notice, age…): back to the quote step
         setBooking(null);
@@ -301,6 +323,17 @@ export default function BookingFlowScreen() {
                         <DateField label="Return date" value={d.returnDate} onChange={(t) => set({ returnDate: t })} min={addDaysYmd(textToYmd(d.pickupDate) ?? todayYmd(), 1)} rangeFrom={textToYmd(d.pickupDate)} error={triedNext ? errors.returnDate : undefined} />
                         <Field label="Return time" value={d.returnTime} onChangeText={(t) => set({ returnTime: t })} placeholder="06:00 PM" left={<Clock size={16} color={colors.primaryText} />} />
                       </FormRow>
+                      <Field
+                        label="Referral code (optional)"
+                        value={refCode}
+                        onChangeText={(t) => {
+                          setRefCode(t);
+                          setBooking(null);
+                        }}
+                        placeholder="A friend's code, e.g. KG1001"
+                        hint={refShown?.ok ? refShown.text : undefined}
+                        error={refShown && !refShown.ok ? refShown.text : undefined}
+                      />
                     </Card>
                   </Section>
                   <Section title="Rental plan" subtitle={`${days || 0} day trip · weekly saves 10%, monthly saves 25% (sample rates)`}>
