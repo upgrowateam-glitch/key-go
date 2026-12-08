@@ -40,6 +40,7 @@ Admin (Next.js app) ──┘
 
 3. **Create the tables, the fleet and the first Owner**
 
+
    ```powershell
    npm run prisma:migrate     # applies prisma/migrations
    npm run db:seed            # creates the 7 vehicles and their prices (never overwrites existing ones)

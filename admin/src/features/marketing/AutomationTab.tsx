@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Code, Copy, Eye, EyeOff, Globe, Key, Megaphone, Play, RefreshCw, Save, Webhook, Zap } from 'lucide-react-native';
-import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, Grid, Section, StatTile, ToggleRow } from '../../components/kit';
+import { Code, Copy, Eye, EyeOff, Globe, Key, RefreshCw, Save, Webhook } from 'lucide-react-native';
+import { Button, Card, ConfirmDialog, Divider, Field, Grid, Section, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { daysBetween } from '../../lib/format';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
-import { integrationStore, retentionRulesStore, type RetentionRule, type WebsiteIntegration } from '../../services/marketing';
-import { copyText, ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
+import { integrationStore, type WebsiteIntegration } from '../../services/marketing';
+import { AutomationRulesSection, AutomationStatusSection } from './ServerAutomation';
+import { copyText, WithStore } from '../notifications/listControls';
 
 const MONO = Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' });
 
@@ -24,94 +24,10 @@ const isUrl = (u: string) => /^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u.trim());
 export default function AutomationTab() {
   return (
     <View>
-      <WithStore store={retentionRulesStore}>{(rules, setRules) => <RetentionSection rules={rules} setRules={setRules} />}</WithStore>
+      {/* The server runs these (points, tiers, gift vouchers, referral rewards, follow-ups, win-back) */}
+      <AutomationStatusSection />
+      <AutomationRulesSection />
       <WithStore store={integrationStore}>{(data, save) => <IntegrationSection data={data} persist={save} />}</WithStore>
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------- retention
-
-function RetentionSection({ rules, setRules }: { rules: RetentionRule[]; setRules: (rules: RetentionRule[]) => void }) {
-  const { customers, bookings, sendCustomerCommunication, today, showToast } = useApp();
-  const { cols } = useResponsive();
-  const [pending, setPending] = useState<RetentionRule | null>(null);
-  const list = useListControls(rules, { search: (r) => `${r.name} ${r.description} ${r.channel}` });
-  const enabled = rules.filter((r) => r.enabled).length;
-
-  const triggerRetentionRule = (r: RetentionRule) => {
-    const channel: 'WhatsApp' | 'SMS' = r.channel === 'SMS' ? 'SMS' : 'WhatsApp';
-    const matching = customers.filter((c) => {
-      const own = bookings.filter((b) => b.customerId === c.id && b.status !== 'Cancelled');
-      if (r.id === 'RET-1') {
-        const last = own.map((b) => b.pickupDate).sort().pop();
-        return !last || daysBetween(last, today) > 90;
-      }
-      if (r.id === 'RET-2') return c.loyaltyTier !== 'Bronze';
-      if (r.id === 'RET-4') return own.some((b) => b.status === 'Completed');
-      return own.length >= 1;
-    });
-    const targets = matching.slice(0, 15);
-    targets.forEach((cu) =>
-      sendCustomerCommunication({
-        customerId: cu.id,
-        recipient: cu.phone || cu.name,
-        channel,
-        type: 'booking',
-        title: r.name,
-        message: `Hi ${cu.firstName || cu.name}, ${r.description}`,
-      })
-    );
-    showToast(`"${r.name}" triggered · ${targets.length} customer notifications logged`);
-  };
-
-  return (
-    <View>
-      <Grid cols={cols(2, 3, 3)}>
-        <StatTile label="Retention rules on" value={`${enabled}/${rules.length}`} tone="primary" icon={(c) => <Zap size={16} color={c} />} />
-        <StatTile label="Website widget" value="Not live" hint="Simulated" tone="warning" icon={(c) => <Globe size={16} color={c} />} />
-        <StatTile label="Webhooks" value="0 sent" hint="Simulated" tone="info" icon={(c) => <Webhook size={16} color={c} />} />
-      </Grid>
-      <Section title="Retention automation" subtitle="Campaign rules that bring customers back. Reminder rules are under Notifications." style={{ marginTop: 16 }}>
-        <ListToolbar controls={list} placeholder="Search retention rules" />
-        <Card>
-          {list.total === 0 ? (
-            <EmptyState title="No retention rules" message="Nothing matches this search." icon={(c) => <Megaphone size={22} color={c} />} compact />
-          ) : (
-            list.pageRows.map((r) => (
-              <ToggleRow
-                key={r.id}
-                label={r.name}
-                description={r.description}
-                value={r.enabled}
-                onValueChange={() => setPending(r)}
-                right={
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <Badge label={r.channel} tone="neutral" />
-                    <Button label="Run" size="sm" variant="outline" disabled={!r.enabled} icon={(c) => <Play size={12} color={c} />} onPress={() => triggerRetentionRule(r)} />
-                  </View>
-                }
-              />
-            ))
-          )}
-        </Card>
-        <Pager controls={list} />
-      </Section>
-      <ConfirmDialog
-        visible={!!pending}
-        title={pending?.enabled ? `Turn off "${pending.name}"?` : `Turn on "${pending?.name}"?`}
-        message="Active retention rules can be triggered on demand and log directly to customer notifications & Delivery History."
-        confirmLabel={pending?.enabled ? 'Turn off' : 'Turn on'}
-        danger={pending?.enabled}
-        onCancel={() => setPending(null)}
-        onConfirm={() => {
-          if (pending) {
-            setRules(rules.map((r) => (r.id === pending.id ? { ...r, enabled: !r.enabled } : r)));
-            showToast(`${pending.name} ${pending.enabled ? 'off' : 'on'}`);
-          }
-          setPending(null);
-        }}
-      />
     </View>
   );
 }

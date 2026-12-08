@@ -103,6 +103,11 @@ export class RealtimeInterceptor implements NestInterceptor {
       return;
     }
 
+    if (path.startsWith('/admin/marketing')) {
+      this.realtime.notifyStaff('customers', 'records', 'settings', 'notifications');
+      return;
+    }
+
     if (path.startsWith('/admin/fastag') || path.startsWith('/admin/maintenance')) {
       this.realtime.notifyStaff('records', 'vehicles', 'bookings', 'settings', 'notifications');
       const cid = typeof body?.customerId === 'string' ? body.customerId : undefined;

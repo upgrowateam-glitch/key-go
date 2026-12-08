@@ -1,4 +1,4 @@
-import React, { ReactNode, useState } from 'react';
+import React, { ReactNode, useEffect, useState } from 'react';
 import { AppState, Image, Linking, Platform, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { api } from '../../lib/api';
 import { extensionLabel, extensionSummary } from '../../lib/extensions';
@@ -35,7 +35,7 @@ import { ratesFor } from '../../data/pricing';
 import { changePassword, signOut, signOutEverywhere } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Booking, Customer, InspectionRecord, VerificationStatus } from '../../types';
-import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormScope, FormSheet, KeyValueGrid, ProgressBar, StatusBadge, type Tone } from '../kit';
+import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormScope, FormSheet, KeyValueGrid, ProgressBar, StatusBadge, ToggleRow, type Tone } from '../kit';
 import { additionalCharges, depositState, dueOn, myBookings, paidOn } from './money';
 
 export interface AccountSection {
@@ -913,6 +913,7 @@ function RewardsBody() {
         </View>
         <Text style={styles.onPrimaryText}>{next ? `${done} completed rental${done === 1 ? '' : 's'} · ${next.tier} at ${next.minTrips}` : 'Top tier reached — enjoy your rewards'}</Text>
       </Card>
+      <MyRewards />
       {loyaltyTiers.length ? (
         <List>
           {loyaltyTiers.map((t) => (
@@ -929,6 +930,104 @@ function RewardsBody() {
         </List>
       ) : null}
     </View>
+  );
+}
+
+interface RewardsInfo {
+  points: number;
+  code: string;
+  pointValue: number;
+  maxRedeemPercent: number;
+  referralRewardPoints: number;
+  whatsappOptIn: boolean;
+  vouchers: { code: string; amount: number; title: string; validUntil: string }[];
+  history: { points: number; reason: string; at: string }[];
+}
+
+/** Level 11: points history, gift vouchers, the referral code and the WhatsApp offers choice (all from KeyGo's server). */
+function MyRewards() {
+  const { me, showToast } = useMe();
+  const styles = useThemedStyles(makeStyles);
+  const [info, setInfo] = useState<RewardsInfo | null>(null);
+  const [optIn, setOptIn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<RewardsInfo>('/me/rewards')
+      .then((r) => {
+        if (live) setInfo(r);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [me.loyaltyPoints]);
+  const whatsapp = optIn ?? info?.whatsappOptIn ?? false;
+  const changeOptIn = (v: boolean) => {
+    setOptIn(v);
+    api('/me', { method: 'PATCH', body: { marketingOptIn: v } })
+      .then(() => showToast(v ? 'You will get offers on WhatsApp' : 'No more offers on WhatsApp'))
+      .catch((e: Error) => {
+        setOptIn(!v);
+        showToast(e.message);
+      });
+  };
+  if (!info) return null;
+  return (
+    <>
+      <Card>
+        <Text style={styles.itemTitle}>Your referral code: {info.code || '—'}</Text>
+        <Text style={styles.itemSub}>
+          A friend enters it when signing up. When their first rental is finished and paid, you get {info.referralRewardPoints.toLocaleString('en-IN')} points.
+        </Text>
+        {info.code ? (
+          <View style={{ marginTop: 10, flexDirection: 'row' }}>
+            <Button
+              label="Share my code"
+              size="sm"
+              variant="outline"
+              onPress={() => void Share.share({ message: `Rent a car with KeyGo. Use my code ${info.code} when you sign up.` }).catch(() => undefined)}
+            />
+          </View>
+        ) : null}
+        <Divider />
+        <Text style={styles.itemSub}>
+          Use points when you book: 1 point = {formatINR(info.pointValue)}, up to {info.maxRedeemPercent}% of the rent.
+        </Text>
+      </Card>
+      {info.vouchers.length ? (
+        <List>
+          {info.vouchers.map((v) => (
+            <View key={v.code} style={styles.item}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.itemTitle}>
+                  {formatINR(v.amount)} off · {v.title}
+                </Text>
+                <Text style={styles.itemSub}>
+                  Code {v.code} · use by {formatDate(v.validUntil)}
+                </Text>
+              </View>
+              <Badge label="Gift" tone="success" />
+            </View>
+          ))}
+        </List>
+      ) : null}
+      <Card>
+        <ToggleRow label="Offers on WhatsApp" description="Get offers and gift codes on WhatsApp. Booking messages come either way." value={whatsapp} onValueChange={changeOptIn} />
+      </Card>
+      {info.history.length ? (
+        <List>
+          {info.history.map((h, i) => (
+            <View key={`${h.at}-${i}`} style={styles.item}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.itemTitle}>{h.reason}</Text>
+                <Text style={styles.itemSub}>{formatDate(String(h.at).slice(0, 10))}</Text>
+              </View>
+              <Badge label={`${h.points > 0 ? '+' : ''}${h.points} pts`} tone={h.points > 0 ? 'success' : 'neutral'} />
+            </View>
+          ))}
+        </List>
+      ) : null}
+    </>
   );
 }
 

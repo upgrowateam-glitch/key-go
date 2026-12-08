@@ -25,6 +25,7 @@ import {
   Section,
   SegmentedControl,
   SplitView,
+  ToggleRow,
   Stepper,
   VehiclePhoto,
   VEHICLE_PHOTO_ASPECT,
@@ -146,6 +147,48 @@ export default function BookingFlowScreen() {
   }, [refCode]);
   // Only show the check for the code as it is now (a short or emptied code shows nothing)
   const refShown = refCode.trim().length >= 3 ? refInfo : null;
+
+  // Level 11: an offer or voucher code and loyalty points. The server works out the price; this only previews it.
+  const [offerCode, setOfferCode] = useState('');
+  const [usePoints, setUsePoints] = useState(false);
+  const [rewards, setRewards] = useState<{ points: number; pointValue: number; maxRedeemPercent: number; vouchers: { code: string; amount: number; title: string }[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<{ points: number; pointValue: number; maxRedeemPercent: number; vouchers: { code: string; amount: number; title: string }[] }>('/me/rewards')
+      .then((r) => {
+        if (live) setRewards(r);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  type PriceCheck = { applied: boolean; total?: number; tax?: number; offer?: { code: string; title: string; discount: number }; pointsUsed?: { points: number; value: number } };
+  const [check, setCheck] = useState<{ key: string; result?: PriceCheck; error?: string } | null>(null);
+  const code = offerCode.trim().toUpperCase();
+  const checkKey = `${vehicle.id}|${quote.days}|${term}|${code}|${usePoints}`;
+  useEffect(() => {
+    if (!code && !usePoints) return;
+    if (code && code.length < 3) return;
+    let live = true;
+    const t = setTimeout(() => {
+      api<PriceCheck>('/me/price-check', { method: 'POST', body: { vehicleId: vehicle.id, days: quote.days, term, offerCode: code || undefined, usePoints } })
+        .then((result) => {
+          if (live) setCheck({ key: checkKey, result });
+        })
+        .catch((e: Error) => {
+          if (live) setCheck({ key: checkKey, error: e.message });
+        });
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [checkKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const priced = check && check.key === checkKey && (code || usePoints) ? check : null;
+  const savings = priced?.result?.applied ? priced.result : null;
+  const shownTotal = savings?.total ?? quote.total;
+  const shownTax = savings?.tax ?? quote.tax;
   const next = async () => {
     setTriedNext(true);
     if (step === 0 && !tripValid) return;
@@ -163,6 +206,9 @@ export default function BookingFlowScreen() {
         purpose: d.purpose,
         classification: 'Online',
         referralCode: refCode.trim().toUpperCase() || undefined,
+        // A code the server refused is not sent (the customer sees why above)
+        offerCode: code && !priced?.error ? code : undefined,
+        usePoints: usePoints || undefined,
       }, () => {
         // The server refused the quote (car taken, too little notice, age…): back to the quote step
         setBooking(null);
@@ -219,7 +265,7 @@ export default function BookingFlowScreen() {
             </Text>
             <Divider />
             <Line label="Paid now (deposit)" value={formatINR(quote.deposit)} />
-            <Line label="Rental total" value={formatINR(quote.total)} strong />
+            <Line label="Rental total" value={formatINR(shownTotal)} strong />
             <View style={styles.reminderChip}>
               <Bell size={14} color={colors.warmText} />
               <Text style={styles.reminderText}>Pickup reminder scheduled for {formatDate(addDays(d.pickupDate, -2), false)} (2 days before)</Text>
@@ -255,8 +301,10 @@ export default function BookingFlowScreen() {
       <Divider />
       <Line label={`${formatINR(quote.ratePerDay)} × ${quote.days} day${quote.days > 1 ? 's' : ''}`} value={formatINR(quote.base)} />
       {quote.termDiscount ? <Line label={`${term} discount`} value={`− ${formatINR(quote.termDiscount)}`} /> : null}
-      <Line label="GST (18%)" value={formatINR(quote.tax)} />
-      <Line label="Total" value={formatINR(quote.total)} strong />
+      {savings?.offer ? <Line label={savings.offer.title} value={`− ${formatINR(savings.offer.discount)}`} /> : null}
+      {savings?.pointsUsed ? <Line label={`${savings.pointsUsed.points} points`} value={`− ${formatINR(savings.pointsUsed.value)}`} /> : null}
+      <Line label="GST (18%)" value={formatINR(shownTax)} />
+      <Line label="Total" value={formatINR(shownTotal)} strong />
       <Line label="Refundable deposit" value={formatINR(quote.deposit)} />
     </Card>
   );
@@ -270,7 +318,7 @@ export default function BookingFlowScreen() {
             <ActionBar>
               <View style={{ flex: 1 }}>
                 <Text style={styles.muted}>Total ({quote.days} day{quote.days > 1 ? 's' : ''})</Text>
-                <Text style={styles.footerTotal}>{formatINR(quote.total)}</Text>
+                <Text style={styles.footerTotal}>{formatINR(shownTotal)}</Text>
               </View>
               {!isPhone ? <Button label="Back" variant="ghost" onPress={back} /> : null}
               <Button
@@ -343,6 +391,50 @@ export default function BookingFlowScreen() {
                     }} />
                     {triedNext && errors.term ? <Text style={styles.error}>{errors.term}</Text> : null}
                   </Section>
+                  <Section title="Offers & points" subtitle="Optional — the price is checked by KeyGo">
+                    <Card>
+                      <Field
+                        label="Offer or voucher code"
+                        value={offerCode}
+                        onChangeText={(t) => {
+                          setOfferCode(t);
+                          setBooking(null);
+                        }}
+                        placeholder="e.g. WEEKEND10 or your GIFT- code"
+                        hint={savings?.offer ? `${savings.offer.title}: you save ${formatINR(savings.offer.discount)}` : undefined}
+                        error={code && priced?.error ? priced.error : undefined}
+                      />
+                      {rewards?.vouchers.length ? (
+                        <ChipGroup
+                          scroll
+                          options={rewards.vouchers.map((v) => v.code)}
+                          labels={Object.fromEntries(rewards.vouchers.map((v) => [v.code, `${formatINR(v.amount)} · ${v.title}`]))}
+                          value={code}
+                          onChange={(c) => {
+                            setOfferCode(c);
+                            setBooking(null);
+                          }}
+                        />
+                      ) : null}
+                      {rewards && rewards.points > 0 ? (
+                        <ToggleRow
+                          label={`Use my points (${rewards.points.toLocaleString('en-IN')} available)`}
+                          description={
+                            savings?.pointsUsed
+                              ? `${savings.pointsUsed.points} points take ${formatINR(savings.pointsUsed.value)} off`
+                              : !code && priced?.error
+                                ? priced.error
+                                : `1 point = ${formatINR(rewards.pointValue)} · up to ${rewards.maxRedeemPercent}% of the rent`
+                          }
+                          value={usePoints}
+                          onValueChange={(v) => {
+                            setUsePoints(v);
+                            setBooking(null);
+                          }}
+                        />
+                      ) : null}
+                    </Card>
+                  </Section>
                   <Section title="Purpose of rental">
                     <ChipGroup options={PURPOSES} value={d.purpose} onChange={(p) => set({ purpose: p })} />
                   </Section>
@@ -361,9 +453,11 @@ export default function BookingFlowScreen() {
                     <Line label={`${term} plan discount`} value={quote.termDiscount ? `− ${formatINR(quote.termDiscount)}` : '—'} />
                     <Line label="Zero-liability insurance" value="Included" />
                     <Line label="Doorstep delivery" value="Included" />
-                    <Line label="GST (18%)" value={formatINR(quote.tax)} />
+                    {savings?.offer ? <Line label={savings.offer.title} value={`− ${formatINR(savings.offer.discount)}`} /> : null}
+                    {savings?.pointsUsed ? <Line label={`${savings.pointsUsed.points} loyalty points`} value={`− ${formatINR(savings.pointsUsed.value)}`} /> : null}
+                    <Line label="GST (18%)" value={formatINR(shownTax)} />
                     <Divider />
-                    <Line label="Trip total" value={formatINR(quote.total)} strong />
+                    <Line label="Trip total" value={formatINR(shownTotal)} strong />
                     <View style={styles.depositBox}>
                       <ShieldCheck size={16} color={colors.primaryText} />
                       <Text style={[styles.muted, { flex: 1 }]}>Refundable security deposit {formatINR(quote.deposit)} — returned within 48 hours of drop-off.</Text>

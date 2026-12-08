@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { CurrentUser, CustomerOnly, type AuthPayload } from '../auth/auth.decorators';
 import { dateTime, daysBetween, isIsoDate, todayIst } from '../common/dates';
 
@@ -33,6 +33,10 @@ class CreateBookingDto {
   @IsIn(['Personal', 'Business', 'Outstation', 'Vacation']) purpose: string;
   /** A friend's or partner code for this booking (checked by the server). */
   @IsOptional() @IsString() @MaxLength(30) referralCode?: string;
+  /** An offer code or one of the customer's gift vouchers. */
+  @IsOptional() @IsString() @MaxLength(40) offerCode?: string;
+  /** Use loyalty points on this booking (up to the limit in Settings). */
+  @IsOptional() @IsBoolean() usePoints?: boolean;
 }
 
 class ExtendDto {
@@ -126,6 +130,8 @@ export class MeController {
     const current = customerToApi(before);
     const allowed: Json = Object.fromEntries(Object.entries(body).filter(([k]) => (CUSTOMER_SELF_EDITABLE as readonly string[]).includes(k)));
     // Nickname (what the app calls them): kept in the profile details, short and trimmed
+    // Offers on WhatsApp: only when the customer says yes (they can turn it off any time)
+    if ('marketingOptIn' in allowed) allowed.marketingOptIn = allowed.marketingOptIn === true;
     if ('nickname' in allowed) {
       const nick = typeof allowed.nickname === 'string' ? allowed.nickname.trim().replace(/\s+/g, ' ') : '';
       if (nick.length > 30) throw new BadRequestException('Nickname can be at most 30 characters.');
@@ -190,6 +196,8 @@ export class MeController {
       purpose: body.purpose,
       classification: 'Online',
       referralCode: body.referralCode,
+      offerCode: body.offerCode,
+      usePoints: body.usePoints,
       baseRatePerDay: q.ratePerDay,
       subtotal: q.subtotal,
       discount: q.manualDiscount + q.termDiscount,

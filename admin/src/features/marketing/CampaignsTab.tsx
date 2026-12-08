@@ -24,6 +24,7 @@ import { useThemedStyles } from '../../theme';
 import { addDays, daysBetween, formatDate } from '../../lib/format';
 import { offersStore, pausedCampaignsStore, type PromoOffer } from '../../services/marketing';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
+import { CampaignSendSheet, SEGMENT_OPTIONS } from './ServerAutomation';
 import type { Campaign } from '../../types';
 import {
   AUDIENCES,
@@ -171,7 +172,7 @@ function OffersSection({ offers, setOffers }: { offers: PromoOffer[]; setOffers:
 }
 
 function Campaigns({ paused, setPaused }: { paused: string[]; setPaused: (ids: string[]) => void }) {
-  const { campaigns, customers, bookings, updateCampaign, sendCustomerCommunication, showToast, today } = useApp();
+  const { campaigns, updateCampaign, showToast } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { cols, isPhone } = useResponsive();
   const [filter, setFilter] = useState<StatusFilter>('All');
@@ -198,34 +199,13 @@ function Campaigns({ paused, setPaused }: { paused: string[]; setPaused: (ids: s
   const opened = trackable.reduce((s, c) => s + c.opened, 0);
   const conversions = campaigns.reduce((s, c) => s + c.conversions, 0);
 
-  const matchingCustomersFor = (audienceLabel: string) => {
-    const label = audienceLabel.toLowerCase();
-    const tripsOf = (id: string) => bookings.filter((b) => b.customerId === id && b.status !== 'Cancelled');
-    if (label.includes('vip') || label.includes('gold')) return customers.filter((c) => c.loyaltyTier === 'VIP' || c.loyaltyTier === 'Gold');
-    if (label.includes('repeat')) return customers.filter((c) => tripsOf(c.id).length >= 2 || c.loyaltyTier !== 'Bronze');
-    if (label.includes('inactive'))
-      return customers.filter((c) => {
-        const last = tripsOf(c.id).map((b) => b.pickupDate).sort().pop();
-        return !last || daysBetween(last, today) > 90;
-      });
-    return customers;
+  // Launch opens the send sheet: the server sends it (app to everyone in the group, WhatsApp only with consent)
+  const [sending, setSending] = useState<Campaign | null>(null);
+  const segmentFor = (audience: string): (typeof SEGMENT_OPTIONS)[number] => {
+    const a = audience.toLowerCase();
+    return a.includes('inactive') ? 'Inactive' : a.includes('vip') || a.includes('gold') || a.includes('loyal') ? 'Loyal' : a.includes('repeat') ? 'Repeat' : a.includes('new') ? 'New' : 'All';
   };
-
-  const launch = (c: Campaign) => {
-    const targets = matchingCustomersFor(c.audience);
-    targets.forEach((cu) => {
-      sendCustomerCommunication({
-        customerId: cu.id,
-        recipient: cu.phone || cu.email || cu.name,
-        channel: c.channel === 'Email' ? 'SMS' : c.channel,
-        type: 'booking',
-        title: c.name,
-        message: `Hi ${cu.firstName || cu.name}, ${c.name} is now live for you in KeyGo!`,
-      });
-    });
-    updateCampaign(c.id, { status: 'Running', sent: c.sent + targets.length });
-    showToast(`"${c.name}" launched · ${targets.length} customer notifications logged`);
-  };
+  const launch = (c: Campaign) => setSending(c);
   const pause = (c: Campaign) => {
     setPaused([...paused, c.id]);
     showToast(`"${c.name}" paused`);
@@ -338,10 +318,19 @@ function Campaigns({ paused, setPaused }: { paused: string[]; setPaused: (ids: s
         <Pager controls={list} />
       </Section>
       <CreateCampaignSheet visible={createOpen} onClose={() => setCreateOpen(false)} />
+      <CampaignSendSheet
+        name={sending?.name ?? null}
+        defaultSegment={sending ? segmentFor(sending.audience) : 'All'}
+        onClose={() => setSending(null)}
+        onSent={(r) => {
+          if (sending) updateCampaign(sending.id, { status: 'Running', sent: sending.sent + r.appSent });
+          setSending(null);
+        }}
+      />
       <ConfirmDialog
         visible={!!pending}
         title={pending ? `${pending.kind === 'launch' ? 'Launch' : pending.kind === 'pause' ? 'Pause' : 'Resume'} "${pending.campaign.name}"?` : ''}
-        message={pending?.kind === 'pause' ? 'No further messages are queued until it is resumed.' : pending?.kind === 'launch' ? 'Sends campaign notifications to matching customers and logs delivery in Notifications.' : 'Resumes the campaign schedule.'}
+        message={pending?.kind === 'pause' ? 'No further messages are queued until it is resumed.' : pending?.kind === 'launch' ? 'Next you choose who gets it and write the message.' : 'Resumes the campaign schedule.'}
         confirmLabel={pending?.kind === 'launch' ? 'Launch' : pending?.kind === 'pause' ? 'Pause' : 'Resume'}
         danger={pending?.kind === 'pause'}
         onCancel={() => setPending(null)}

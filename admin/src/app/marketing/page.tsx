@@ -13,7 +13,7 @@ export default function MarketingPage() {
   return (
     <SectionPage
       section="marketing"
-      pendingIntegration="Simulated: real WhatsApp, SMS and email integration is pending. Campaigns and gifts are recorded here, but no message is sent and no gift is dispatched."
+      pendingIntegration="Campaigns, follow-ups, vouchers and rewards reach customers in the Customer App. WhatsApp goes only to customers who said yes to offers (when WhatsApp is connected), up to your daily limit. SMS, email and the website widget are not connected yet."
       tabs={{
         campaigns: CampaignsTab,
         'customer-segments': CustomerSegmentsTab,

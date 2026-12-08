@@ -9,6 +9,8 @@ import { pricingRules, SETTING_PRICING, type PricingRules } from './catalog';
 import { codeNumber, normaliseRegistration, vehicleCode } from './vehicle-rules';
 import { bookingFromApi, bookingToApi, currentRate, ratesToApi, vehicleFromApi, vehicleToApi, type Json } from './mappers';
 import { CommissionService } from './commission.service';
+import { termEnum } from '../common/enums';
+import { MarketingService } from './marketing.service';
 import { bookingIdPrefix, bookingRules, nextBookingId, quoteValidUntil, reminderDueAt, SETTING_BOOKING_RULES, wallNow, type BookingRules } from './booking-rules';
 
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
@@ -28,6 +30,10 @@ const SERVER_DETAILS = [
   'overdueAlert',
   'referral',
   'commissionPaid',
+  'offer',
+  'pointsUsed',
+  'marketingDone',
+  'marketingReleased',
 ] as const;
 /** Lock that makes the day's booking numbers be given out one at a time. */
 const BOOKING_ID_LOCK = 51_302_611;
@@ -55,6 +61,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly commission?: CommissionService,
+    @Optional() private readonly marketing?: MarketingService,
   ) {}
 
   /** Give older cars a fleet code, then keep statuses right as days pass (a booking's pickup day arriving). */
@@ -144,6 +151,25 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const referral = this.commission ? await this.commission.forNewBooking(body.referralCode, data.customerId) : {};
     const details: Json = { ...obj(data.details), ...referral, quoteValidUntil: quoteValidUntil(now, rules).toISOString() };
     delete details.referralCode;
+    delete details.offerCode;
+    delete details.usePoints;
+    // An offer or voucher code, or loyalty points: the server re-prices the booking
+    const priced = this.marketing
+      ? await this.marketing.priceForNewBooking({
+          vehicleId: data.vehicleId,
+          days: Number(data.days) || 1,
+          term: termEnum.fromDb(data.term) as Term,
+          manualDiscount: Math.max(0, Number(body.manualDiscount) || 0),
+          customerId: data.customerId,
+          offerCode: body.offerCode,
+          usePoints: body.usePoints,
+        })
+      : null;
+    if (priced) {
+      const q = priced.quote;
+      Object.assign(data, { baseRatePaise: Math.round(q.ratePerDay * 100), subtotalPaise: Math.round(q.subtotal * 100), discountPaise: Math.round((q.manualDiscount + q.termDiscount) * 100), taxPaise: Math.round(q.tax * 100), totalPaise: Math.round(q.total * 100) });
+      Object.assign(details, priced.details, { manualDiscount: priced.manualDiscount });
+    }
     const prefix = bookingIdPrefix(now);
     const saved = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(${BOOKING_ID_LOCK}::bigint)::text AS locked`;
@@ -153,6 +179,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         data: { ...data, id, details: details as Prisma.InputJsonValue, reminderAt: reminderDueAt(data.pickupAt as Date, rules), reminderSent: false },
       });
     });
+    if (priced && this.marketing) await this.marketing.onBookingCreated(saved.id, saved.customerId, priced.details);
     return bookingToApi(saved);
   }
 
@@ -500,6 +527,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     data.details = details as Prisma.InputJsonValue;
     try {
       const saved = await this.prisma.booking.upsert({ where: { id }, create: { ...data, id }, update: data });
+      // A cancelled booking gives back the points and voucher it used
+      if (previous && previous.status !== 'CANCELLED' && saved.status === 'CANCELLED' && this.marketing) await this.marketing.onBookingCancelled(id).catch(() => undefined);
       // The car (and the previous car, if the booking moved) follows the booking
       await this.refreshVehicleStatus(saved.vehicleId);
       if (previous && previous.vehicleId !== saved.vehicleId) await this.refreshVehicleStatus(previous.vehicleId);

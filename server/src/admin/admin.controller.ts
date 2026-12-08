@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Put, ServiceUnavailableException } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { hash } from 'bcryptjs';
@@ -28,7 +29,7 @@ function ensure(me: AuthPayload, area: Area, access: Exclude<Access, 'none'>) {
 /** Records with their own routes and audit log (driver pay). */
 const PROTECTED_COLLECTIONS = new Set(['driverPayEntries', 'driverSalaries', 'driverPayslips']);
 /** Written only by the server (Level 11): attendance days and commission payouts. Readable as usual. */
-const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts']);
+const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts', 'pointsLedger', 'vouchers', 'followUps', 'campaignRuns']);
 
 const maskLicence = (n: string | null) => (n ? `${n.slice(0, 4)} ••••${n.slice(-4)}` : undefined);
 
@@ -145,6 +146,14 @@ export class AdminController {
     // Only the document review and the face check change these
     delete data.idCardStatus;
     delete data.faceVerification;
+    // Points and tier change through Marketing (earned, used, adjusted with a reason); the referral and the customer's
+    // WhatsApp consent stay as they are
+    if (previous) {
+      delete data.loyaltyPoints;
+      delete data.loyaltyTier;
+      const kept = Object.fromEntries(['referredBy', 'referredOn', 'referralRewarded', 'marketingOptIn'].filter((k) => k in ((previous.details as Json) ?? {})).map((k) => [k, (previous.details as Json)[k]]));
+      data.details = { ...((data.details as Json) ?? {}), ...kept } as Prisma.InputJsonValue;
+    }
     try {
       const saved = await this.prisma.customer.upsert({ where: { id }, create: { ...data, id }, update: data });
       if (previous && licenceDetailsChanged(previous, saved)) {

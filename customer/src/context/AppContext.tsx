@@ -52,6 +52,10 @@ export interface QuoteInput {
   classification: BookingClassification;
   /** A friend's or partner code for this booking (the server checks it). */
   referralCode?: string;
+  /** An offer code or one of the customer's gift vouchers (the server prices it). */
+  offerCode?: string;
+  /** Use loyalty points on this booking (the server works out how many). */
+  usePoints?: boolean;
 }
 
 export interface SignAgreementInput {
@@ -276,6 +280,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
           term: booking.term,
           purpose: booking.purpose,
           referralCode: input.referralCode || undefined,
+          offerCode: input.offerCode || undefined,
+          usePoints: input.usePoints || undefined,
         },
       })
     )

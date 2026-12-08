@@ -1,17 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Download, Megaphone, MessageCircle, Plus, Repeat, Send, Trash2, Users } from 'lucide-react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormSheet, Grid, Section, SegmentedControl, StatTile, type Column } from '../../components/kit';
+import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormSheet, Grid, Section, StatTile, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemedStyles } from '../../theme';
 import { downloadTablePdf } from '../../lib/documentsPdf';
-import { daysBetween, formatDate, formatINR } from '../../lib/format';
+import { formatDate, formatINR } from '../../lib/format';
 import { segmentsStore, type CustomSegment } from '../../services/marketing';
 import { downloadCsv } from '../agreements/listTools';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
 import type { Customer } from '../../types';
 import { CreateCampaignSheet } from './CampaignsTab';
+import { messageCustomer, useMarketingCustomers, type Segment } from './ServerAutomation';
 import { makeStyles, tierTone, TIER_ORDER } from './shared';
 
 interface CustomerStats {
@@ -20,6 +21,9 @@ interface CustomerStats {
   revenue: number;
   lastTrip?: string;
   corporate: boolean;
+  /** The server's group: New, Repeat (2+ completed), Loyal (5+), Inactive (no rental for 90+ days). */
+  segment?: Segment;
+  whatsappOptIn: boolean;
 }
 
 const TIER_OPTIONS = ['Any', ...TIER_ORDER] as const;
@@ -31,27 +35,31 @@ export default function CustomerSegmentsTab() {
 
 function useCustomerStats(): CustomerStats[] {
   const { customers, bookings } = useApp();
-  return useMemo(
-    () =>
-      customers.map((customer) => {
-        const own = bookings.filter((b) => b.customerId === customer.id && b.status !== 'Cancelled');
-        return {
-          customer,
-          trips: own.length,
-          revenue: own.reduce((s, b) => s + b.totalAmount, 0),
-          lastTrip: own.map((b) => b.pickupDate).sort().pop(),
-          corporate: own.some((b) => b.classification === 'Corporate'),
-        };
-      }),
-    [customers, bookings]
-  );
+  // Groups come from the server (same rules as automation and campaigns); trips here are completed rentals
+  const server = useMarketingCustomers(customers).rows;
+  return useMemo(() => {
+    const byId = new Map((server ?? []).map((m) => [m.customerId, m]));
+    return customers.map((customer) => {
+      const own = bookings.filter((b) => b.customerId === customer.id && b.status !== 'Cancelled');
+      const m = byId.get(customer.id);
+      return {
+        customer,
+        trips: m?.completed ?? own.filter((b) => b.status === 'Completed').length,
+        revenue: own.reduce((s, b) => s + b.totalAmount, 0),
+        lastTrip: m?.lastRental ?? own.map((b) => b.pickupDate).sort().pop(),
+        corporate: own.some((b) => b.classification === 'Corporate'),
+        segment: m?.segment,
+        whatsappOptIn: !!m?.whatsappOptIn,
+      };
+    });
+  }, [customers, bookings, server]);
 }
 
 const matchesCustom = (s: CustomerStats, seg: CustomSegment) =>
   s.trips >= seg.minTrips && (seg.tier === 'Any' || s.customer.loyaltyTier === seg.tier) && (!seg.city || s.customer.city.toLowerCase() === seg.city.toLowerCase());
 
 function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (s: CustomSegment[]) => void }) {
-  const { today, showToast, sendCustomerCommunication } = useApp();
+  const { showToast } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { cols } = useResponsive();
   const stats = useCustomerStats();
@@ -61,12 +69,14 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
   const [campaignFor, setCampaignFor] = useState<string | null>(null);
   const [followUp, setFollowUp] = useState<CustomerStats | null>(null);
 
-  const isRepeat = (s: CustomerStats) => s.trips >= 2 || s.customer.loyaltyTier !== 'Bronze';
+  const isRepeat = (s: CustomerStats) => s.trips >= 2;
   const builtIn: { name: string; description: string; test: (s: CustomerStats) => boolean }[] = [
     { name: 'All customers', description: 'Everyone with a profile', test: () => true },
-    { name: 'Repeat customers', description: '2+ trips or Silver tier and above', test: isRepeat },
+    { name: 'New customers', description: 'Fewer than 2 completed rentals', test: (s) => s.segment === 'New' },
+    { name: 'Repeat customers', description: '2 to 4 completed rentals', test: (s) => s.segment === 'Repeat' },
+    { name: 'Loyal customers', description: '5+ completed rentals', test: (s) => s.segment === 'Loyal' },
+    { name: 'Inactive 90+ days', description: 'Rented before, nothing in the last 90 days', test: (s) => s.segment === 'Inactive' },
     { name: 'Corporate', description: 'Has a corporate booking', test: (s) => s.corporate },
-    { name: 'Inactive 90+ days', description: 'No trip in the last 90 days', test: (s) => !s.lastTrip || daysBetween(s.lastTrip, today) > 90 },
   ];
   const segments = [
     ...builtIn.map((b) => ({ ...b, custom: undefined as CustomSegment | undefined })),
@@ -112,7 +122,7 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
       ),
     },
     { key: 'tier', label: 'Tier', minWidth: 90, render: (s) => <Badge label={s.customer.loyaltyTier} tone={tierTone(s.customer.loyaltyTier)} /> },
-    { key: 'trips', label: 'Trips', minWidth: 60, align: 'right', value: (s) => s.trips },
+    { key: 'trips', label: 'Rentals', minWidth: 60, align: 'right', value: (s) => s.trips },
     { key: 'revenue', label: 'Revenue', minWidth: 100, align: 'right', value: (s) => formatINR(s.revenue) },
     { key: 'last', label: 'Last trip', minWidth: 110, value: (s) => (s.lastTrip ? formatDate(s.lastTrip) : 'No trips') },
     {
@@ -130,7 +140,7 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
     <View>
       <Grid cols={cols(2, 3, 3)}>
         <StatTile label="Customers" value={stats.length} tone="primary" icon={(c) => <Users size={16} color={c} />} />
-        <StatTile label="Repeat customers" value={repeatCount} hint={stats.length ? `${Math.round((repeatCount / stats.length) * 100)}% of customers` : undefined} tone="success" icon={(c) => <Repeat size={16} color={c} />} />
+        <StatTile label="Repeat customers" value={repeatCount} hint={stats.length ? `2+ completed rentals · ${Math.round((repeatCount / stats.length) * 100)}% of customers` : undefined} tone="success" icon={(c) => <Repeat size={16} color={c} />} />
         <StatTile label="Segments" value={segments.length} hint={`${custom.length} custom`} tone="info" icon={(c) => <Megaphone size={16} color={c} />} />
       </Grid>
 
@@ -212,17 +222,14 @@ function Segments({ custom, setCustom }: { custom: CustomSegment[]; setCustom: (
           stats={followUp}
           isRepeat={isRepeat(followUp)}
           onClose={() => setFollowUp(null)}
-          onSend={(channel, message) => {
-            sendCustomerCommunication({
-              customerId: followUp.customer.id,
-              recipient: followUp.customer.phone || followUp.customer.name,
-              channel,
-              type: 'booking',
-              title: 'Follow-up from KeyGo',
-              message,
-            });
-            showToast(`Follow-up sent to ${followUp.customer.name} via ${channel} & Customer App`);
-            setFollowUp(null);
+          onSend={async (message) => {
+            try {
+              const r = await messageCustomer(followUp.customer.id, 'A message from KeyGo', message);
+              showToast(`Sent to ${followUp.customer.name} in the app${r.whatsappQueued ? ' · WhatsApp queued' : ' (no WhatsApp: they have not said yes to offers)'}`);
+              setFollowUp(null);
+            } catch (e) {
+              showToast((e as Error).message);
+            }
           }}
         />
       ) : null}
@@ -254,18 +261,19 @@ function FollowUpSheet({
   stats: CustomerStats;
   isRepeat: boolean;
   onClose: () => void;
-  onSend: (channel: 'WhatsApp' | 'SMS', message: string) => void;
+  onSend: (message: string) => Promise<void>;
 }) {
   const styles = useThemedStyles(makeStyles);
-  const [channel, setChannel] = useState<'WhatsApp' | 'SMS'>('WhatsApp');
+  const [sending, setSending] = useState(false);
   const [message, setMessage] = useState(
     isRepeat
-      ? `Hi ${stats.customer.firstName || stats.customer.name}, thanks for completing ${stats.trips} trips with KeyGo! Check Offers & Discounts in the app for your next ride.`
+      ? `Hi ${stats.customer.firstName || stats.customer.name}, thanks for your ${stats.trips} rentals with KeyGo! Check Offers & Discounts in the app for your next ride.`
       : `Hi ${stats.customer.firstName || stats.customer.name}, we miss having you drive with KeyGo! Book your next trip this week for special member savings.`
   );
   const submit = () => {
-    if (!message.trim()) return;
-    onSend(channel, message.trim());
+    if (!message.trim() || sending) return;
+    setSending(true);
+    void onSend(message.trim()).finally(() => setSending(false));
   };
   return (
     <FormSheet
@@ -276,15 +284,15 @@ function FollowUpSheet({
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label="Send follow-up" disabled={!message.trim()} icon={(c) => <Send size={13} color={c} />} onPress={submit} />
+          <Button label={sending ? 'Sending…' : 'Send follow-up'} disabled={!message.trim() || sending} icon={(c) => <Send size={13} color={c} />} onPress={submit} />
         </>
       }>
       <Text style={[styles.meta, { marginBottom: 10 }]}>
-        {stats.customer.loyaltyTier} tier · {stats.trips} trips · {formatINR(stats.revenue)} lifetime rental
+        {stats.customer.loyaltyTier} tier · {stats.trips} completed rentals · {formatINR(stats.revenue)} booked
       </Text>
-      <Text style={styles.label}>Channel</Text>
-      <SegmentedControl options={['WhatsApp', 'SMS'] as const} value={channel} onChange={setChannel} />
-      <View style={{ height: 14 }} />
+      <Text style={[styles.meta, { marginBottom: 10 }]}>
+        {stats.whatsappOptIn ? 'Goes to the Customer App and WhatsApp (they said yes to offers).' : 'Goes to the Customer App only. WhatsApp is sent only to customers who said yes to offers.'}
+      </Text>
       <Field label="Follow-up message" required multiline value={message} onChangeText={setMessage} />
     </FormSheet>
   );

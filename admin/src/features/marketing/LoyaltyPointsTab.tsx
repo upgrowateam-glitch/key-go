@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Award, ChevronDown, ChevronRight, Coins, Crown, Download, Pencil, Users } from 'lucide-react-native';
 import { Avatar, Badge, Button, Card, ChipGroup, DataTable, EmptyState, Field, FormSheet, Grid, Section, SegmentedControl, StatTile, toneColors, type Column } from '../../components/kit';
@@ -7,21 +7,38 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate } from '../../lib/format';
-import { pointsAdjustmentsStore, type PointsAdjustment } from '../../services/marketing';
+import { api } from '../../lib/api';
 import { downloadCsv } from '../agreements/listTools';
-import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
+import { ListToolbar, Pager, useListControls } from '../notifications/listControls';
 import type { Customer } from '../../types';
 import { makeStyles, tierTone, TIER_ORDER } from './shared';
 
 const TIER_FILTERS = ['All', ...TIER_ORDER] as const;
 type TierFilter = (typeof TIER_FILTERS)[number];
 
-export default function LoyaltyPointsTab() {
-  return <WithStore store={pointsAdjustmentsStore}>{(rows, setRows) => <Loyalty adjustments={rows} setAdjustments={setRows} />}</WithStore>;
+/** One line of the server's points history (earned on paid rentals, used on bookings, rewards, changes by hand). */
+interface PointsEntry {
+  id: string;
+  customerId: string;
+  points: number;
+  balance: number;
+  reason: string;
+  by?: string;
+  at: string;
 }
 
-function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustment[]; setAdjustments: (rows: PointsAdjustment[]) => void }) {
-  const { customers, bookings, loyaltyTiers, updateCustomer, today, showToast } = useApp();
+export default function LoyaltyPointsTab() {
+  const { customers, bookings, loyaltyTiers, showToast } = useApp();
+  // The server keeps the points; this history reloads whenever customers change (live updates)
+  const [adjustments, setAdjustments] = useState<PointsEntry[]>([]);
+  const loadHistory = useCallback(() => {
+    api<PointsEntry[]>('/admin/marketing/points')
+      .then(setAdjustments)
+      .catch(() => setAdjustments([]));
+  }, []);
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory, customers]);
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const { cols, isPhone } = useResponsive();
@@ -31,10 +48,6 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
   const tiers = useMemo(() => [...loyaltyTiers].sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier)), [loyaltyTiers]);
   const balance = (c: Customer) => c.loyaltyPoints;
   const trips = (id: string) => bookings.filter((b) => b.customerId === id && b.status !== 'Cancelled').length;
-  const tierForTrips = (n: number): Customer['loyaltyTier'] => {
-    const matched = tiers.filter((t) => n >= t.minTrips).pop();
-    return matched?.tier ?? 'Bronze';
-  };
 
   const filtered = useMemo(() => customers.filter((c) => filter === 'All' || c.loyaltyTier === filter), [customers, filter]);
   const list = useListControls(filtered, {
@@ -153,21 +166,26 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
         <ListToolbar controls={list} placeholder="Search name or phone" filters={<ChipGroup options={TIER_FILTERS} value={filter} onChange={setFilter} />} />
         <DataTable columns={columns} rows={list.pageRows} rowKey={(c) => c.id} empty={<EmptyState title="No customers" message="Nobody matches this search or tier." compact />} />
         <Pager controls={list} />
-        <Text style={[styles.meta, { marginTop: 8 }]}>Tiers unlock automatically by completed trips; points adjustments save directly to each customer&apos;s account.</Text>
+        <Text style={[styles.meta, { marginTop: 8 }]}>KeyGo gives points automatically when a rental is closed and its rent is received, and moves customers up a tier by completed rentals. Changes by hand need a reason and are kept in the history.</Text>
       </Section>
 
-      <Section title="Adjustment history" subtitle="Manual changes to point balances">
+      <Section title="Points history" subtitle="Earned, used on bookings, rewards and changes by hand">
         <ListToolbar controls={history} placeholder="Search customer or reason" />
         <Card padded={history.total > 0}>
           {history.total === 0 ? (
-            <EmptyState title="No adjustments" message="Use Adjust on a customer to add or remove points." compact />
+            <EmptyState title="No adjustments" message="Points appear here as rentals are closed and paid, or when you adjust them." compact />
           ) : (
             history.pageRows.map((a) => (
               <View key={a.id} style={[styles.cardTop, { marginBottom: 10 }]}>
                 <Badge label={`${a.points > 0 ? '+' : ''}${a.points} pts`} tone={a.points > 0 ? 'success' : 'danger'} />
                 <Text style={[styles.rowTitle, { flexShrink: 1 }]}>{customers.find((c) => c.id === a.customerId)?.name ?? a.customerId}</Text>
-                <Text style={[styles.meta, { flex: 1 }]}>{a.reason}</Text>
-                <Text style={styles.meta}>{formatDate(a.date)}</Text>
+                <Text style={[styles.meta, { flex: 1 }]}>
+                  {a.reason}
+                  {a.by ? ` · ${a.by}` : ''}
+                </Text>
+                <Text style={styles.meta}>
+                  {formatDate(a.at.slice(0, 10))} · {a.balance.toLocaleString('en-IN')} pts
+                </Text>
               </View>
             ))
           )}
@@ -180,16 +198,15 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
           customer={adjusting}
           balance={balance(adjusting)}
           onClose={() => setAdjusting(null)}
-          onSave={(points, reason) => {
-            const nextPts = Math.max(0, adjusting.loyaltyPoints + points);
-            const autoTier = tierForTrips(trips(adjusting.id));
-            updateCustomer(adjusting.id, {
-              loyaltyPoints: nextPts,
-              ...(TIER_ORDER.indexOf(autoTier) > TIER_ORDER.indexOf(adjusting.loyaltyTier) ? { loyaltyTier: autoTier } : {}),
-            });
-            setAdjustments([{ id: `ADJ-${Date.now()}`, customerId: adjusting.id, points, reason, date: today }, ...adjustments]);
-            showToast(`${adjusting.name}: ${points > 0 ? '+' : ''}${points} points (${nextPts.toLocaleString('en-IN')} pts total)`);
-            setAdjusting(null);
+          onSave={async (points, reason) => {
+            try {
+              const r = await api<{ balance: number }>('/admin/marketing/points', { method: 'POST', body: { customerId: adjusting.id, points, reason } });
+              showToast(`${adjusting.name}: ${points > 0 ? '+' : ''}${points} points (${r.balance.toLocaleString('en-IN')} pts total)`);
+              setAdjusting(null);
+              loadHistory();
+            } catch (e) {
+              showToast((e as Error).message);
+            }
           }}
         />
       ) : null}
@@ -197,21 +214,23 @@ function Loyalty({ adjustments, setAdjustments }: { adjustments: PointsAdjustmen
   );
 }
 
-function AdjustSheet({ customer, balance, onClose, onSave }: { customer: Customer; balance: number; onClose: () => void; onSave: (points: number, reason: string) => void }) {
+function AdjustSheet({ customer, balance, onClose, onSave }: { customer: Customer; balance: number; onClose: () => void; onSave: (points: number, reason: string) => Promise<void> }) {
   const styles = useThemedStyles(makeStyles);
   const [mode, setMode] = useState<'Add' | 'Remove'>('Add');
   const [points, setPoints] = useState('');
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const value = Number(points);
   const pointsError = !/^[1-9]\d{0,5}$/.test(points.trim()) ? 'Enter a whole number above 0' : mode === 'Remove' && value > balance ? `Only ${balance} points available` : undefined;
-  const reasonError = !reason.trim() ? 'Reason is required' : undefined;
+  const reasonError = reason.trim().length < 3 ? 'Give a reason (at least 3 letters)' : undefined;
 
   const submit = () => {
     setTouched(true);
-    if (pointsError || reasonError) return;
-    onSave(mode === 'Add' ? value : -value, reason.trim());
+    if (pointsError || reasonError || saving) return;
+    setSaving(true);
+    void onSave(mode === 'Add' ? value : -value, reason.trim()).finally(() => setSaving(false));
   };
 
   return (
@@ -223,7 +242,7 @@ function AdjustSheet({ customer, balance, onClose, onSave }: { customer: Custome
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label="Save adjustment" onPress={submit} />
+          <Button label={saving ? 'Saving…' : 'Save adjustment'} disabled={saving} onPress={submit} />
         </>
       }>
       <Text style={[styles.meta, { marginBottom: 10 }]}>Current balance: {balance.toLocaleString('en-IN')} points</Text>

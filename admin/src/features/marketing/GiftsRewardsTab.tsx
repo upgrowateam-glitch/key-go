@@ -1,12 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Gift, Package, Pencil, Plus, Trash2 } from 'lucide-react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, ProgressBar, Section, SimulatedNote, ToggleRow, type Column } from '../../components/kit';
+import { Gift, Package, Pencil, Plus, Ticket, Trash2 } from 'lucide-react-native';
+import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, ProgressBar, Section, ToggleRow, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemedStyles } from '../../theme';
-import { formatDate } from '../../lib/format';
-import { giftDispatchStore, giftsStore, type GiftDispatch, type GiftItem } from '../../services/marketing';
+import { api } from '../../lib/api';
+import { formatDate, formatINR } from '../../lib/format';
+import { giftsStore, type GiftItem } from '../../services/marketing';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
 import type { Customer, LoyaltyRewardTier } from '../../types';
 import { makeStyles, Metric, tierTone, TIER_ORDER } from './shared';
@@ -15,45 +16,57 @@ const GIFT_KINDS = ['Voucher', 'Upgrade', 'Merchandise'] as const;
 const KIND_FILTERS = ['All', ...GIFT_KINDS] as const;
 type KindFilter = (typeof KIND_FILTERS)[number];
 
+/** A gift voucher kept by the server: ₹ off the customer's next rental, used once. */
+interface Voucher {
+  id: string;
+  code: string;
+  customerId: string;
+  amount: number;
+  title: string;
+  validUntil: string;
+  issuedBy?: string;
+  issuedAt?: string;
+  usedOn?: string | null;
+  usedAt?: string | null;
+}
+
+/** Vouchers from the server; reloads when customers or bookings change (live updates). */
+function useVouchers() {
+  const { customers, bookings } = useApp();
+  const [rows, setRows] = useState<Voucher[]>([]);
+  const load = useCallback(() => {
+    api<Voucher[]>('/admin/marketing/vouchers')
+      .then((v) => setRows([...v].sort((a, b) => String(b.issuedAt ?? '').localeCompare(String(a.issuedAt ?? '')))))
+      .catch(() => setRows([]));
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load, customers, bookings]);
+  return { rows, reload: load };
+}
+
 export default function GiftsRewardsTab() {
+  const vouchers = useVouchers();
   return (
-    <WithStore store={giftsStore}>
-      {(gifts, setGifts) => (
-        <WithStore store={giftDispatchStore}>
-          {(dispatches, setDispatches) => (
-            <View>
-              <RepeatCustomers gifts={gifts} setGifts={setGifts} dispatches={dispatches} setDispatches={setDispatches} />
-              <GiftCatalog gifts={gifts} setGifts={setGifts} />
-              <DispatchHistory gifts={gifts} dispatches={dispatches} />
-            </View>
-          )}
-        </WithStore>
-      )}
-    </WithStore>
+    <View>
+      <RepeatCustomers vouchers={vouchers.rows} onIssued={vouchers.reload} />
+      <VoucherList vouchers={vouchers.rows} />
+      <WithStore store={giftsStore}>{(gifts, setGifts) => <GiftCatalog gifts={gifts} setGifts={setGifts} />}</WithStore>
+    </View>
   );
 }
 
 // ---------------------------------------------------------------- repeat customers
 
-function RepeatCustomers({
-  gifts,
-  setGifts,
-  dispatches,
-  setDispatches,
-}: {
-  gifts: GiftItem[];
-  setGifts: (g: GiftItem[]) => void;
-  dispatches: GiftDispatch[];
-  setDispatches: (d: GiftDispatch[]) => void;
-}) {
-  const { customers, bookings, loyaltyTiers, sendCustomerCommunication, today, showToast } = useApp();
+function RepeatCustomers({ vouchers, onIssued }: { vouchers: Voucher[]; onIssued: () => void }) {
+  const { customers, bookings, loyaltyTiers } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { cols } = useResponsive();
   const [giftFor, setGiftFor] = useState<Customer | null>(null);
 
   const tiers = useMemo(() => [...loyaltyTiers].sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier)), [loyaltyTiers]);
   const repeat = useMemo(() => {
-    const tripsOf = (id: string) => bookings.filter((b) => b.customerId === id && b.status !== 'Cancelled').length;
+    const tripsOf = (id: string) => bookings.filter((b) => b.customerId === id && b.status === 'Completed').length;
     return customers.map((c) => ({ c, trips: tripsOf(c.id) })).filter((x) => x.trips >= 2 || TIER_ORDER.indexOf(x.c.loyaltyTier) >= 1);
   }, [customers, bookings]);
   const nextTier = (t: Customer['loyaltyTier']): LoyaltyRewardTier | undefined => tiers.find((x) => TIER_ORDER.indexOf(x.tier) === TIER_ORDER.indexOf(t) + 1);
@@ -69,18 +82,18 @@ function RepeatCustomers({
   });
 
   return (
-    <Section title="Repeat customers" subtitle="2+ trips or Silver tier and above" style={{ marginTop: 0 }}>
+    <Section title="Repeat customers" subtitle="2+ completed rentals or Silver tier and above. KeyGo also gives a voucher by itself at your rental milestones (Automation)." style={{ marginTop: 0 }}>
       <ListToolbar controls={list} placeholder="Search name or phone" />
       {list.total === 0 ? (
         <Card>
-          <EmptyState title="No repeat customers" message="Customers with two or more trips will appear here." icon={(c) => <Gift size={22} color={c} />} />
+          <EmptyState title="No repeat customers" message="Customers with two or more completed rentals will appear here." icon={(c) => <Gift size={22} color={c} />} />
         </Card>
       ) : (
         <Grid cols={cols(1, 2, 3)} gap={16}>
           {list.pageRows.map(({ c, trips: n }) => {
             const next = nextTier(c.loyaltyTier);
             const progress = next ? Math.min(1, n / next.minTrips) : 1;
-            const sent = dispatches.some((d) => d.customerId === c.id);
+            const open = vouchers.filter((v) => v.customerId === c.id && !v.usedOn).length;
             return (
               <Card key={c.id}>
                 <View style={styles.custHead}>
@@ -96,13 +109,13 @@ function RepeatCustomers({
                   <Badge label={c.loyaltyTier} tone={tierTone(c.loyaltyTier)} />
                 </View>
                 <View style={styles.metricsRow}>
-                  <Metric label="Trips" value={String(n)} />
+                  <Metric label="Rentals" value={String(n)} />
                   <Metric label="Points" value={c.loyaltyPoints.toLocaleString('en-IN')} />
                   <Metric label="Since" value={formatDate(c.customerSince)} />
                 </View>
                 <View style={{ marginTop: 12 }}>
                   <View style={styles.progressHead}>
-                    <Text style={styles.metricLabel}>{next ? `Trips toward ${next.tier}` : 'Top tier reached'}</Text>
+                    <Text style={styles.metricLabel}>{next ? `Rentals toward ${next.tier}` : 'Top tier reached'}</Text>
                     <Text style={styles.metricLabel}>{next ? `${Math.min(n, next.minTrips)}/${next.minTrips}` : '—'}</Text>
                   </View>
                   <ProgressBar value={progress} tone={next ? 'primary' : 'success'} />
@@ -111,9 +124,9 @@ function RepeatCustomers({
                   </Text>
                 </View>
                 <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  {sent ? <Badge label="Gift recorded" tone="success" /> : null}
+                  {open ? <Badge label={`${open} voucher${open > 1 ? 's' : ''} not used yet`} tone="success" /> : null}
                   <View style={{ flex: 1 }} />
-                  <Button label={sent ? 'Send again' : 'Send gift'} size="sm" variant={sent ? 'outline' : 'highlight'} icon={(col) => <Gift size={12} color={col} />} onPress={() => setGiftFor(c)} />
+                  <Button label="Give voucher" size="sm" variant={open ? 'outline' : 'highlight'} icon={(col) => <Gift size={12} color={col} />} onPress={() => setGiftFor(c)} />
                 </View>
               </Card>
             );
@@ -122,23 +135,12 @@ function RepeatCustomers({
       )}
       <Pager controls={list} />
       {giftFor ? (
-        <SendGiftSheet
+        <GiveVoucherSheet
           customer={giftFor}
-          gifts={gifts}
           onClose={() => setGiftFor(null)}
-          onSend={(gift, note) => {
-            setDispatches([{ id: `GD-${Date.now()}`, customerId: giftFor.id, giftId: gift.id, note, date: today }, ...dispatches]);
-            setGifts(gifts.map((g) => (g.id === gift.id ? { ...g, stock: g.stock - 1 } : g)));
-            sendCustomerCommunication({
-              customerId: giftFor.id,
-              recipient: giftFor.phone || giftFor.name,
-              channel: 'WhatsApp',
-              type: 'booking',
-              title: `Loyalty gift unlocked: ${gift.name}`,
-              message: note || `Thank you for riding with KeyGo! A ${gift.name} (${gift.kind}) reward has been issued for you.`,
-            });
-            showToast(`${gift.name} issued for ${giftFor.name} & Customer notified`);
+          onDone={() => {
             setGiftFor(null);
+            onIssued();
           }}
         />
       ) : null}
@@ -146,49 +148,89 @@ function RepeatCustomers({
   );
 }
 
-function SendGiftSheet({ customer, gifts, onClose, onSend }: { customer: Customer; gifts: GiftItem[]; onClose: () => void; onSend: (gift: GiftItem, note: string) => void }) {
-  const styles = useThemedStyles(makeStyles);
-  const available = gifts.filter((g) => g.active && g.stock > 0);
-  const [giftId, setGiftId] = useState('');
-  const [note, setNote] = useState('');
+function GiveVoucherSheet({ customer, onClose, onDone }: { customer: Customer; onClose: () => void; onDone: () => void }) {
+  const { showToast } = useApp();
+  const [amount, setAmount] = useState('500');
+  const [title, setTitle] = useState('A thank-you gift from KeyGo');
+  const [days, setDays] = useState('90');
   const [touched, setTouched] = useState(false);
-  const gift = available.find((g) => g.id === giftId);
+  const [saving, setSaving] = useState(false);
+  const amountError = !/^[1-9]\d{0,5}$/.test(amount.trim()) ? 'Enter the amount in rupees' : undefined;
+  const daysError = !/^[1-9]\d{0,3}$/.test(days.trim()) ? 'Enter the number of days' : undefined;
+
+  const submit = async () => {
+    setTouched(true);
+    if (amountError || daysError || saving) return;
+    setSaving(true);
+    try {
+      const v = await api<Voucher>('/admin/marketing/vouchers', { method: 'POST', body: { customerId: customer.id, amount: Number(amount), title: title.trim(), validDays: Number(days) } });
+      showToast(`Voucher ${v.code} (${formatINR(v.amount)}) given to ${customer.name} · they got a message`);
+      onDone();
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <FormSheet
       visible
-      title={`Send gift to ${customer.name}`}
+      title={`Give a voucher to ${customer.name}`}
       onClose={onClose}
-      onSubmit={() => {
-        setTouched(true);
-        if (gift) onSend(gift, note.trim());
-      }}
-      submitDisabled={available.length === 0}
+      onSubmit={() => void submit()}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button
-            label="Queue gift (simulated)"
-            disabled={available.length === 0}
-            onPress={() => {
-              setTouched(true);
-              if (gift) onSend(gift, note.trim());
-            }}
-          />
+          <Button label={saving ? 'Giving…' : 'Give voucher'} disabled={saving} onPress={() => void submit()} />
         </>
       }>
-      <SimulatedNote>No gift is dispatched and no message is sent. This only records the gift in the history below.</SimulatedNote>
-      <View style={{ height: 12 }} />
-      <Text style={styles.label}>Gift</Text>
-      {available.length === 0 ? (
-        <Text style={styles.meta}>No active gifts in stock. Add one to the catalog first.</Text>
-      ) : (
-        <ChipGroup options={available.map((g) => g.id)} value={giftId} labels={Object.fromEntries(available.map((g) => [g.id, `${g.name} · ${g.stock} left`]))} onChange={setGiftId} />
-      )}
-      {touched && !gift && available.length > 0 ? <Text style={[styles.meta, { marginTop: 6 }]}>Choose a gift</Text> : null}
-      <View style={{ height: 14 }} />
-      <Field label="Note" value={note} onChangeText={setNote} placeholder="e.g. Thanks for your fifth trip" />
+      <FormRow>
+        <Field label="Amount (₹ off the next rental)" required value={amount} onChangeText={setAmount} keyboardType="number-pad" error={touched ? amountError : undefined} />
+        <Field label="Valid for (days)" required value={days} onChangeText={setDays} keyboardType="number-pad" error={touched ? daysError : undefined} />
+      </FormRow>
+      <Field label="Title" value={title} onChangeText={setTitle} placeholder="e.g. Thanks for your fifth rental" />
+      <Text style={{ fontSize: 12, opacity: 0.75 }}>
+        The customer gets an app notification with the code (and WhatsApp if they said yes to offers). They enter the code when booking; it can be used once.
+      </Text>
     </FormSheet>
+  );
+}
+
+// ---------------------------------------------------------------- vouchers
+
+const VOUCHER_FILTERS = ['All', 'Not used', 'Used', 'Expired'] as const;
+
+function VoucherList({ vouchers }: { vouchers: Voucher[] }) {
+  const { customers, today } = useApp();
+  const [filter, setFilter] = useState<(typeof VOUCHER_FILTERS)[number]>('All');
+  const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id;
+  const statusOf = (v: Voucher) => (v.usedOn ? 'Used' : v.validUntil < today ? 'Expired' : 'Not used');
+  const filtered = useMemo(() => vouchers.filter((v) => filter === 'All' || statusOf(v) === filter), [vouchers, filter, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useListControls(filtered, { search: (v) => `${v.code} ${customerName(v.customerId)} ${v.title}`, pageSize: 8 });
+  const columns: Column<Voucher>[] = [
+    { key: 'code', label: 'Code', minWidth: 160, value: (v) => v.code },
+    { key: 'customer', label: 'Customer', flex: 1.4, minWidth: 150, value: (v) => customerName(v.customerId) },
+    { key: 'amount', label: 'Amount', minWidth: 90, align: 'right', value: (v) => formatINR(v.amount) },
+    { key: 'title', label: 'Title', flex: 1.4, minWidth: 160, value: (v) => v.title },
+    { key: 'valid', label: 'Valid until', minWidth: 110, value: (v) => formatDate(v.validUntil) },
+    { key: 'by', label: 'Given by', minWidth: 130, value: (v) => v.issuedBy ?? '—' },
+    {
+      key: 'status',
+      label: 'Status',
+      minWidth: 150,
+      render: (v) => {
+        const st = statusOf(v);
+        return <Badge label={st === 'Used' ? `Used on ${v.usedOn}` : st} tone={st === 'Used' ? 'info' : st === 'Expired' ? 'neutral' : 'success'} />;
+      },
+    },
+  ];
+  return (
+    <Section title="Gift vouchers" subtitle="Given by hand or by KeyGo at rental milestones; customers use the code when booking">
+      <ListToolbar controls={list} placeholder="Search code, customer or title" filters={<ChipGroup options={VOUCHER_FILTERS} value={filter} onChange={setFilter} />} />
+      <DataTable columns={columns} rows={list.pageRows} rowKey={(v) => v.id ?? v.code} empty={<EmptyState title="No vouchers" message="Vouchers you or KeyGo give appear here." icon={(c) => <Ticket size={22} color={c} />} compact />} />
+      <Pager controls={list} />
+    </Section>
   );
 }
 
@@ -231,7 +273,7 @@ function GiftCatalog({ gifts, setGifts }: { gifts: GiftItem[]; setGifts: (g: Gif
   ];
 
   return (
-    <Section title="Gift catalog" subtitle="Rewards staff can give to customers" action={<Button label="Add gift" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setEditing('new')} />}>
+    <Section title="Gift catalog" subtitle="Things you keep in stock to hand over at the counter (vouchers above are used on bookings)" action={<Button label="Add gift" size="sm" icon={(c) => <Plus size={14} color={c} />} onPress={() => setEditing('new')} />}>
       <ListToolbar controls={list} placeholder="Search gifts" filters={<ChipGroup options={KIND_FILTERS} value={filter} onChange={setFilter} />} />
       <DataTable columns={columns} rows={list.pageRows} rowKey={(g) => g.id} empty={<EmptyState title="No gifts" message="Add a gift to start rewarding customers." icon={(c) => <Package size={22} color={c} />} compact />} />
       <Pager controls={list} />
@@ -303,28 +345,5 @@ function GiftSheet({ gift, onClose, onSave }: { gift: GiftItem | null; onClose: 
       </FormRow>
       <ToggleRow label="Active" description="Inactive gifts cannot be sent" value={active} onValueChange={setActive} />
     </FormSheet>
-  );
-}
-
-// ---------------------------------------------------------------- history
-
-function DispatchHistory({ gifts, dispatches }: { gifts: GiftItem[]; dispatches: GiftDispatch[] }) {
-  const { customers } = useApp();
-  const customerName = (id: string) => customers.find((c) => c.id === id)?.name ?? id;
-  const giftName = (id: string) => gifts.find((g) => g.id === id)?.name ?? 'Removed gift';
-  const list = useListControls(dispatches, { search: (d) => `${customerName(d.customerId)} ${giftName(d.giftId)} ${d.note}`, pageSize: 5 });
-  const columns: Column<GiftDispatch>[] = [
-    { key: 'date', label: 'Date', minWidth: 110, value: (d) => formatDate(d.date) },
-    { key: 'customer', label: 'Customer', flex: 1.4, minWidth: 150, value: (d) => customerName(d.customerId) },
-    { key: 'gift', label: 'Gift', flex: 1.4, minWidth: 170, value: (d) => giftName(d.giftId) },
-    { key: 'note', label: 'Note', flex: 1.6, minWidth: 170, value: (d) => d.note || '—' },
-    { key: 'status', label: 'Status', minWidth: 140, render: () => <Badge label="Simulated" tone="warning" /> },
-  ];
-  return (
-    <Section title="Gift history" subtitle="Gifts recorded from this page">
-      <ListToolbar controls={list} placeholder="Search customer, gift or note" />
-      <DataTable columns={columns} rows={list.pageRows} rowKey={(d) => d.id} empty={<EmptyState title="No gifts recorded" message="Gifts you send appear here." compact />} />
-      <Pager controls={list} />
-    </Section>
   );
 }
