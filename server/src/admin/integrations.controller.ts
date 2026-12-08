@@ -7,6 +7,7 @@ import { StoreService } from '../domain/store.service';
 import { TraccarService } from '../gps/traccar.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { SmsService } from '../messaging/sms.service';
 
 @ApiTags('admin')
 @ApiBearerAuth()
@@ -20,6 +21,7 @@ export class IntegrationsController {
     private readonly traccar: TraccarService,
     private readonly whatsapp: WhatsAppService,
     private readonly store: StoreService,
+    private readonly sms: SmsService,
   ) {}
 
   @Get('status')
@@ -57,8 +59,8 @@ export class IntegrationsController {
       }
     }
 
-    const providers = await this.store.setting<{ key: string; configured?: boolean }[]>('notifications.providers', []);
-    const smsConfigured = Array.isArray(providers) && providers.some((p) => p.key === 'sms' && p.configured);
+    // SMS is set up when the MSG91 key is on the server (Level 12)
+    const smsConfigured = this.sms.configured;
     const manualTolls = await this.store.setting<unknown[]>('fastag.manual', []);
 
     return {
@@ -94,6 +96,7 @@ export class IntegrationsController {
         whatsappStatus: wa.status,
         whatsappPhone: wa.phone,
         smsStatus: smsConfigured ? ('configured' as const) : ('unconfigured' as const),
+        smsProvider: 'MSG91',
       },
     };
   }

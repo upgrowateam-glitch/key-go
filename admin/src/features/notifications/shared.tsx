@@ -1,9 +1,7 @@
-import { useRouter } from '@/shims/expo-router';
-import { CalendarClock, Info, Landmark, Leaf, RotateCcw, Send, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react-native';
-import { ReactNode, useState } from 'react';
+import { CalendarClock, Info, Landmark, Leaf, RotateCcw, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react-native';
+import { ReactNode } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
-import { Button, ChipGroup, Field, FormSheet, SegmentedControl, SimulatedNote, type Tone } from '../../components/kit';
-import { useApp } from '../../context/AppContext';
+import { type Tone } from '../../components/kit';
 import { daysBetween } from '../../lib/format';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { MessageLogEntry, NotificationChannelSetting, NotificationType } from '../../types';
@@ -80,114 +78,6 @@ export function ChannelSwitch({ label, value, onChange }: { label: string; value
       />
     </View>
   );
-}
-
-export function SendTestSheet({
-  visible,
-  onClose,
-  onSend,
-  initial,
-}: {
-  initial?: SendTestInitial;
-  visible: boolean;
-  onClose: () => void;
-  onSend: (type: ChannelType, channel: Channel, recipient: string, message: string) => void;
-}) {
-  const styles = useThemedStyles(makeStyles);
-  const [type, setType] = useState<ChannelType>(initial?.type ?? 'booking');
-  const [channel, setChannel] = useState<Channel>(initial?.channel ?? 'WhatsApp');
-  const [recipient, setRecipient] = useState('Fleet admin · +91 80 4000 1234');
-  const [message, setMessage] = useState(initial?.message ?? TEMPLATES[initial?.type ?? 'booking']);
-  const [touched, setTouched] = useState(false);
-
-  const recipientError = !recipient.trim()
-    ? 'Recipient is required'
-    : !/\d{6,}/.test(recipient.replace(/[\s-]/g, ''))
-      ? 'Include a phone number (e.g. +91 98765 43210)'
-      : undefined;
-  const messageError = !message.trim() ? 'Message is required' : message.length > 1000 ? 'Keep the message under 1000 characters' : undefined;
-  const segments = Math.max(1, Math.ceil(message.length / 160));
-
-  const submit = () => {
-    setTouched(true);
-    if (recipientError || messageError) return;
-    onSend(type, channel, recipient.trim(), message.trim());
-    setTouched(false);
-  };
-
-  return (
-    <FormSheet
-      visible={visible}
-      title="Send test message"
-      onClose={onClose}
-      onSubmit={submit}
-      footer={
-        <>
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label="Queue test (simulated)" icon={(c) => <Send size={14} color={c} />} onPress={submit} />
-        </>
-      }>
-      <SimulatedNote>Nothing is actually sent. The message is added to the delivery log with a simulated status.</SimulatedNote>
-      <Text style={styles.sheetLabel}>Reminder type</Text>
-      <ChipGroup
-        options={CHANNEL_TYPES}
-        value={type}
-        labels={CHANNEL_LABELS}
-        onChange={(t) => {
-          setType(t);
-          setMessage(TEMPLATES[t]);
-        }}
-      />
-      <Text style={[styles.sheetLabel, { marginTop: 14 }]}>Channel</Text>
-      <SegmentedControl options={['WhatsApp', 'SMS'] as const} value={channel} onChange={setChannel} />
-      <View style={{ height: 14 }} />
-      <Field
-        label="Recipient"
-        required
-        value={recipient}
-        onChangeText={setRecipient}
-        placeholder="Name · +91 98765 43210"
-        error={touched ? recipientError : undefined}
-      />
-      <Field
-        label="Message"
-        required
-        multiline
-        value={message}
-        onChangeText={setMessage}
-        error={touched ? messageError : undefined}
-        hint={channel === 'SMS' ? `${message.length} characters · ${segments} SMS segment${segments > 1 ? 's' : ''}` : `${message.length} characters`}
-      />
-    </FormSheet>
-  );
-}
-
-export interface SendTestInitial {
-  type?: ChannelType;
-  channel?: Channel;
-  message?: string;
-}
-
-/** The send-test sheet: after queueing a message it opens Delivery History, where the simulated status plays out. */
-export function useSendTest() {
-  const { sendTestMessage } = useApp();
-  const router = useRouter();
-  const [initial, setInitial] = useState<SendTestInitial | null>(null);
-  return {
-    open: (values: SendTestInitial = {}) => setInitial(values),
-    sheet: initial ? (
-      <SendTestSheet
-        visible
-        initial={initial}
-        onClose={() => setInitial(null)}
-        onSend={(type, channel, recipient, message) => {
-          sendTestMessage(type, channel, recipient, message);
-          setInitial(null);
-          router.replace('/notifications?tab=delivery-history');
-        }}
-      />
-    ) : null,
-  };
 }
 
 export const makeStyles = (colors: ThemeColors) =>

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { MessagesService } from '../messaging/messages.service';
 import { BookingsService } from './bookings.service';
 import { StoreService } from './store.service';
 import { reminderDueAt, wallNow } from './booking-rules';
@@ -34,7 +35,8 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly bookings: BookingsService,
     private readonly store: StoreService,
-    private readonly whatsapp: WhatsAppService
+    private readonly whatsapp: WhatsAppService,
+    private readonly messages: MessagesService
   ) {}
 
   onModuleInit() {
@@ -82,33 +84,20 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     const b = bookingToApi(row);
     const rules = await this.bookings.bookingRules();
     const car = await this.carName(row.vehicleId);
-    const first = String(b.customerName ?? '').split(' ')[0] || 'there';
     const when = `${dayLabel(b.pickupDate)} at ${time(b.pickupTime)}`;
-    const text =
-      `Hi ${first}, a reminder from KeyGo 🚗\n\n` +
-      `Your ${car} pickup is on ${when}${b.pickupLocation ? ` at ${b.pickupLocation}` : ''}.\n` +
-      `Booking: ${b.id}\n\n` +
-      `Please bring your driving licence and ID card. Reply here if you need to change anything. See you soon!`;
-
-    const channels: string[] = [];
-    let whatsappError: string | undefined;
-    if (row.customerId) {
-      await this.store.notify({
-        type: 'booking',
-        customerId: row.customerId,
-        title: 'Pickup reminder',
-        message: `Your ${car} (${b.id}) pickup is on ${when}.`,
-      });
-      channels.push('app');
-    }
-    if (rules.reminder.whatsapp && b.customerPhone) {
-      try {
-        await this.whatsapp.sendText(String(b.customerPhone), text);
-        channels.push('whatsapp');
-      } catch (e) {
-        whatsappError = (e as Error).message;
-      }
-    }
+    // Level 12: wording and channels from Message settings; Settings → Bookings can still switch its WhatsApp off
+    const { vars } = await this.messages.bookingVars(row);
+    const res = await this.messages.deliver({
+      kind: 'pickup_reminder',
+      vars,
+      customerId: row.customerId,
+      phone: String(b.customerPhone ?? ''),
+      ref: id,
+      manual: true,
+      without: rules.reminder.whatsapp ? [] : ['whatsapp'],
+    });
+    const channels = res.channels;
+    const whatsappError = res.failed.find((f) => f.channel === 'WhatsApp')?.reason;
     await this.store.notify({
       type: 'booking',
       title: 'Pickup reminder sent',

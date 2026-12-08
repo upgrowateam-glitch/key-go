@@ -29,7 +29,7 @@ function ensure(me: AuthPayload, area: Area, access: Exclude<Access, 'none'>) {
 /** Records with their own routes and audit log (driver pay). */
 const PROTECTED_COLLECTIONS = new Set(['driverPayEntries', 'driverSalaries', 'driverPayslips']);
 /** Written only by the server (Level 11): attendance days and commission payouts. Readable as usual. */
-const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts', 'pointsLedger', 'vouchers', 'followUps', 'campaignRuns']);
+const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts', 'pointsLedger', 'vouchers', 'followUps', 'campaignRuns', 'messageLog']);
 
 const maskLicence = (n: string | null) => (n ? `${n.slice(0, 4)} ••••${n.slice(-4)}` : undefined);
 

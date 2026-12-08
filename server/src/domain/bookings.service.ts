@@ -34,6 +34,9 @@ const SERVER_DETAILS = [
   'pointsUsed',
   'marketingDone',
   'marketingReleased',
+  'returnReminder',
+  'paymentReminder',
+  'balanceReminder',
 ] as const;
 /** Lock that makes the day's booking numbers be given out one at a time. */
 const BOOKING_ID_LOCK = 51_302_611;
@@ -219,8 +222,14 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const b = await this.checkConfirmable(id, opts);
     // Confirming never claims a payment: payment status changes only when money is really recorded (receipts)
     const markPaid = opts.markPaid ?? false;
-    return this.patchBooking(id, { status: 'Confirmed', ...(markPaid && b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
+    const saved = await this.patchBooking(id, { status: 'Confirmed', ...(markPaid && b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
+    // Level 12: the booking confirmation message (set by MessagesService; a failed message never undoes the confirmation)
+    if (this.onConfirmed) await this.onConfirmed(id).catch((e: Error) => this.log.warn(`Confirmation message for ${id} failed: ${e.message}`));
+    return saved;
   }
+
+  /** Called after a booking is confirmed (MessagesService sends the confirmation by app, WhatsApp and SMS). */
+  onConfirmed?: (bookingId: string) => Promise<unknown>;
 
   /**
    * Everything confirming would check, without changing anything: still a quotation, not expired, the booking

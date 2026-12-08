@@ -226,7 +226,7 @@ export class MeController {
     }
     const vehicle = await this.bookings.vehicleWithRates(b.vehicleId);
     await this.store.notify({ type: 'booking', title: 'New app booking', message: `${b.customerName} confirmed ${vehicle.name} (${id}) for ${saved?.pickupDate}.` });
-    await this.store.notify({ type: 'booking', customerId: me.sub, title: 'Booking confirmed', message: `Your ${vehicle.name} (${id}) is confirmed for pickup on ${saved?.pickupDate} at ${saved?.pickupTime}.` });
+    // The customer's confirmation (app, WhatsApp, SMS) is sent by the message service when the booking is confirmed
     return saved;
   }
 

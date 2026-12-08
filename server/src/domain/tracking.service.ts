@@ -4,6 +4,7 @@ import { isIsoDate, todayIst } from '../common/dates';
 import { TraccarService, type GpsPosition } from '../gps/traccar.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { MessagesService } from '../messaging/messages.service';
 import { wallNow } from './booking-rules';
 import { BookingsService } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
@@ -51,6 +52,7 @@ export class TrackingService implements OnModuleInit, OnModuleDestroy {
     private readonly bookings: BookingsService,
     private readonly traccar: TraccarService,
     private readonly whatsapp: WhatsAppService,
+    private readonly messages: MessagesService,
   ) {}
 
   onModuleInit() {
@@ -219,19 +221,10 @@ export class TrackingService implements OnModuleInit, OnModuleDestroy {
       const lateH = hoursLabel((now.getTime() - row.returnAt.getTime()) / HOUR);
       const fee = policies.lateFeePerHour ? ` A late fee of ${inr(policies.lateFeePerHour)} per hour applies after the first ${policies.lateGraceMinutes} minutes.` : '';
       await this.store.notify({ type: 'alert', title: 'Rental overdue', message: `${row.id} · ${row.customerName} · ${b.vehicleName ?? ''} was due back ${b.returnDate} ${b.returnTime} (${lateH} late).` });
-      let whatsapp = false;
-      if (row.customerId) {
-        await this.store.notify({ type: 'booking', customerId: row.customerId, title: 'Your rental is overdue', message: `Booking ${row.id} was due back on ${b.returnDate} at ${b.returnTime}. Please return the car or ask KeyGo to extend.${fee}` });
-      }
-      if (row.customerPhone) {
-        const first = String(row.customerName ?? '').split(' ')[0] || 'there';
-        try {
-          await this.whatsapp.sendText(row.customerPhone, `Hi ${first}, your KeyGo rental ${row.id} was due back on ${b.returnDate} at ${b.returnTime}. Please return the car or contact us to extend.${fee}`);
-          whatsapp = true;
-        } catch {
-          // WhatsApp not linked: the app notification still went out
-        }
-      }
+      // Level 12: the customer's message (app, WhatsApp, SMS) uses the wording and channels in Message settings
+      const { vars } = await this.messages.bookingVars(row);
+      const res = await this.messages.deliver({ kind: 'overdue', vars: { ...vars, lateFee: fee }, customerId: row.customerId, phone: row.customerPhone, ref: row.id });
+      const whatsapp = res.channels.includes('whatsapp');
       await this.bookings.setServerDetails(row.id, { overdueAlert: { for: forTime, at: new Date().toISOString(), whatsapp } });
       sent++;
     }

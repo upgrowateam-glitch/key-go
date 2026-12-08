@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { isIsoDate, isoDate, todayIst } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { MessagesService } from '../messaging/messages.service';
 import { wallNow } from './booking-rules';
 import { BookingsService } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
@@ -83,6 +84,7 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
     private readonly store: StoreService,
     private readonly bookings: BookingsService,
     private readonly whatsapp: WhatsAppService,
+    private readonly messages: MessagesService,
   ) {}
 
   onModuleInit() {
@@ -194,8 +196,6 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
   async checkReminders() {
     const { items } = await this.dueList();
     const sentLog = obj(await this.store.setting<Json>(ALERT_LOG_KEY, {}));
-    const company = obj(await this.store.setting<Json>('settings.company', {}));
-    const companyPhone = str(company.phone);
     const fresh: DueItem[] = [];
     for (const i of items) {
       const stage = this.alertStage(i);
@@ -209,14 +209,12 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
       await this.store.notify({ type: 'alert', title: `${what} ${i.stage === 'overdue' ? 'overdue' : 'due soon'}`, message: `${i.vehicleName} · ${i.vehicleNumber}: ${i.label}.` });
     }
     let whatsapp = false;
-    if (fresh.length && companyPhone) {
+    if (fresh.length) {
+      // Level 12: to KeyGo's phone by WhatsApp/SMS as set in Message settings, and written to the delivery log
       const lines = fresh.slice(0, 12).map((i) => `• ${i.vehicleNumber} ${i.kind}: ${i.label}`);
-      try {
-        await this.whatsapp.sendText(companyPhone, `KeyGo fleet reminders (${fresh.length}):\n${lines.join('\n')}${fresh.length > 12 ? `\n…and ${fresh.length - 12} more in Maintenance.` : ''}`);
-        whatsapp = true;
-      } catch {
-        // WhatsApp not linked: the admin notifications still went out
-      }
+      const alerts = `${lines.join('\n')}${fresh.length > 12 ? `\n…and ${fresh.length - 12} more in Maintenance.` : ''}`;
+      const res = await this.messages.deliver({ kind: 'fleet_alerts', vars: { alerts }, title: `Fleet reminders (${fresh.length})` });
+      whatsapp = res.channels.includes('whatsapp');
     }
     if (fresh.length) await this.store.saveSetting(ALERT_LOG_KEY, sentLog, 'maintenance-check');
     return { checked: items.length, alerted: fresh.length, whatsapp };

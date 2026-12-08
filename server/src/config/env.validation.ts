@@ -78,6 +78,16 @@ class Env {
   @IsOptional()
   @IsString()
   RAZORPAY_WEBHOOK_SECRET?: string;
+
+  /** Level 12: SMS through MSG91 (empty = SMS not set up). */
+  @IsOptional()
+  @IsString()
+  MSG91_AUTH_KEY?: string;
+
+  /** Only for tests: another address for MSG91's send API. */
+  @IsOptional()
+  @IsString()
+  MSG91_API_URL?: string;
 }
 
 export function validateEnv(config: Record<string, unknown>) {

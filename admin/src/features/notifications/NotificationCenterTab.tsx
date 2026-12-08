@@ -7,7 +7,8 @@ import { useThemeColors, useThemedStyles } from '../../theme';
 import { readNotificationsStore } from '../../services/notifications';
 import type { NotificationItem, NotificationType } from '../../types';
 import { ListToolbar, Pager, useListControls, WithStore } from './listControls';
-import { knownType, makeStyles, TYPE_META, useSendTest } from './shared';
+import { useRouter } from '@/shims/expo-router';
+import { knownType, makeStyles, TYPE_META } from './shared';
 
 const INBOX_FILTERS = ['All', 'Unread', 'Booking', 'Return', 'Insurance', 'PUC', 'Service', 'EMI', 'Alerts'] as const;
 type InboxFilter = (typeof INBOX_FILTERS)[number];
@@ -29,7 +30,7 @@ export default function NotificationCenterTab() {
 function Inbox({ readIds, setReadIds }: { readIds: string[]; setReadIds: (ids: string[]) => void }) {
   const { notifications: allNotifications, markAllNotificationsRead, showToast } = useApp();
   const styles = useThemedStyles(makeStyles);
-  const sendTest = useSendTest();
+  const router = useRouter();
   const [filter, setFilter] = useState<InboxFilter>('All');
 
   // Customer-facing notifications live in the customer portal, not the admin inbox
@@ -57,7 +58,7 @@ function Inbox({ readIds, setReadIds }: { readIds: string[]; setReadIds: (ids: s
         </View>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {filter !== 'All' ? <Button label="Reset filter" size="sm" variant="ghost" onPress={() => setFilter('All')} /> : null}
-          <Button label="Send test" size="sm" variant="outline" icon={(c) => <Send size={14} color={c} />} onPress={() => sendTest.open()} />
+          <Button label="Send test" size="sm" variant="outline" icon={(c) => <Send size={14} color={c} />} onPress={() => router.replace('/notifications?tab=templates')} />
           <Button
             label="Mark all read"
             size="sm"
@@ -94,7 +95,6 @@ function Inbox({ readIds, setReadIds }: { readIds: string[]; setReadIds: (ids: s
         )}
       </Card>
       <Pager controls={list} />
-      {sendTest.sheet}
     </View>
   );
 }

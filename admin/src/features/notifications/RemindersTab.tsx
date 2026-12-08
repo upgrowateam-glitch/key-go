@@ -7,11 +7,12 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import { daysBetween, formatDate, formatINR } from '../../lib/format';
 import { isOverdue, reminderState } from '../../lib/lifecycle';
-import { defaultNextDue, fetchLoans, fetchPayments, outstandingFor } from '../../services/finance';
+import { chargesOutstanding, defaultNextDue, fetchLoans, fetchPayments, outstandingFor } from '../../services/finance';
 import { effectiveReminderStatus } from '../../services/maintenance';
 import { useResource } from '../../services/mockClient';
-import { sendWhatsAppText } from '../../services/whatsapp';
+import { api } from '../../lib/api';
 import type { Booking, MaintenanceReminder, MaintenanceReminderType, NotificationType, Vehicle } from '../../types';
+import { sendBookingMessage, type MessageKind } from './ServerMessages';
 import { dueBadge, makeStyles, TYPE_META } from './shared';
 
 const RENEWAL_WINDOW_DAYS = 60;
@@ -27,7 +28,7 @@ interface RenewalItem {
 }
 
 export default function RemindersTab() {
-  const { bookings, vehicles, maintenanceReminders, notificationSettings, today, completeReminder, sendReminder, sendCustomerCommunication, showToast } = useApp();
+  const { bookings, vehicles, maintenanceReminders, today, completeReminder, sendReminder, showToast } = useApp();
   const { cols } = useResponsive();
   const colors = useThemeColors();
   const payRes = useResource(fetchPayments);
@@ -40,40 +41,31 @@ export default function RemindersTab() {
   const hit = (...parts: (string | undefined)[]) => !q || parts.join(' ').toLowerCase().includes(q);
   const show = (key: ReminderFilter) => filter === 'All' || filter === key;
 
-  const channelFor = (type: NotificationType): 'WhatsApp' | 'SMS' => {
-    const setting = notificationSettings.find((s) => s.type === type);
-    return setting?.sms && !setting?.whatsapp ? 'SMS' : 'WhatsApp';
-  };
-
-  const notifyCustomer = async (
-    key: string,
-    b: Booking,
-    type: 'booking' | 'return' | 'insurance' | 'emission' | 'service' | 'emi',
-    title: string,
-    message: string,
-  ) => {
+  // Level 12: every "send" here goes through KeyGo's server (app, WhatsApp, SMS as set in Templates) and its delivery log
+  const sendKind = async (key: string, kind: MessageKind, b: Booking) => {
     setBusyId(key);
-    const ch = channelFor(type);
-    const setting = notificationSettings.find((s) => s.type === type);
-    let sentLiveWa = false;
-    if (b.customerPhone && (setting?.whatsapp ?? true)) {
-      try {
-        await sendWhatsAppText(b.customerPhone, message);
-        sentLiveWa = true;
-      } catch {
-        // WhatsApp session may be unlinked — fall back cleanly to in-app + Delivery History log
-      }
+    try {
+      showToast(`${b.customerName}: ${await sendBookingMessage(kind, b.id)}`);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setBusyId(null);
     }
-    sendCustomerCommunication({
-      customerId: b.customerId,
-      recipient: b.customerPhone || b.customerName,
-      channel: ch,
-      type,
-      title,
-      message,
-    });
-    setBusyId(null);
-    showToast(sentLiveWa ? `${title} sent via WhatsApp & Customer App` : `${title} sent to Customer App & logged (${ch})`);
+  };
+  const sendText = async (key: string, b: Booking, title: string, message: string) => {
+    if (!b.customerId) {
+      showToast('This booking has no customer account to message.');
+      return;
+    }
+    setBusyId(key);
+    try {
+      const r = await api<{ channels: string[] }>('/admin/messages/custom', { method: 'POST', body: { customerId: b.customerId, title, message } });
+      showToast(`${b.customerName}: sent by ${r.channels.join(', ') || 'no channel'}`);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const bookingReminders = useMemo(
@@ -137,8 +129,11 @@ export default function RemindersTab() {
   const overdueReturns = returns.filter((b) => isOverdue(b, today) && hit(b.customerName, b.vehicleName, b.id, b.vehicleNumber));
 
   const payments = payRes.data ?? [];
-  const duePayments = bookings
-    .map((b) => ({ b, due: outstandingFor(b, payments) }))
+  // Rent still to pay, and charges after the return still unpaid (each has its own message)
+  const duePayments = [
+    ...bookings.map((b) => ({ b, due: outstandingFor(b, payments), kind: 'payment_due' as MessageKind, what: 'Rent' })),
+    ...bookings.map((b) => ({ b, due: chargesOutstanding(b, payments), kind: 'balance_due' as MessageKind, what: 'Charges after return' })),
+  ]
     .filter((x) => x.due > 0 && hit(x.b.customerName, x.b.vehicleName, x.b.id, x.b.vehicleNumber))
     .sort((a, z) => z.due - a.due);
 
@@ -195,10 +190,9 @@ export default function RemindersTab() {
                     disabled={busyId === `conf-${b.id}`}
                     icon={(c) => <Send size={12} color={c} />}
                     onPress={() =>
-                      notifyCustomer(
+                      sendText(
                         `conf-${b.id}`,
                         b,
-                        'booking',
                         'Booking update',
                         `Hi ${b.customerName.split(' ')[0]}, your KeyGo booking ${b.id} (${b.vehicleName}) for ${formatDate(b.pickupDate)} is ready for confirmation.`
                       )
@@ -229,14 +223,8 @@ export default function RemindersTab() {
                       setBusyId(`pickup-${b.id}`);
                       try {
                         await sendReminder(b.id);
-                      } catch {
-                        await notifyCustomer(
-                          `pickup-${b.id}`,
-                          b,
-                          'booking',
-                          'Pickup reminder',
-                          `Hi ${b.customerName.split(' ')[0]}, reminder: your ${b.vehicleName} (${b.id}) pickup is on ${formatDate(b.pickupDate)} at ${b.pickupTime}.`
-                        );
+                      } catch (e) {
+                        showToast((e as Error).message);
                       } finally {
                         setBusyId(null);
                       }
@@ -265,15 +253,7 @@ export default function RemindersTab() {
                       variant="outline"
                       disabled={busyId === `ret-${b.id}`}
                       icon={(c) => <Send size={12} color={c} />}
-                      onPress={() =>
-                        notifyCustomer(
-                          `ret-${b.id}`,
-                          b,
-                          'return',
-                          'Return reminder',
-                          `Hi ${b.customerName.split(' ')[0]}, your ${b.vehicleName} (${b.id}) is due back on ${formatDate(b.returnDate)} at ${b.returnTime}.`
-                        )
-                      }
+                      onPress={() => void sendKind(`ret-${b.id}`, 'return_reminder', b)}
                     />
                   </View>
                 }
@@ -297,15 +277,7 @@ export default function RemindersTab() {
                     variant="outline"
                     disabled={busyId === `ov-${b.id}`}
                     icon={(c) => <Send size={12} color={c} />}
-                    onPress={() =>
-                      notifyCustomer(
-                        `ov-${b.id}`,
-                        b,
-                        'return',
-                        'Overdue rental return',
-                        `Urgent: Your ${b.vehicleName} (${b.id}) return was scheduled for ${formatDate(b.returnDate)} at ${b.returnTime}. Please return or extend immediately.`
-                      )
-                    }
+                    onPress={() => void sendKind(`ov-${b.id}`, 'overdue', b)}
                   />
                 </View>
               }
@@ -314,29 +286,21 @@ export default function RemindersTab() {
         </ReminderCard> : null}
 
         {show('Payment') ? <ReminderCard title="Payment reminders" subtitle="Billable bookings with unpaid rental balance" type="booking" count={duePayments.length}>
-          {duePayments.map(({ b, due }) => (
+          {duePayments.map(({ b, due, kind, what }) => (
             <ListRow
-              key={b.id}
+              key={`${b.id}-${kind}`}
               title={`${b.customerName} · ${formatINR(due)} due`}
-              subtitle={`${b.id} · ${b.vehicleName}\nTotal ${formatINR(b.totalAmount)} · ${b.status}`}
+              subtitle={`${b.id} · ${b.vehicleName} · ${what}\nTotal ${formatINR(b.totalAmount)} · ${b.status}`}
               right={
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
                   <Badge label="Payment due" tone="warning" />
                   <Button
-                    label="Send payment link"
+                    label="Send payment reminder"
                     size="sm"
                     variant="outline"
                     disabled={busyId === `pay-${b.id}`}
                     icon={(c) => <Send size={12} color={c} />}
-                    onPress={() =>
-                      notifyCustomer(
-                        `pay-${b.id}`,
-                        b,
-                        'booking',
-                        'Payment reminder',
-                        `Hi ${b.customerName.split(' ')[0]}, balance of ${formatINR(due)} is due for booking ${b.id} (${b.vehicleName}). Pay conveniently inside your KeyGo app.`
-                      )
-                    }
+                    onPress={() => void sendKind(`pay-${b.id}`, kind, b)}
                   />
                 </View>
               }

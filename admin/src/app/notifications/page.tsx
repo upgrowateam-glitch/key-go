@@ -12,7 +12,7 @@ export default function NotificationsPage() {
   return (
     <SectionPage
       section="notifications"
-      pendingIntegration="Simulated messaging: real WhatsApp and SMS integration is pending, so nothing is sent. Messages are queued and marked delivered locally, and automation rules do not run."
+      pendingIntegration="Messages are sent by KeyGo's server: in the app, on WhatsApp from KeyGo's linked number, and by SMS once MSG91 is set up. Every WhatsApp and SMS attempt is in Delivery history."
       tabs={{
         'notification-center': NotificationCenterTab,
         reminders: RemindersTab,

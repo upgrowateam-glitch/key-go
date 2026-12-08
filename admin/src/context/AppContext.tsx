@@ -203,16 +203,8 @@ interface AppContextType {
   markAllNotificationsRead: () => void;
   notificationSettings: NotificationChannelSetting[];
   toggleNotificationChannel: (type: NotificationChannelSetting['type'], channel: 'whatsapp' | 'sms') => void;
+  /** Level 12: the server's delivery log (read-only; written by KeyGo when it sends WhatsApp/SMS). */
   messageLog: MessageLogEntry[];
-  sendTestMessage: (type: NotificationChannelSetting['type'], channel: MessageLogEntry['channel'], recipient: string, preview: string) => void;
-  sendCustomerCommunication: (input: {
-    customerId?: string;
-    recipient: string;
-    channel: MessageLogEntry['channel'];
-    type: NotificationChannelSetting['type'];
-    title: string;
-    message: string;
-  }) => void;
 }
 
 const defaultDraft: BookingDraft = {
@@ -342,7 +334,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const [campaigns, setCampaigns, , setCampaignsLocal] = useSyncedList<Campaign>(records('campaigns'), recordSync('campaigns'));
   const [financeEntries, setFinanceEntries, , setFinanceEntriesLocal] = useSyncedList<FinanceEntry>(records('financeEntries'), recordSync('financeEntries'));
   const [notifications, setNotifications, , setNotificationsLocal] = useSyncedList<NotificationItem>(records('notifications'), recordSync('notifications'));
-  const [messageLog, setMessageLog, , setMessageLogLocal] = useSyncedList<MessageLogEntry>(records('messageLog'), recordSync('messageLog'));
+  const [messageLog, , , setMessageLogLocal] = useSyncedList<MessageLogEntry>(records('messageLog'), recordSync('messageLog'));
   const [automations, setAutomations, setAutomationsLocal] = useDocList(automationsDoc, onSaveError);
   const [notificationSettings, setNotificationSettings, setNotificationSettingsLocal] = useDocList(notificationSettingsDoc, onSaveError);
   const [loyaltyTiers, , setLoyaltyTiersLocal] = useDocList(loyaltyTiersDoc, onSaveError);
@@ -933,31 +925,6 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const toggleNotificationChannel = (type: NotificationChannelSetting['type'], channel: 'whatsapp' | 'sms') =>
     setNotificationSettings((prev) => prev.map((s) => (s.type === type ? { ...s, [channel]: !s[channel] } : s)));
 
-  const sendTestMessage: AppContextType['sendTestMessage'] = (type, channel, recipient, preview) => {
-    const id = newId('MSG');
-    setMessageLog((prev) => [{ id, channel, type, recipient, preview, status: 'Sent', time: `${TODAY} ${nowLabel()}` }, ...prev]);
-    showToast(`${channel} message logged for ${recipient}`);
-  };
-
-  const sendCustomerCommunication: AppContextType['sendCustomerCommunication'] = ({ customerId, recipient, channel, type, title, message }) => {
-    const id = newId('MSG');
-    setMessageLog((prev) => [{ id, channel, type, recipient, preview: message, status: 'Delivered', time: `${TODAY} ${nowLabel()}` }, ...prev]);
-    if (customerId) {
-      setNotifications((prev) => [
-        {
-          id: newId('NOTIF'),
-          customerId,
-          type,
-          title,
-          message,
-          time: `${TODAY} ${nowLabel()}`,
-          unread: true,
-        },
-        ...prev,
-      ]);
-    }
-  };
-
   return (
     <AppContext.Provider
       value={{
@@ -1040,8 +1007,6 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         notificationSettings,
         toggleNotificationChannel,
         messageLog,
-        sendTestMessage,
-        sendCustomerCommunication,
       }}>
       {children}
     </AppContext.Provider>
