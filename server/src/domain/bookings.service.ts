@@ -163,7 +163,23 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Confirms a quotation (the clash check runs in saveBooking). An expired quotation must be renewed first. */
-  async confirmQuote(id: string, opts: { byCustomer?: boolean } = {}) {
+  /**
+   * Confirms a quotation (the clash check runs in saveBooking). An expired quotation must be renewed first.
+   * markPaid: also mark the deposit as paid (staff confirming after collecting it; a real online payment). Customers
+   * confirming without a real payment (test mode) stay Unpaid, so KeyGo collects at pickup.
+   */
+  async confirmQuote(id: string, opts: { byCustomer?: boolean; markPaid?: boolean } = {}) {
+    const b = await this.checkConfirmable(id, opts);
+    const markPaid = opts.markPaid ?? !opts.byCustomer;
+    return this.patchBooking(id, { status: 'Confirmed', ...(markPaid && b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
+  }
+
+  /**
+   * Everything confirming would check, without changing anything: still a quotation, not expired, the booking
+   * policies, the documents (customers) and that the car is still free. Used before taking a payment, so money is
+   * never taken for a booking that cannot be confirmed.
+   */
+  async checkConfirmable(id: string, opts: { byCustomer?: boolean } = {}) {
     const b = await this.getBooking(id);
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quotation can be confirmed.');
     await this.checkBookingPolicies({ customerId: b.customerId, pickupAt: b.pickupAt, purpose: b.purpose, byCustomer: false });
@@ -173,7 +189,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       const when = new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
       throw new BadRequestException(`Quotation ${id} expired on ${when}. Renew it to confirm.`);
     }
-    return this.patchBooking(id, { status: 'Confirmed', ...(b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
+    // Customers get a private message here; staff get the one naming the booking in the way (from saveBooking)
+    if (opts.byCustomer && (await this.findClashes(b.vehicleId, b.pickupAt, b.returnAt, id)).length) {
+      throw new ConflictException('Sorry, this car is already booked for these dates. Choose other dates or another car.');
+    }
+    return b;
   }
 
   /** Settings → Booking policies, read as numbers and switches (defaults when never saved). */
@@ -188,6 +208,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       requireLicence: yes(s.requireLicence, true),
       requireAadhaar: yes(s.requireAadhaar, true),
       allowOutstation: yes(s.allowOutstation, true),
+      requireFaceCheck: yes(s.requireFaceCheck, false),
     };
   }
 

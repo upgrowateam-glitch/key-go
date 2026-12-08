@@ -21,6 +21,17 @@ export function onServerStateError(fn: (message: string) => void) {
   };
 }
 
+const MERGED_DOC = 'finance.book';
+/** The ids of every list in a document (what this copy of the portal knew). */
+function knownIds(doc: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!doc || typeof doc !== 'object') return out;
+  for (const [k, v] of Object.entries(doc as Record<string, unknown>)) {
+    if (Array.isArray(v)) out[k] = v.map((x) => (x && typeof x === 'object' ? String((x as { id?: unknown }).id ?? '') : '')).filter(Boolean);
+  }
+  return out;
+}
+
 export interface ServerDoc<T> {
   get: () => T;
   /** Saves the whole document; resolves once the server has it. */
@@ -31,9 +42,16 @@ export function serverDoc<T>(key: string, defaultValue: T): ServerDoc<T> {
   return {
     get: () => (cache.has(key) && cache.get(key) !== null ? (cache.get(key) as T) : defaultValue),
     set: async (value: T) => {
+      // The finance book is also written by the server (online payments). Send the ids this copy knew, so the server
+      // keeps entries added since the portal loaded instead of losing them, and take back its merged copy.
+      const known = key === MERGED_DOC ? knownIds(cache.get(key)) : undefined;
       cache.set(key, value);
       try {
-        await api(`/admin/settings/${encodeURIComponent(key)}`, { method: 'PUT', body: { value } });
+        const res = await api<{ value?: T }>(`/admin/settings/${encodeURIComponent(key)}`, { method: 'PUT', body: known ? { value, known } : { value } });
+        if (key === MERGED_DOC && res?.value) {
+          cache.set(key, res.value);
+          return res.value;
+        }
       } catch (e) {
         listeners.forEach((l) => l(`Could not save: ${(e as Error).message}`));
         throw e;

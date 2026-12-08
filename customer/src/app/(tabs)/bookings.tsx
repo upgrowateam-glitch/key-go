@@ -47,7 +47,6 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState } from '../../lib/lifecycle';
 import { addDays, daysBetween, formatDate, formatINR, formatKm } from '../../lib/format';
 import { amountDue as dueForBooking } from '../../lib/payments';
-import { downloadCustomerReceiptPdf } from '../../lib/pdf';
 import { Booking, Vehicle } from '../../types';
 import { extensionLabel, extensionSummary, quoteExtension, requestExtension, type ExtensionQuote, type ExtensionUnit } from '../../lib/extensions';
 
@@ -177,7 +176,7 @@ export default function MyBookingsScreen() {
       </View>
 
       <View style={{ marginTop: 16 }}>
-        <SimulatedNote>Keyless unlock, GPS trip view and roadside requests are preview actions. Online payments record real transaction receipts in KeyGo.</SimulatedNote>
+        <SimulatedNote>Keyless unlock, GPS trip view and roadside requests are preview actions. Pay the deposit and rental at the KeyGo counter until online payment is switched on; receipts appear here.</SimulatedNote>
       </View>
 
       {sheet?.kind === 'extend' ? (
@@ -671,8 +670,8 @@ function PaymentSheet({ booking: b, due, paid, onClose }: { booking: Booking; du
         <>
           <Button label="Cancel" variant="ghost" disabled={busy} onPress={onClose} />
           <Button
-            label={busy ? 'Opening checkout…' : due > 0 ? `Pay ${formatINR(due)}` : 'Nothing due'}
-            disabled={due <= 0 || busy}
+            label={busy ? 'Opening checkout…' : !liveRazorpay ? 'Pay at the KeyGo counter' : due > 0 ? `Pay ${formatINR(due)}` : 'Nothing due'}
+            disabled={due <= 0 || busy || !liveRazorpay}
             onPress={() => void pay()}
             icon={(c) => <CreditCard size={16} color={c} />}
           />
@@ -697,7 +696,7 @@ function PaymentSheet({ booking: b, due, paid, onClose }: { booking: Booking; du
       <Text style={[styles.metaText, { marginTop: 14 }]}>
         {liveRazorpay
           ? 'Opens Razorpay Checkout (UPI, Cards, NetBanking & Wallets) and saves a verified receipt.'
-          : 'Razorpay keys are not set yet — confirming runs server Test Mode and saves a real receipt.'}
+          : 'Online payment is not switched on yet. Please pay at the KeyGo counter (cash, UPI or card); your receipt appears here.'}
       </Text>
       {error ? <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '600', marginTop: 10 }}>{error}</Text> : null}
     </FormSheet>
@@ -706,7 +705,7 @@ function PaymentSheet({ booking: b, due, paid, onClose }: { booking: Booking; du
 
 function ReceiptSheet({ booking: b, onClose }: { booking: Booking; onClose: () => void }) {
   const styles = useThemedStyles(makeStyles);
-  const { payments, showToast } = useApp();
+  const { payments, openPdf } = useApp();
   const bookingPayments = payments.filter((p) => p.bookingId === b.id);
   const latestPayment = bookingPayments.find((p) => p.status === 'Received') ?? bookingPayments[0];
   const cancelled = b.status === 'Cancelled';
@@ -732,7 +731,7 @@ function ReceiptSheet({ booking: b, onClose }: { booking: Booking; onClose: () =
               variant="outline"
               icon={(c) => <Download size={14} color={c} />}
               onPress={() => {
-                if (!downloadCustomerReceiptPdf(latestPayment, b)) showToast('Receipt PDF downloaded');
+                void openPdf('receipt', latestPayment.id);
               }}
             />
           ) : null}

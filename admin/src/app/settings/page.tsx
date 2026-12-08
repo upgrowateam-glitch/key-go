@@ -10,7 +10,8 @@ import RentalPricingTab from '../../features/settings/RentalPricingTab';
 import BookingPoliciesTab from '../../features/settings/BookingPoliciesTab';
 import PaymentSettingsTab from '../../features/settings/PaymentSettingsTab';
 import NotificationSettingsTab from '../../features/settings/NotificationSettingsTab';
-import TermsTab from '../../features/settings/TermsTab';
+// One set of terms everywhere: the same editor as Rental Agreements → Terms (agreements.terms, used when signing)
+import TermsTab from '../../features/agreements/TermsTab';
 import ThemeTab from '../../features/settings/ThemeTab';
 import IntegrationsTab from '../../features/settings/IntegrationsTab';
 

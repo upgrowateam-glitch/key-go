@@ -25,6 +25,7 @@ import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { downloadAgreementPdf } from '../../lib/documentsPdf';
+import { downloadFromServer } from '../../lib/api';
 import { formatDate, formatINR } from '../../lib/format';
 import { ESignStatus, loadAgreementDetail, logAgreementActivity, sendForESign, setESignStatus } from '../../services/agreements';
 import { useResource } from '../../services/mockClient';
@@ -141,6 +142,11 @@ export default function AgreementDetailsTab() {
   };
   const download = () => {
     logAgreementActivity(a.id, 'Agreement PDF downloaded').then(detail.setData, fail);
+    // Signed on the server: its PDF has the signature, exact terms, signing record and fingerprint
+    if (a.documentHash) {
+      downloadFromServer(`/admin/agreements/${encodeURIComponent(a.id)}/pdf`, `${a.id}.pdf`).catch((e: Error) => showToast(e.message));
+      return;
+    }
     if (b) {
       const ok = downloadAgreementPdf({
         filename: `${a.id}.pdf`,
@@ -205,14 +211,31 @@ export default function AgreementDetailsTab() {
               </View>
             </Card>
 
-            <Section title="E-signature" subtitle={signedOnDevice ? `Signed on device: ${a.signaturePreview}` : request ? `Sent by ${request.channel} to ${request.recipient}` : 'Not yet signed'}>
-              <Stepper steps={ESIGN_STEPS} current={stepCurrent} />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-                <Button label={request ? 'Resend request' : 'Send for e-signature'} size="sm" icon={(c) => <Send size={14} color={c} />} onPress={openSend} />
-                {request?.status === 'Sent' ? <Button label="Mark viewed" size="sm" variant="outline" onPress={() => setPendingStatus('Viewed')} /> : null}
-                {request && request.status !== 'Signed' ? <Button label="Mark e-signed" size="sm" variant="outline" onPress={() => setPendingStatus('Signed')} /> : null}
-              </View>
-              <SimulatedNote>Digital signature is captured on-device. Aadhaar eSign integration is pending, so status changes here are recorded by hand.</SimulatedNote>
+            <Section title="Signature" subtitle={a.signature ? `Signed ${a.signature.via === 'app' ? 'in the KeyGo app' : 'at the counter'}` : a.signaturePreview || 'Not yet signed'}>
+              <Card style={{ gap: 6 }}>
+                {a.signature ? (
+                  <>
+                    <Text style={styles.strong}>Signed by {a.signature.signedBy}</Text>
+                    <Text style={styles.sub}>
+                      {new Date(a.signature.signedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })} (India time)
+                      {a.signature.via === 'staff' && a.signature.staffName ? ` · witnessed by ${a.signature.staffName}` : ''}
+                    </Text>
+                    {a.signature.ip || a.signature.device ? (
+                      <Text style={styles.sub} numberOfLines={2}>
+                        {[a.signature.ip ? `From ${a.signature.ip}` : '', a.signature.device ?? ''].filter(Boolean).join(' · ')}
+                      </Text>
+                    ) : null}
+                    {a.terms ? <Text style={styles.sub}>Terms version {a.terms.version} · {a.terms.clauses.length} clauses, saved as signed</Text> : null}
+                    {a.documentHash ? (
+                      <Text style={[styles.sub, { fontSize: 11 }]} selectable>
+                        Fingerprint {a.documentHash}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : (
+                  <Text style={styles.sub}>Signed before signing records were kept: {a.signaturePreview || 'no signature on file'}.</Text>
+                )}
+              </Card>
             </Section>
 
             <Section title="Fines on this agreement" subtitle={`${a.fines.length} on the fine schedule · ${fines.length} assessed`}>

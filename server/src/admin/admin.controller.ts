@@ -5,6 +5,8 @@ import { Can, CurrentUser, StaffOnly, type AuthPayload } from '../auth/auth.deco
 import { AREA_LABELS, areaOfCollection, areaOfSetting, can, isPrivateSetting, OPERATIONAL_VEHICLE_FIELDS, type Access, type Area } from '../auth/permissions';
 import { rethrowDbError } from '../common/prisma-errors';
 import { BookingsService } from '../domain/bookings.service';
+import { FINANCE_BOOK_KEY, mergeFinanceBook } from '../domain/finance-book';
+import { AgreementsService } from '../domain/agreements.service';
 import { customerFromApi, customerToApi, revealAadhaar, type IdentityDocWithFile, type Json } from '../domain/mappers';
 import { normaliseLicence } from '../domain/licence';
 import { actorOf, AuditService } from '../identity/audit.service';
@@ -62,6 +64,7 @@ export class AdminController {
     private readonly whatsapp: WhatsAppService,
     private readonly realtime: RealtimeService,
     private readonly payments: PaymentsService,
+    private readonly agreements: AgreementsService,
   ) {}
 
   /** Identity documents of one customer (or all customers), for the customer views. */
@@ -221,7 +224,10 @@ export class AdminController {
   put(@Param('collection') collection: string, @Param('id') id: string, @Body() body: Json, @CurrentUser() me: AuthPayload) {
     if (PROTECTED_COLLECTIONS.has(collection)) throw new ForbiddenException('Use the Driver pay screen for salaries, advances and deductions.');
     ensure(me, areaOfCollection(checkName('collection', collection)), 'edit');
-    return this.store.put(collection, checkName('record', id), body);
+    const name = checkName('record', id);
+    // A signed agreement keeps what was signed (signature, terms, money, fingerprint); only its status and notes change
+    if (collection === 'agreements') return this.agreements.protectSigned(name, body).then((safe) => this.store.put(collection, name, safe));
+    return this.store.put(collection, name, body);
   }
 
   @Delete('records/:collection/:id')
@@ -249,9 +255,17 @@ export class AdminController {
 
   @Put('settings/:key')
   @ApiOperation({ summary: 'Save one settings document; the body is { value }' })
-  async saveSetting(@Param('key') key: string, @Body() body: { value: unknown }, @CurrentUser() me: AuthPayload) {
+  async saveSetting(@Param('key') key: string, @Body() body: { value: unknown; known?: Record<string, unknown> }, @CurrentUser() me: AuthPayload) {
     if (reservedSetting(checkName('setting', key))) throw new ForbiddenException('Change access in Settings → Permissions.');
     ensure(me, areaOfSetting(key), 'edit');
+    if (key === FINANCE_BOOK_KEY && body?.value && typeof body.value === 'object') {
+      // Keep payments and ledger lines the server added after this portal loaded (online payments)
+      const value = await this.store.withLock(FINANCE_BOOK_KEY, async () => {
+        const stored = await this.store.setting<Json>(FINANCE_BOOK_KEY, {});
+        return this.store.saveSetting(FINANCE_BOOK_KEY, mergeFinanceBook(stored ?? {}, body.value as Json, body.known), me.name);
+      });
+      return { key, value };
+    }
     const nextValue = key === 'settings.payments' ? await this.payments.mergeSettingsBeforeSave(body?.value ?? null) : (body?.value ?? null);
     const saved = await this.store.saveSetting(key, nextValue, me.name);
     return { key, value: key === 'settings.payments' ? await this.payments.sanitizeSettingsForAdmin(saved) : saved };

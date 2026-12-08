@@ -303,6 +303,14 @@ export interface Agreement {
   securityDeposit: number;
   discount: number;
   fines: AgreementFine[];
+  /** Set by the server when signed: who, when, how and from where. */
+  signature?: { signedBy: string; signedAt: string; via: 'staff' | 'app'; staffName?: string; ip?: string; device?: string };
+  /** The terms and their version exactly as signed. */
+  terms?: { version: number; clauses: { id: string; title: string; body: string }[] };
+  /** SHA-256 fingerprint of what was signed. */
+  documentHash?: string;
+  customerId?: string;
+  vehicleName?: string;
 }
 
 export const CAR_ZONES = [

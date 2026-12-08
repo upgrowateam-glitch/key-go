@@ -29,11 +29,13 @@ import { PaymentsController } from './customer/payments.controller';
 import { PublicPaymentsController } from './customer/public-payments.controller';
 import { StaffSyncService } from './domain/staff-sync.service';
 import { RemindersService } from './domain/reminders.service';
+import { AgreementsService } from './domain/agreements.service';
+import { AgreementsController, CustomerAgreementsController, PublicPdfController } from './admin/agreements.controller';
 import { BookingFlowController } from './admin/booking-flow.controller';
 
 /** The REST API used by the admin portal (/admin) and the customer app (/me, /public). */
 @Module({
-  controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController, IntegrationsController],
-  providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService],
+  controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController, IntegrationsController, AgreementsController, CustomerAgreementsController, PublicPdfController],
+  providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService, AgreementsService],
 })
 export class ApiModule {}

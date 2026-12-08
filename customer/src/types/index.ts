@@ -242,6 +242,11 @@ export interface Agreement {
   securityDeposit: number;
   discount: number;
   fines: AgreementFine[];
+  /** The terms exactly as signed (set by the server). */
+  terms?: { version: number; clauses: { id: string; title: string; body: string }[] };
+  /** Who signed, when and how (set by the server). */
+  signature?: { signedBy: string; signedAt: string; via: 'staff' | 'app' };
+  documentHash?: string;
 }
 
 export const CAR_ZONES = [

@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
-import { Bell, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, XCircle } from 'lucide-react-native';
+import { Bell, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, Send, XCircle } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
@@ -47,7 +47,7 @@ export default function RentalHubScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, updateTripOdometer, role, today } = useApp();
+  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, askToSign, updateTripOdometer, role, today } = useApp();
   const { feed: gpsFeed } = useGpsFeed();
   const [reminding, setReminding] = useState(false);
   const [odoInput, setOdoInput] = useState('');
@@ -156,6 +156,7 @@ export default function RentalHubScreen() {
             <Text style={styles.cardSub}>Set deposit, discount and fines, preview the contract and capture the customer&apos;s signature.</Text>
             <View style={styles.actionsRow}>
               <Button label="Prepare & sign agreement" icon={(c) => <FileSignature size={16} color={c} />} onPress={() => router.push(`/bookings/${enc}/agreement` as any)} />
+              {booking.customerId ? <Button label="Ask customer to sign in the app" variant="outline" icon={(c) => <Send size={16} color={c} />} onPress={() => askToSign(booking.id)} /> : null}
             </View>
           </Card>
         );

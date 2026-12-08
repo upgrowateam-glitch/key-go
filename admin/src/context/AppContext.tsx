@@ -128,7 +128,10 @@ interface AppContextType {
   cancelBooking: (bookingId: string, reason?: string) => Promise<Booking | null>;
   /** Moves a booking that has not started to new times; the server re-prices it and checks clashes. */
   rescheduleBooking: (bookingId: string, window: { pickupDate: string; pickupTime: string; returnDate: string; returnTime: string }) => Promise<Booking | null>;
-  signAgreement: (bookingId: string, input: SignAgreementInput) => Agreement;
+  /** Signs on the server (AGR-<booking ID>); null when refused (the reason is shown). */
+  signAgreement: (bookingId: string, input: SignAgreementInput) => Promise<Agreement | null>;
+  /** Asks the customer to sign in the app (notification, and WhatsApp when linked). */
+  askToSign: (bookingId: string) => Promise<void>;
   recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => InspectionRecord;
   updateTripOdometer: (bookingId: string, odometerKm: number) => void;
   completeRental: (bookingId: string, settlement: SettlementInput) => void;
@@ -318,7 +321,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     save: (c) => api(`/admin/customers/${enc(c.id)}`, { method: 'PUT', body: c }),
     onError: onSaveError,
   });
-  const [agreements, setAgreements, , setAgreementsLocal] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
+  const [agreements, setAgreements, agreementsRef, setAgreementsLocal] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
   const [inspections, setInspections, , setInspectionsLocal] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
   const [staffPunches, setStaffPunches, , setStaffPunchesLocal] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
   const [fastagLogs, setFastagLogs, , setFastagLogsLocal] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
@@ -573,27 +576,26 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     return (await confirmBooking(quote.id)) ?? quote;
   };
 
-  const signAgreement = (bookingId: string, input: SignAgreementInput): Agreement => {
-    const b = bookings.find((x) => x.id === bookingId)!;
-    const agreement: Agreement = {
-      id: newId(`AGR-${TODAY.slice(0, 4)}`),
-      bookingId,
-      customerName: b.customerName,
-      vehicleNumber: b.vehicleNumber,
-      signedDate: TODAY,
-      status: 'Active',
-      depositTermsAccepted: true,
-      signaturePreview: `${input.signedBy} (Digitally Signed)`,
-      signaturePath: input.signaturePath,
-      rentalAmount: b.totalAmount,
-      securityDeposit: input.securityDeposit,
-      discount: input.discount,
-      fines: input.fines,
-    };
-    setAgreements((prev) => [agreement, ...prev]);
-    patchBooking(bookingId, { agreementId: agreement.id, depositAmount: input.securityDeposit });
-    showToast(`Agreement ${agreement.id} signed`);
-    return agreement;
+  const signAgreement = async (bookingId: string, input: SignAgreementInput): Promise<Agreement | null> => {
+    try {
+      const res = await api<{ agreement: Agreement; booking: Booking }>(`/admin/bookings/${enc(bookingId)}/agreement`, { method: 'POST', body: input });
+      setAgreementsLocal([res.agreement, ...agreementsRef.current.filter((a) => a.id !== res.agreement.id)]);
+      takeServerBooking(res.booking);
+      showToast(`Agreement ${res.agreement.id} signed`);
+      return res.agreement;
+    } catch (e) {
+      showToast((e as Error).message);
+      return null;
+    }
+  };
+
+  const askToSign = async (bookingId: string) => {
+    try {
+      const r = await api<{ whatsapp: boolean; whatsappError?: string }>(`/admin/bookings/${enc(bookingId)}/agreement/ask`, { method: 'POST' });
+      showToast(r.whatsapp ? 'Asked to sign: app notification and WhatsApp sent' : 'Asked to sign in the app (WhatsApp not linked)');
+    } catch (e) {
+      showToast((e as Error).message);
+    }
   };
 
   const recordInspection = (
@@ -976,6 +978,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         cancelBooking,
         rescheduleBooking,
         signAgreement,
+        askToSign,
         recordInspection,
         updateTripOdometer,
         completeRental,

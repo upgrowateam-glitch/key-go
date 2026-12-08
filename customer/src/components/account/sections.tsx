@@ -31,7 +31,6 @@ import {
 import { useApp } from '../../context/AppContext';
 import { useContact, phoneDigits } from '../../hooks/useContact';
 import { formatDate, formatINR, formatKm } from '../../lib/format';
-import { downloadCustomerReceiptPdf } from '../../lib/pdf';
 import { ratesFor } from '../../data/pricing';
 import { changePassword, signOut, signOutEverywhere } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -605,7 +604,7 @@ function EmergencyBody() {
 // ---------------------------------------------------------------- Payments
 
 function PaymentsBody() {
-  const { mine, payments } = useMe();
+  const { mine, payments, openPdf } = useMe();
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const list = mine.filter((b) => b.status !== 'Cancelled' || b.paymentStatus !== 'Unpaid');
@@ -655,7 +654,7 @@ function PaymentsBody() {
                       size="sm"
                       variant="outline"
                       icon={(c) => <Download size={13} color={c} />}
-                      onPress={() => downloadCustomerReceiptPdf(p, mine.find((x) => x.id === p.bookingId))}
+                      onPress={() => void openPdf('receipt', p.id)}
                     />
                   ) : null}
                 </View>
@@ -690,7 +689,7 @@ function DepositBody() {
 }
 
 function InvoicesBody() {
-  const { mine, me, payments } = useMe();
+  const { mine, me, payments, openPdf } = useMe();
   const styles = useThemedStyles(makeStyles);
   const [open, setOpen] = useState<string | null>(null);
   const list = mine.filter((b) => paidOn(b) > 0);
@@ -743,7 +742,7 @@ function InvoicesBody() {
                 ))}
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                   {latestTxn && Platform.OS === 'web' ? (
-                    <Button label="Download PDF" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => downloadCustomerReceiptPdf(latestTxn, b)} />
+                    <Button label="Download PDF" size="sm" icon={(c) => <Download size={14} color={c} />} onPress={() => void openPdf('receipt', latestTxn.id)} />
                   ) : null}
                   <Button label="Share receipt" size="sm" variant="outline" icon={(c) => <Share2 size={14} color={c} />} onPress={() => shareText(receipt, () => undefined)} />
                 </View>

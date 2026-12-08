@@ -20,3 +20,19 @@ export const DEFAULT_PENALTIES = [
   { id: 'f3', label: 'Lost key or key fob', amount: 5000, basis: 'Flat', active: true },
   { id: 'f4', label: 'Traffic challan admin fee (plus actual fine)', amount: 250, basis: 'Actual + fee', active: true },
 ];
+
+export const SETTING_TERMS = 'agreements.terms';
+
+/** Starting terms and conditions (staff edit them in Rental Agreements → Terms, or Settings → Terms). */
+export const DEFAULT_TERMS = {
+  version: 1,
+  clauses: [
+    { id: 'tc-1', category: 'Returns', title: 'Return condition', body: 'The vehicle must be returned at the agreed date, time and location with the same fuel/charge level as at pickup.', required: true, active: true },
+    { id: 'tc-2', category: 'Charges', title: 'FASTag tolls', body: 'FASTag toll charges incurred during the rental are billed to the customer and may be deducted from the security deposit.', required: false, active: true },
+    { id: 'tc-3', category: 'Liability', title: 'Traffic violations', body: 'The customer is responsible for traffic violations and challans during the rental period.', required: true, active: true },
+    { id: 'tc-4', category: 'Usage', title: 'Permitted use', body: 'The vehicle must not be used for racing, towing, commercial ride-hailing or driven by anyone not listed on this agreement.', required: true, active: true },
+    { id: 'tc-5', category: 'Liability', title: 'Damage assessment', body: 'Damage beyond the pickup inspection record is assessed at return and charged as per the inspection report.', required: true, active: true },
+    { id: 'tc-6', category: 'Charges', title: 'Deposit refund', body: 'The security deposit is refunded within 48 hours of return after deducting applicable charges.', required: false, active: true },
+    { id: 'tc-7', category: 'Usage', title: 'Lawful driving', body: 'Speed limits and all applicable laws of India must be followed at all times.', required: false, active: true },
+  ],
+};

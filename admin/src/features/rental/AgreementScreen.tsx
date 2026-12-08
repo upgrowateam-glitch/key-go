@@ -17,12 +17,12 @@ import {
     Screen,
     Section,
     SignaturePad,
-    SimulatedNote,
     SplitView,
     StatusBadge,
 } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { downloadAgreementPdf } from '../../lib/documentsPdf';
+import { downloadFromServer } from '../../lib/api';
 import { formatDate, formatINR } from '../../lib/format';
 import { activePenalties, activeTerms } from '../../services/agreements';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
@@ -49,6 +49,7 @@ export default function AgreementScreen() {
   const [accepted, setAccepted] = useState(false);
   const [depositAccepted, setDepositAccepted] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [signing, setSigning] = useState(false);
 
   if (!booking) {
     return (
@@ -73,21 +74,30 @@ export default function AgreementScreen() {
       }
     : { deposit: num(deposit), discount: num(discount), fines, signer, signature, signedDate: undefined as string | undefined };
 
-  const onSign = () => {
-    signAgreement(booking.id, {
+  const onSign = async () => {
+    if (signing) return;
+    setSigning(true);
+    const signed = await signAgreement(booking.id, {
       signaturePath: signature,
       signedBy: signer.trim(),
       securityDeposit: num(deposit),
       discount: num(discount),
       fines: fines.filter((f) => f.label.trim()),
     });
-    router.replace(`/bookings/${encodeURIComponent(booking.id)}` as any);
+    setSigning(false);
+    // Refused (e.g. documents not verified yet): stay here, the reason is shown
+    if (signed) router.replace(`/bookings/${encodeURIComponent(booking.id)}` as any);
   };
 
   const downloadPdf = () => {
+    // A signed agreement: the server's PDF (signature, exact terms, signing record, fingerprint)
+    if (existing) {
+      downloadFromServer(`/admin/agreements/${encodeURIComponent(existing.id)}/pdf`, `${existing.id}.pdf`).catch((e: Error) => showToast(e.message));
+      return;
+    }
     const ok = downloadAgreementPdf({
-      filename: `${existing?.id ?? booking.id}-agreement.pdf`,
-      agreementId: existing?.id,
+      filename: `${booking.id}-agreement-draft.pdf`,
+      agreementId: undefined,
       booking,
       deposit: doc.deposit,
       discount: doc.discount,
@@ -131,7 +141,7 @@ export default function AgreementScreen() {
                 <Text style={styles.body}>
                   Signed by {doc.signer} on {formatDate(existing.signedDate)}. The agreement is {existing.status.toLowerCase()} and can no longer be edited.
                 </Text>
-                <SimulatedNote>Digital signature captured on-device. Legal e-sign / Aadhaar eSign integration is pending.</SimulatedNote>
+                <Text style={{ fontSize: 12, color: '#5B6560', marginTop: 8 }}>The signature is saved with the date, time, device and a fingerprint of this agreement. Nothing can be changed after signing.</Text>
                 <Button label="Back to rental" variant="ghost" onPress={() => router.replace(`/bookings/${encodeURIComponent(booking.id)}` as any)} />
               </Card>
             </Section>

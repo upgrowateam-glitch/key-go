@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { Path } from 'react-native-svg';
 import { Download, FileText } from 'lucide-react-native';
 import { useApp } from '../../../context/AppContext';
-import { downloadCustomerAgreementPdf } from '../../../lib/pdf';
+import { api } from '../../../lib/api';
 import { boxShadow, useThemedStyles, type ThemeColors } from '../../../theme';
 import {
   Badge,
@@ -19,29 +19,20 @@ import {
   Screen,
   Section,
   SignaturePad,
-  SimulatedNote,
   SplitView,
   StatusBadge,
 } from '../../../components/kit';
 import { AgreementFine, Booking } from '../../../types';
 import { formatDate, formatINR } from '../../../lib/format';
 
-const TERMS = [
-  'The vehicle must be returned at the agreed date, time and location with the same fuel/charge level as at pickup.',
-  'FASTag toll charges incurred during the rental are billed to the customer and may be deducted from the security deposit.',
-  'The customer is responsible for traffic violations and challans during the rental period.',
-  'The vehicle must not be used for racing, towing, commercial ride-hailing or driven by anyone not listed on this agreement.',
-  'Damage beyond the pickup inspection record is assessed at return and charged as per the inspection report.',
-  'The security deposit is refunded within 48 hours of return after deducting applicable charges.',
-  'Speed limits and all applicable laws of India must be followed at all times.',
-];
+type Clause = { id: string; title: string; body: string };
 
 export default function AgreementScreen() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, agreements, signAgreement, showToast, currentCustomerId, standardFines } = useApp();
+  const { bookings, agreements, signAgreement, openPdf, currentCustomerId, standardFines } = useApp();
   const booking = bookings.find((b) => b.id === bookingId && b.customerId === currentCustomerId);
   const existing = agreements.find((a) => a.bookingId === bookingId);
 
@@ -50,6 +41,18 @@ export default function AgreementScreen() {
   const [accepted, setAccepted] = useState(false);
   const [depositAccepted, setDepositAccepted] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [signing, setSigning] = useState(false);
+  // The terms and fines in force, from KeyGo (the same ones staff use); a signed agreement shows the ones it was signed with
+  const [current, setCurrent] = useState<{ terms: Clause[]; fines: AgreementFine[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<{ terms: { clauses: Clause[] }; fines: AgreementFine[] }>('/me/agreement-terms')
+      .then((r) => live && setCurrent({ terms: r.terms.clauses, fines: r.fines }))
+      .catch(() => live && setCurrent({ terms: [], fines: [] }));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   if (!booking) {
     return (
@@ -60,8 +63,9 @@ export default function AgreementScreen() {
     );
   }
 
-  const fines = existing?.fines ?? standardFines;
-  const canSign = !existing && signature.length > 10 && accepted && depositAccepted && signer.trim().length > 1;
+  const fines = existing?.fines ?? current?.fines ?? standardFines;
+  const terms: Clause[] = existing?.terms?.clauses ?? current?.terms ?? [];
+  const canSign = !existing && !signing && terms.length > 0 && signature.length > 10 && accepted && depositAccepted && signer.trim().length > 1;
 
   const doc = existing
     ? {
@@ -74,28 +78,24 @@ export default function AgreementScreen() {
       }
     : { deposit: booking.depositAmount, discount: booking.discount, fines, signer, signature, signedDate: undefined as string | undefined };
 
-  const onSign = () => {
-    signAgreement(booking.id, { signaturePath: signature, signedBy: signer.trim() });
-    router.replace(`/rental/${encodeURIComponent(booking.id)}` as any);
+  const onSign = async () => {
+    if (!canSign) return;
+    setSigning(true);
+    const signed = await signAgreement(booking.id, { signaturePath: signature, signedBy: signer.trim() });
+    setSigning(false);
+    // Refused (e.g. KeyGo still has to verify the licence): stay here, the reason is shown
+    if (signed) router.replace(`/rental/${encodeURIComponent(booking.id)}` as any);
   };
 
+  // The signed agreement as KeyGo's PDF (signature, exact terms, signing record); opens on the phone
   const downloadPdf = () => {
-    const ok = downloadCustomerAgreementPdf({
-      booking,
-      deposit: doc.deposit,
-      discount: doc.discount,
-      fines: doc.fines,
-      signer: doc.signer,
-      signature: doc.signature,
-      signedDate: doc.signedDate,
-    });
-    if (!ok) showToast('PDF download is available on the web portal');
+    if (existing) void openPdf('agreement', existing.id);
   };
 
   const pdfActions = (
     <>
       <Button label="Preview PDF" variant="outline" icon={(c) => <FileText size={15} color={c} />} onPress={() => setPreview(true)} />
-      <Button label="Download PDF" variant="outline" icon={(c) => <Download size={15} color={c} />} onPress={downloadPdf} />
+      {existing ? <Button label="Download PDF" variant="outline" icon={(c) => <Download size={15} color={c} />} onPress={downloadPdf} /> : null}
     </>
   );
 
@@ -123,7 +123,7 @@ export default function AgreementScreen() {
                 <Text style={styles.body}>
                   Signed by {doc.signer} on {formatDate(existing.signedDate)}. The agreement is {existing.status.toLowerCase()} and can no longer be edited.
                 </Text>
-                <SimulatedNote>Digital signature captured on-device. Legal e-sign / Aadhaar eSign integration is pending.</SimulatedNote>
+                <Text style={styles.hint}>Your signature is saved with the date, time and device, and the agreement can no longer be changed.</Text>
                 <Button label="Back to rental" variant="ghost" onPress={() => router.replace(`/rental/${encodeURIComponent(booking.id)}` as any)} />
               </Card>
             </Section>
@@ -144,9 +144,11 @@ export default function AgreementScreen() {
 
               <Section title="Terms & conditions">
                 <Card>
-                  {TERMS.map((t, i) => (
-                    <Text key={i} style={styles.term}>
-                      {i + 1}. {t}
+                  {terms.length === 0 ? <Text style={styles.hint}>Loading the terms…</Text> : null}
+                  {terms.map((t, i) => (
+                    <Text key={t.id || i} style={styles.term}>
+                      {i + 1}. {t.title ? `${t.title}: ` : ''}
+                      {t.body}
                     </Text>
                   ))}
                   <View style={{ marginTop: 8 }}>
@@ -162,7 +164,7 @@ export default function AgreementScreen() {
                   <Field label="Signer full name" value={signer} onChangeText={setSigner} required />
                   <SignaturePad value={signature} onChange={setSignature} signerName={signer} />
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
-                    <Button label="Sign & activate agreement" disabled={!canSign} onPress={onSign} />
+                    <Button label={signing ? 'Signing…' : 'Sign & activate agreement'} disabled={!canSign} onPress={onSign} />
                   </View>
                   {!canSign ? <Text style={styles.hint}>Accept both checkboxes, enter the signer name and draw a signature to continue.</Text> : null}
                 </Card>
@@ -178,7 +180,7 @@ export default function AgreementScreen() {
         }
       />
 
-      <FormSheet visible={preview} title="PDF preview" onClose={() => setPreview(false)} onSubmit={downloadPdf} footer={<Button label="Download PDF" onPress={downloadPdf} />}>
+      <FormSheet visible={preview} title="Agreement preview" onClose={() => setPreview(false)} onSubmit={() => setPreview(false)} footer={existing ? <Button label="Download PDF" onPress={downloadPdf} /> : <Button label="Close" onPress={() => setPreview(false)} />}>
         <AgreementDocument booking={booking} doc={doc} printable />
       </FormSheet>
     </Screen>

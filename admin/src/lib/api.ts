@@ -61,6 +61,21 @@ export async function errorFrom(res: Response): Promise<ApiError> {
   return new ApiError(message, res.status);
 }
 
+/** Downloads a file the server makes (e.g. an agreement or receipt PDF) with the staff sign-in. */
+export async function downloadFromServer(path: string, filename: string) {
+  const token = readToken();
+  const res = await fetch(`${API_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw await errorFrom(res);
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';

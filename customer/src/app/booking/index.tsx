@@ -24,7 +24,6 @@ import {
   Screen,
   Section,
   SegmentedControl,
-  SimulatedNote,
   SplitView,
   Stepper,
   VehiclePhoto,
@@ -53,7 +52,7 @@ export default function BookingFlowScreen() {
   const insets = useSafeAreaInsets();
   const { isPhone } = useResponsive();
   const params = useLocalSearchParams<{ vehicleId?: string }>();
-  const { vehicles, bookings, customers, currentCustomerId, bookingDraft, setBookingDraft, createQuote, confirmBooking, showToast, resolveBookingId, refreshMe } = useApp();
+  const { vehicles, bookings, customers, currentCustomerId, bookingDraft, setBookingDraft, createQuote, showToast, resolveBookingId, refreshMe, payBookingOnline, paymentGateway } = useApp();
 
   const bookable = vehicles.filter((v) => v.status === 'Available');
   const [vehicleId, setVehicleId] = useState(params.vehicleId ?? bookable[0]?.id ?? vehicles[0].id);
@@ -152,13 +151,22 @@ export default function BookingFlowScreen() {
     if (step === 2 && !docsValid) return;
     if (step === 3) {
       if (!booking || paying) return;
-      // Wait for the server: it checks the car is still free and the documents are on file
+      // The server checks the car is still free and the documents are on file before any money is taken.
+      // With online payment switched on this opens Razorpay; until then it confirms and the deposit is paid at pickup.
       setPaying(true);
-      const ok = await confirmBooking(booking.id);
-      setPaying(false);
-      if (!ok) return;
-      showToast('Payment simulated — no money was charged');
-      setDone(true);
+      try {
+        const res = await payBookingOnline(booking.id, payMethod);
+        if (res.cancelled) {
+          showToast('Payment cancelled');
+          return;
+        }
+        showToast(res.mode === 'razorpay' ? 'Payment received · booking confirmed' : 'Booking confirmed · pay the deposit at pickup');
+        setDone(true);
+      } catch (e) {
+        showToast((e as Error).message);
+      } finally {
+        setPaying(false);
+      }
       return;
     }
     setTriedNext(false);
@@ -244,7 +252,7 @@ export default function BookingFlowScreen() {
               </View>
               {!isPhone ? <Button label="Back" variant="ghost" onPress={back} /> : null}
               <Button
-                label={step === 1 ? (booking ? 'Continue' : 'Accept quote') : step === 3 ? (paying ? 'Confirming…' : `Pay ${formatINR(quote.deposit)} deposit`) : 'Continue'}
+                label={step === 1 ? (booking ? 'Continue' : 'Accept quote') : step === 3 ? (paying ? 'Confirming…' : paymentGateway.mode === 'razorpay' ? `Pay ${formatINR(quote.deposit)} deposit` : 'Confirm booking') : 'Continue'}
                 size="lg"
                 disabled={paying}
                 onPress={next}
@@ -364,7 +372,7 @@ export default function BookingFlowScreen() {
               )}
 
               {step === 3 && (
-                <Section title="Payment" subtitle={`Pay the ${formatINR(quote.deposit)} refundable deposit now; the rental amount is charged at pickup.`}>
+                <Section title="Payment" subtitle={paymentGateway.mode === 'razorpay' ? `Pay the ${formatINR(quote.deposit)} refundable deposit now; the rental amount is charged at pickup.` : `Online payment is not switched on yet: confirm now and pay the ${formatINR(quote.deposit)} deposit at pickup.`}>
                   <Card>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                       {PAY_METHODS.map((m) => {
@@ -397,7 +405,7 @@ export default function BookingFlowScreen() {
                       {payMethod === 'Net banking' ? <ChipGroup options={['HDFC', 'ICICI', 'SBI', 'Axis'] as const} value="HDFC" onChange={() => undefined} /> : null}
                       {payMethod === 'Wallet' ? <ChipGroup options={['Paytm', 'PhonePe', 'Amazon Pay'] as const} value="Paytm" onChange={() => undefined} /> : null}
                     </View>
-                    <SimulatedNote>Online payment is a UI placeholder — no payment gateway is connected and no money is charged.</SimulatedNote>
+                    {paymentGateway.mode === 'razorpay' ? <Text style={styles.docNote}>You pay securely in Razorpay Checkout and get a receipt.</Text> : <Text style={styles.docNote}>No money is taken in the app yet. KeyGo collects the deposit at pickup and gives you a receipt.</Text>}
                   </Card>
                 </Section>
               )}

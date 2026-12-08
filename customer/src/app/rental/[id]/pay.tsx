@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle2, ShieldCheck } from 'lucide-react-native';
 import { useApp } from '../../../context/AppContext';
-import { Badge, Button, Card, ChipGroup, EmptyState, FormScope, PageHeader, Screen, Section, SimulatedNote } from '../../../components/kit';
+import { Badge, Button, Card, ChipGroup, EmptyState, FormScope, PageHeader, Screen, Section } from '../../../components/kit';
 import { amountDue } from '../../../lib/payments';
 import { formatINR } from '../../../lib/format';
 import { useThemeColors } from '../../../theme';
@@ -69,31 +69,32 @@ export default function PaymentScreen() {
     <FormScope onSubmit={() => void pay()} allowEnterAnywhere>
       <Screen maxWidth={640}>
         <PageHeader
-          eyebrow="Online payment"
-          title={`Pay ${formatINR(due)}`}
+          eyebrow={liveRazorpay ? 'Online payment' : 'Payment'}
+          title={`${liveRazorpay ? 'Pay' : 'Due'} ${formatINR(due)}`}
           subtitle={`${booking.paymentStatus === 'Unpaid' ? 'Refundable security deposit' : 'Rental balance'} · Booking ${booking.id}`}
           back
-          actions={<Badge label={liveRazorpay ? 'Razorpay Checkout' : 'Test mode'} tone={liveRazorpay ? 'success' : 'warning'} />}
+          actions={<Badge label={liveRazorpay ? 'Razorpay Checkout' : 'Pay at counter'} tone={liveRazorpay ? 'success' : 'warning'} />}
         />
-        <Section title="Preferred payment method">
-          <ChipGroup options={METHODS} value={method} onChange={setMethod} />
-        </Section>
+        {liveRazorpay ? (
+          <Section title="Preferred payment method">
+            <ChipGroup options={METHODS} value={method} onChange={setMethod} />
+          </Section>
+        ) : null}
         <Card style={{ marginTop: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <ShieldCheck size={16} color={colors.primaryText} />
             <Text style={{ color: colors.txt, fontSize: 13.5, fontWeight: '700' }}>
-              {liveRazorpay ? 'Secured by Razorpay (UPI, Cards, NetBanking & Wallets)' : 'Server Test Mode — creates a real payment receipt'}
+              {liveRazorpay ? 'Secured by Razorpay (UPI, Cards, NetBanking & Wallets)' : 'Online payment is not switched on yet'}
             </Text>
           </View>
           <Text style={{ color: colors.muted, fontSize: 12.5, marginBottom: 14 }}>
             {liveRazorpay
               ? 'You will complete payment inside Razorpay Checkout and receive an instant receipt.'
-              : 'Razorpay API keys are not set on the server yet, so confirming records a test transaction and receipt.'}
+              : 'Please pay at the KeyGo counter (cash, UPI or card). KeyGo gives you a receipt, and it appears here under your payments.'}
           </Text>
           {error ? <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '600', marginBottom: 10 }}>{error}</Text> : null}
-          <Button label={busy ? 'Opening checkout…' : `Pay ${formatINR(due)}`} size="lg" fullWidth disabled={busy} onPress={() => void pay()} />
+          {liveRazorpay ? <Button label={busy ? 'Opening checkout…' : `Pay ${formatINR(due)}`} size="lg" fullWidth disabled={busy} onPress={() => void pay()} /> : null}
         </Card>
-        {!liveRazorpay ? <SimulatedNote>Test Mode active until Razorpay Key ID &amp; Secret are saved in Admin Settings.</SimulatedNote> : null}
       </Screen>
     </FormScope>
   );

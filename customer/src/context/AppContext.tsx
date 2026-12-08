@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useRef, useState, ReactNode } from 'react';
+import { Linking } from 'react-native';
 import {
   Vehicle,
   Booking,
@@ -91,7 +92,10 @@ interface AppContextType {
   payBookingOnline: (bookingId: string, methodHint?: string) => Promise<OnlinePaymentResult>;
   payments: CustomerPayment[];
   paymentGateway: PaymentGatewayConfig;
-  signAgreement: (bookingId: string, input: SignAgreementInput) => Agreement;
+  /** Signs on the server (AGR-<booking ID>); null when refused (the reason is shown). */
+  signAgreement: (bookingId: string, input: SignAgreementInput) => Promise<Agreement | null>;
+  /** Opens a signed agreement or a payment receipt as a PDF (works on the phone). */
+  openPdf: (kind: 'agreement' | 'receipt', id: string) => Promise<void>;
   toggleKeylessUnlock: (bookingId: string) => void;
   /** Shows the server's copy of a booking after an extension request. */
   showBooking: (b: Booking) => void;
@@ -330,8 +334,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   };
 
   const payBookingOnline = async (bookingId: string, methodHint?: string): Promise<OnlinePaymentResult> => {
-    const targetId = resolveBookingId(bookingId);
-    const result = await enqueue(bookingId, () => startOnlinePayment(targetId, methodHint));
+    // resolved when the queued step runs: a quote made a moment ago has its server ID by then
+    const result = await enqueue(bookingId, () => startOnlinePayment(resolveBookingId(bookingId), methodHint));
     if (result.cancelled) return result;
     if (result.booking) putBooking(bookingId, result.booking);
     if (result.payment) {
@@ -341,42 +345,31 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     return result;
   };
 
-  const signAgreement = (bookingId: string, input: SignAgreementInput): Agreement => {
-    const b = findBooking(bookingId)!;
-    const agreement: Agreement = {
-      id: newNumber(`AGR-${TODAY.slice(0, 4)}`),
-      bookingId,
-      customerName: b.customerName,
-      vehicleNumber: b.vehicleNumber,
-      signedDate: TODAY,
-      status: 'Active',
-      depositTermsAccepted: true,
-      signaturePreview: `${input.signedBy} (Digitally Signed)`,
-      signaturePath: input.signaturePath,
-      rentalAmount: b.totalAmount,
-      securityDeposit: b.depositAmount,
-      discount: b.discount,
-      fines: seed.standardFines,
-    };
-    setAgreements((prev) => [agreement, ...prev]);
-    patchBooking(bookingId, { agreementId: agreement.id });
-    enqueue(bookingId, () =>
-      api<{ agreement: Agreement; booking: Booking }>(`/me/bookings/${encodeURIComponent(bookingId)}/agreement`, {
-        method: 'POST',
-        body: { id: agreement.id, signaturePath: input.signaturePath, signedBy: input.signedBy },
-      })
-    )
-      .then((res) => {
-        setAgreements((prev) => prev.map((a) => (a.id === agreement.id ? res.agreement : a)));
-        putBooking(bookingId, res.booking);
-      })
-      .catch((e: Error) => {
-        setAgreements((prev) => prev.filter((a) => a.id !== agreement.id));
-        putBooking(bookingId, b);
-        showToast(e.message);
-      });
-    showToast(`Agreement ${agreement.id} signed`);
-    return agreement;
+  const signAgreement = async (bookingId: string, input: SignAgreementInput): Promise<Agreement | null> => {
+    try {
+      const res = await enqueue(bookingId, () =>
+        api<{ agreement: Agreement; booking: Booking }>(`/me/bookings/${encodeURIComponent(resolveBookingId(bookingId))}/agreement`, {
+          method: 'POST',
+          body: { signaturePath: input.signaturePath, signedBy: input.signedBy },
+        })
+      );
+      setAgreements((prev) => [res.agreement, ...prev.filter((a) => a.id !== res.agreement.id)]);
+      putBooking(bookingId, res.booking);
+      showToast(`Agreement ${res.agreement.id} signed`);
+      return res.agreement;
+    } catch (e) {
+      showToast((e as Error).message);
+      return null;
+    }
+  };
+
+  const openPdf = async (kind: 'agreement' | 'receipt', id: string) => {
+    try {
+      const { url } = await api<{ url: string }>(`/me/${kind === 'agreement' ? 'agreements' : 'payments'}/${encodeURIComponent(id)}/pdf-link`, { method: 'POST' });
+      await Linking.openURL(url);
+    } catch (e) {
+      showToast((e as Error).message);
+    }
   };
 
   const toggleKeylessUnlock = (bookingId: string) => {
@@ -509,6 +502,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         payments,
         paymentGateway,
         signAgreement,
+        openPdf,
         toggleKeylessUnlock,
         showBooking,
         customers,

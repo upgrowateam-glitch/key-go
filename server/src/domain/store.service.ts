@@ -19,6 +19,18 @@ export class StoreService {
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  /**
+   * Runs `task` after every earlier task with the same key has finished, so read-change-write steps on one document
+   * (the finance book) never overlap within this server.
+   */
+  withLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const run = (this.locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(task);
+    this.locks.set(key, run.catch(() => undefined));
+    return run;
+  }
+
   // ---------------------------------------------------------------- records
 
   async list(collection: string): Promise<Json[]> {

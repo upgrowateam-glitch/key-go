@@ -8,6 +8,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { BookingsService } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
+import { FINANCE_BOOK_KEY } from './finance-book';
 
 export type PaymentMethod = 'UPI' | 'Card' | 'Bank transfer' | 'Cash';
 export type PaymentStage = 'deposit' | 'balance';
@@ -56,7 +57,6 @@ interface PendingOrderRecord {
   createdAt: string;
 }
 
-const FINANCE_BOOK_KEY = 'finance.book';
 const PAYMENTS_SETTINGS_KEY = 'settings.payments';
 
 function escapeHtml(s: string) {
@@ -189,6 +189,10 @@ export class PaymentsService {
     if (row.customerId !== customerId) throw new NotFoundException('Booking not found.');
     const { amount, stage } = this.amountDueFor(row);
     if (amount <= 0) throw new BadRequestException('Nothing is due on this booking.');
+    const live = !!(await this.publicConfig()).keyId;
+    // Never take money for a booking that cannot be confirmed (car taken, quote expired, documents, policies)
+    if (row.status === 'QUOTED' || row.status === 'PENDING') await this.bookings.checkConfirmable(bookingId, { byCustomer: true });
+    else if (!live) throw new BadRequestException('Online payment is not switched on yet. Please pay at the KeyGo counter.');
 
     const customer = await this.prisma.customer.findUnique({ where: { id: customerId } });
     const customerName = customer ? `${customer.firstName} ${customer.lastName}`.trim() : String(row.customerName);
@@ -292,26 +296,80 @@ export class PaymentsService {
     return this.finalizeOrderPayment(stored, txnRef, normaliseMethod(input.method ?? stored.methodHint));
   }
 
-  /** Idempotently writes the payment record + ledger entry, advances the booking status, and notifies both portals live. */
+  /**
+   * Finishes a payment. Test mode (no Razorpay keys): no money moved, so it only confirms the quotation and records
+   * nothing as received; KeyGo collects at pickup. Real payment: the receipt and ledger line are written first (one
+   * at a time, never twice for the same payment), then the booking is confirmed or marked paid. If that step fails
+   * (car taken meanwhile…), the money stays recorded and staff are told to refund or rebook.
+   */
   async finalizeOrderPayment(order: PendingOrderRecord, txnRef: string, method: PaymentMethod) {
-    const currentBook = await this.book();
-    const existingPayment = (currentBook.payments ?? []).find((p) => p.txnRef === txnRef || (p.orderId && p.orderId === order.orderId && p.status === 'Received'));
-    if (existingPayment) {
-      const booking = bookingToApi(await this.bookings.getBooking(order.bookingId));
-      return { booking, payment: existingPayment };
+    if (order.mode === 'test') {
+      const row = await this.bookings.getBooking(order.bookingId);
+      const booking =
+        row.status === 'QUOTED' || row.status === 'PENDING'
+          ? await this.bookings.confirmQuote(order.bookingId, { byCustomer: true, markPaid: false })
+          : bookingToApi(row);
+      await this.store.put('paymentOrders', order.orderId, { ...order, status: 'paid' } as unknown as Json);
+      this.realtime?.notifyStaff('bookings', 'vehicles', 'notifications');
+      this.realtime?.notifyCustomer(order.customerId, 'bookings', 'notifications');
+      return { booking, payment: undefined, testMode: true as const };
     }
 
-    const row = await this.bookings.getBooking(order.bookingId);
-    let savedBooking = bookingToApi(row);
-    if (row.paymentStatus === 'UNPAID') {
+    const recorded = await this.store.withLock(FINANCE_BOOK_KEY, () => this.recordReceivedPayment(order, txnRef, method));
+    if (!recorded.fresh) return { booking: bookingToApi(await this.bookings.getBooking(order.bookingId)), payment: recorded.payment };
+    const payment = recorded.payment;
+
+    let savedBooking: Json;
+    try {
+      const row = await this.bookings.getBooking(order.bookingId);
+      savedBooking = bookingToApi(row);
       if (row.status === 'QUOTED' || row.status === 'PENDING') {
-        savedBooking = await this.bookings.confirmQuote(order.bookingId);
-      } else {
+        savedBooking = await this.bookings.confirmQuote(order.bookingId, { byCustomer: true, markPaid: true });
+        if (order.stage === 'balance') savedBooking = await this.bookings.patchBooking(order.bookingId, { paymentStatus: 'Paid' });
+      } else if (row.paymentStatus === 'UNPAID') {
         savedBooking = await this.bookings.patchBooking(order.bookingId, { paymentStatus: order.stage === 'deposit' ? 'Deposit paid' : 'Paid' });
+      } else if (row.paymentStatus === 'DEPOSIT_PAID') {
+        savedBooking = await this.bookings.patchBooking(order.bookingId, { paymentStatus: 'Paid' });
       }
-    } else if (row.paymentStatus === 'DEPOSIT_PAID') {
-      savedBooking = await this.bookings.patchBooking(order.bookingId, { paymentStatus: 'Paid' });
+    } catch (e) {
+      const reason = (e as Error).message;
+      this.log.error(`Payment ${payment.receiptNo} for ${order.bookingId} was received but the booking could not be updated: ${reason}`);
+      await this.store.notify({
+        type: 'alert',
+        title: 'Payment received — booking not confirmed',
+        message: `${order.customerName} paid ₹${order.amountInr.toLocaleString('en-IN')} for ${order.bookingId} (receipt ${payment.receiptNo}), but it could not be confirmed: ${reason} Refund or rebook the customer.`,
+      });
+      savedBooking = await this.bookings.setServerDetails(order.bookingId, { paymentIssue: { receiptNo: payment.receiptNo, reason, on: new Date().toISOString() } });
     }
+
+    const amountLabel = `₹${order.amountInr.toLocaleString('en-IN')}`;
+    const stageLabel = order.stage === 'deposit' ? 'security deposit' : 'rental balance';
+    await this.store.notify({
+      type: 'booking',
+      title: 'Online payment received',
+      message: `${order.customerName} paid ${amountLabel} (${stageLabel}) for ${order.bookingId} · Ref ${txnRef}.`,
+    });
+    await this.store.notify({
+      type: 'booking',
+      customerId: order.customerId,
+      title: 'Payment receipt',
+      message: `We received ${amountLabel} for ${order.bookingId}. Receipt ${payment.receiptNo} · Ref ${txnRef}.`,
+    });
+
+    this.realtime?.notifyStaff('bookings', 'vehicles', 'records', 'notifications', 'settings');
+    this.realtime?.notifyCustomer(order.customerId, 'bookings', 'notifications');
+    this.realtime?.notifyAllCustomers('vehicles');
+
+    return { booking: savedBooking, payment };
+  }
+
+  /** Writes the receipt and ledger line for a real payment, once (called under the finance book lock). */
+  private async recordReceivedPayment(order: PendingOrderRecord, txnRef: string, method: PaymentMethod): Promise<{ payment: ServerPaymentRecord; fresh: boolean }> {
+    const currentBook = await this.book();
+    const existingPayment = (currentBook.payments ?? []).find((p) => p.txnRef === txnRef || (p.orderId && p.orderId === order.orderId && p.status === 'Received'));
+    if (existingPayment) return { payment: existingPayment, fresh: false };
+    const row = await this.bookings.getBooking(order.bookingId);
+    const savedBooking = bookingToApi(row);
 
     const { invoicePrefix } = await this.credentials();
     const date = todayIst();
@@ -360,26 +418,7 @@ export class PaymentsService {
       'payment-gateway',
     );
     await this.store.put('paymentOrders', order.orderId, { ...order, status: 'paid' } as unknown as Json);
-
-    const amountLabel = `₹${order.amountInr.toLocaleString('en-IN')}`;
-    const stageLabel = order.stage === 'deposit' ? 'security deposit' : 'rental balance';
-    await this.store.notify({
-      type: 'booking',
-      title: 'Online payment received',
-      message: `${order.customerName} paid ${amountLabel} (${stageLabel}) for ${order.bookingId} · Ref ${txnRef}.`,
-    });
-    await this.store.notify({
-      type: 'booking',
-      customerId: order.customerId,
-      title: 'Payment receipt',
-      message: `We received ${amountLabel} for ${order.bookingId}. Receipt ${payment.receiptNo} · Ref ${txnRef}.`,
-    });
-
-    this.realtime?.notifyStaff('bookings', 'vehicles', 'records', 'notifications', 'settings');
-    this.realtime?.notifyCustomer(order.customerId, 'bookings', 'notifications');
-    this.realtime?.notifyAllCustomers('vehicles');
-
-    return { booking: savedBooking, payment };
+    return { payment, fresh: true };
   }
 
   /** Issues a short-lived signed URL for Mobile `expo-web-browser` Razorpay Checkout. */
@@ -502,12 +541,13 @@ try { new Razorpay(opts).open(); } catch (e) { document.getElementById('msg').te
       razorpaySignature: body.razorpay_signature,
     });
     const sep = payload.returnUrl.includes('?') ? '&' : '?';
+    const txnRef = result.payment?.txnRef ?? 'TEST';
     return {
       ok: true,
       bookingId: payload.bookingId,
-      txnRef: result.payment.txnRef,
-      receiptNo: result.payment.receiptNo,
-      redirectUrl: `${payload.returnUrl}${sep}status=success&bookingId=${encodeURIComponent(payload.bookingId)}&txnRef=${encodeURIComponent(result.payment.txnRef)}`,
+      txnRef,
+      receiptNo: result.payment?.receiptNo,
+      redirectUrl: `${payload.returnUrl}${sep}status=success&bookingId=${encodeURIComponent(payload.bookingId)}&txnRef=${encodeURIComponent(txnRef)}`,
     };
   }
 

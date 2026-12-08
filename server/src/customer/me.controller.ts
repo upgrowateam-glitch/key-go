@@ -40,12 +40,6 @@ class ExtendDto {
   @IsOptional() @IsInt() @Min(1) @Max(60) extraDays?: number;
 }
 
-class SignDto {
-  /** Optional agreement number chosen by the app, so it can show the agreement before the server answers. */
-  @IsOptional() @Matches(/^AGR-\d{4}-[A-Z0-9]{4,14}$/) id?: string;
-  @IsString() @MaxLength(200_000) signaturePath: string;
-  @IsString() @MaxLength(120) signedBy: string;
-}
 
 
 /** The signed-in customer's own data. Prices are always worked out here, never trusted from the app. */
@@ -292,34 +286,6 @@ export class MeController {
     } catch {
       return { connected: false, position: null };
     }
-  }
-
-  @Post('bookings/:id/agreement')
-  @ApiOperation({ summary: 'Sign the rental agreement for a confirmed booking' })
-  async sign(@CurrentUser() me: AuthPayload, @Param('id') id: string, @Body() body: SignDto) {
-    const b = await this.ownBooking(me, id);
-    const current = bookingToApi(b);
-    if (b.status !== 'CONFIRMED' && b.status !== 'ACTIVE') throw new BadRequestException('Confirm the booking before signing the agreement.');
-    if (current.agreementId) throw new BadRequestException('This booking already has a signed agreement.');
-    const penalties = (await this.store.setting<Json[]>(SETTING_PENALTIES, DEFAULT_PENALTIES)).filter((p) => p.active !== false);
-    const generated = `AGR-${todayIst().slice(0, 4)}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-    const agreementId = body.id && !(await this.store.get('agreements', body.id)) ? body.id : generated;
-    const agreement = await this.store.put('agreements', agreementId, {
-      bookingId: id,
-      customerName: b.customerName,
-      vehicleNumber: current.vehicleNumber ?? '',
-      signedDate: todayIst(),
-      status: 'Active',
-      depositTermsAccepted: true,
-      signaturePreview: `${body.signedBy.trim()} (Digitally Signed)`,
-      signaturePath: body.signaturePath,
-      rentalAmount: current.totalAmount,
-      securityDeposit: current.depositAmount,
-      discount: current.discount,
-      fines: penalties.map((p) => ({ id: p.id, label: p.label, amount: p.amount })),
-    });
-    const booking = await this.bookings.patchBooking(id, { agreementId });
-    return { agreement, booking };
   }
 
   // ---------------------------------------------------------------- notifications
