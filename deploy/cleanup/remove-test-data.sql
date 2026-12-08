@@ -46,14 +46,41 @@ UNION ALL SELECT 'bookings', count(*) FROM rm_bookings
 UNION ALL SELECT 'car (Test Swifttt)', count(*) FROM rm_vehicles;
 
 -- ---------------------------------------------------------------- linked saved records
+-- Drivers, staff and their pay are never removed: only the test bookings are taken out of their lists (below).
+CREATE TEMP TABLE keep_collections ON COMMIT DROP AS
+  SELECT unnest(ARRAY['drivers', 'staffPunches', 'staffAttendance', 'driverSalaries', 'driverPayEntries', 'driverPayslips', 'commissions']) AS collection;
 CREATE TEMP TABLE rm_records ON COMMIT DROP AS
   SELECT a.collection, a.id, a.data
   FROM app_records a
-  WHERE EXISTS (SELECT 1 FROM rm_ids r WHERE a.data::text ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)') OR a.id ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)'));
+  WHERE a.collection NOT IN (SELECT collection FROM keep_collections)
+    AND EXISTS (SELECT 1 FROM rm_ids r WHERE a.data::text ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)') OR a.id ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)'));
 
 \echo
 \echo '===== Linked records that will be removed, by kind'
 SELECT collection, count(*) FROM rm_records GROUP BY collection ORDER BY collection;
+
+-- Driver and staff records that mention a removed booking/customer/car: keep the record, drop those list items
+-- (e.g. a driver's assigned trips) and clear a field that points at the removed car.
+CREATE TEMP TABLE kept_touched ON COMMIT DROP AS
+  SELECT a.collection, a.id, coalesce(a.data->>'name', a.data->>'staffName', a.data->>'driverName', a.id) AS who
+  FROM app_records a
+  WHERE a.collection IN (SELECT collection FROM keep_collections)
+    AND EXISTS (SELECT 1 FROM rm_ids r WHERE a.data::text ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)'));
+UPDATE app_records a SET data = (
+  SELECT jsonb_object_agg(t.k, CASE
+           WHEN jsonb_typeof(t.v) = 'array' THEN (
+             SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(t.v) e
+             WHERE NOT EXISTS (SELECT 1 FROM rm_ids r WHERE e::text ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)')))
+           WHEN EXISTS (SELECT 1 FROM rm_ids r WHERE t.v::text ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)')) THEN 'null'::jsonb
+           ELSE t.v END)
+  FROM jsonb_each(a.data) AS t(k, v))
+FROM kept_touched kt WHERE a.collection = kt.collection AND a.id = kt.id;
+
+\echo
+\echo '===== Kept (drivers / staff): test bookings taken out of their lists'
+SELECT kt.collection, kt.who,
+       EXISTS (SELECT 1 FROM rm_ids r WHERE a.data::text ~ ('(^|[^A-Za-z0-9_-])' || r.v || '([^A-Za-z0-9_-]|$)')) AS still_mentions_test_data
+FROM kept_touched kt JOIN app_records a ON a.collection = kt.collection AND a.id = kt.id;
 
 -- Points earned on removed bookings by a customer who stays come off that customer's balance
 \echo
