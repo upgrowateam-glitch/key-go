@@ -533,3 +533,25 @@ export interface PaymentGatewayConfig {
   mode: 'razorpay' | 'test';
   keyId: string | null;
 }
+
+/** Level 8: your rental's real handover and return times, time used, km and return status (from KeyGo's server). */
+export interface RentalTracking {
+  bookingId: string;
+  status: string;
+  startedAt: string | null;
+  returnedAt: string | null;
+  bookedLabel: string;
+  usedLabel: string;
+  hoursLeft: number | null;
+  progress: number;
+  lateMinutes: number;
+  lateFee: number;
+  lateFeePerHour: number;
+  kmSoFar: number | null;
+  kmAllowed: number | null;
+  extraKm: number;
+  extraKmCharge: number;
+  extraKmRate: number;
+  returnStatus: { label: string; tone: 'success' | 'warning' | 'danger' | 'info' | 'neutral' };
+  gps?: { linked: boolean; connected: boolean };
+}

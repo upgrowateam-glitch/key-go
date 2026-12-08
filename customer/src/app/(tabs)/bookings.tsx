@@ -33,7 +33,6 @@ import {
   StatusBadge,
   Stepper,
   ProgressBar,
-  GpsMapPlaceholder,
   FormSheet,
   Field,
   ChipGroup,
@@ -51,14 +50,6 @@ import { Booking, Vehicle } from '../../types';
 import { extensionLabel, extensionSummary, quoteExtension, requestExtension, type ExtensionQuote, type ExtensionUnit } from '../../lib/extensions';
 
 
-const TRIP_ROUTE = [
-  { x: 0.08, y: 0.82 },
-  { x: 0.2, y: 0.7 },
-  { x: 0.34, y: 0.72 },
-  { x: 0.42, y: 0.5 },
-  { x: 0.56, y: 0.44 },
-  { x: 0.66, y: 0.3 },
-];
 
 const PAY_METHODS = ['UPI', 'Card', 'Net banking', 'Wallet'] as const;
 type PayMethod = (typeof PAY_METHODS)[number];
@@ -284,21 +275,17 @@ function ActiveTripCard({
     </View>
   );
 
+  // The real location is on the Track page (from the car's GPS tracker); nothing made-up is shown here
   const map = (
-    <View style={{ flex: 1, minWidth: 0 }}>
-      <GpsMapPlaceholder
-        height={isPhone ? 200 : 260}
-        route={TRIP_ROUTE}
-        markers={[
-          { id: 'start', label: 'Pickup', x: TRIP_ROUTE[0].x, y: TRIP_ROUTE[0].y, tone: 'neutral' },
-          { id: 'now', label: vehicle?.gps.area ?? 'Current position', ...TRIP_ROUTE[TRIP_ROUTE.length - 1], tone: 'primary' },
-        ]}
-        caption="Simulated trip view · live GPS connects later"
-      />
-      <Text style={[styles.metaText, { marginTop: 6 }]}>
-        {vehicle ? `Last update ${vehicle.gps.updatedAt} · ${vehicle.gps.ignitionOn ? `moving at ${vehicle.gps.speedKmh} km/h` : 'parked'}` : 'Position unavailable'}
-      </Text>
-    </View>
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel="Track my car"
+      onPress={() => router.push(`/rental/${encodeURIComponent(b.id)}/track` as any)}
+      style={{ flex: 1, minWidth: 0, minHeight: isPhone ? 120 : 160, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 16 }}>
+      <MapPin size={24} color={colors.primaryText} />
+      <Text style={[styles.blockTitle, { textAlign: 'center' }]}>Track my car</Text>
+      <Text style={[styles.metaText, { textAlign: 'center' }]}>Live location, time left and km driven</Text>
+    </TouchableOpacity>
   );
 
   return (
@@ -618,7 +605,6 @@ function RoadsideSheet({ booking: b, vehicle, onClose }: { booking: Booking; veh
       }>
       <Text style={styles.sheetLead}>
         {b.vehicleName} · {b.vehicleNumber}
-        {vehicle ? ` · near ${vehicle.gps.area}` : ''}
       </Text>
       <Text style={styles.fieldLabel}>What happened?</Text>
       <ChipGroup options={ROADSIDE_ISSUES} value={issue} onChange={setIssue} />

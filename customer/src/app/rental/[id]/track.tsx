@@ -1,21 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { Linking, Text, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { Car, ExternalLink, MapPin } from 'lucide-react-native';
+import { Car, ExternalLink, MapPin, MapPinOff } from 'lucide-react-native';
 import { useApp } from '../../../context/AppContext';
-import { Badge, Button, Card, EmptyState, GpsMapPlaceholder, KeyValueGrid, PageHeader, ProgressBar, Screen, Section, SimulatedNote } from '../../../components/kit';
+import { Badge, Button, Card, EmptyState, KeyValueGrid, PageHeader, ProgressBar, Screen, Section } from '../../../components/kit';
 import { api } from '../../../lib/api';
-import { elapsedDays, isOverdue } from '../../../lib/lifecycle';
 import { formatDate, formatKm } from '../../../lib/format';
-
-const ROUTE = [
-  { x: 0.08, y: 0.82 },
-  { x: 0.2, y: 0.7 },
-  { x: 0.34, y: 0.72 },
-  { x: 0.42, y: 0.5 },
-  { x: 0.56, y: 0.44 },
-  { x: 0.66, y: 0.3 },
-];
+import { useThemeColors } from '../../../theme';
+import type { RentalTracking } from '../../../types';
 
 interface LiveBookingGps {
   connected: boolean;
@@ -39,21 +31,36 @@ const ago = (iso: string | null) => {
   return `${Math.round(mins / 60)} h ago`;
 };
 
+const leftLabel = (h: number) => {
+  if (h < 1) return `${Math.max(0, Math.round(h * 60))} min left`;
+  const d = Math.floor(h / 24);
+  const rest = Math.round(h - d * 24);
+  return `${d ? `${d} day${d === 1 ? '' : 's'}${rest ? ` ${rest} h` : ''}` : `${Math.round(h)} h`} left`;
+};
+
 export default function TrackRentalScreen() {
+  const colors = useThemeColors();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, currentCustomerId, today } = useApp();
+  const { bookings, vehicles, currentCustomerId } = useApp();
   const booking = bookings.find((b) => b.id === bookingId && b.customerId === currentCustomerId);
   const vehicle = vehicles.find((v) => v.id === booking?.vehicleId);
   const [live, setLive] = useState<LiveBookingGps | null>(null);
+  const [trip, setTrip] = useState<RentalTracking | null>(null);
 
   useEffect(() => {
     if (!booking || booking.status !== 'Active') return;
     let mounted = true;
+    const enc = encodeURIComponent(booking.id);
     const load = () => {
-      api<LiveBookingGps>(`/me/bookings/${encodeURIComponent(booking.id)}/gps`)
+      api<LiveBookingGps>(`/me/bookings/${enc}/gps`)
         .then((res) => {
           if (mounted) setLive(res);
+        })
+        .catch(() => undefined);
+      api<RentalTracking>(`/me/bookings/${enc}/tracking`)
+        .then((res) => {
+          if (mounted) setTrip(res);
         })
         .catch(() => undefined);
     };
@@ -74,21 +81,22 @@ export default function TrackRentalScreen() {
     );
   }
 
-  const overdue = isOverdue(booking, today);
   const pos = live?.position;
   const hasLiveFix = Boolean(live?.connected && pos && pos.lat !== null && pos.lng !== null);
-  const elapsed = elapsedDays(booking, today);
-  const durationLabel = booking.extraHours ? `${booking.days}d + ${booking.extraHours}h` : `${booking.days} ${booking.days === 1 ? 'day' : 'days'}`;
+  const late = (trip?.lateMinutes ?? 0) > 0 && !trip?.returnedAt;
+  const status = trip?.returnStatus ?? { label: 'On trip', tone: 'success' as const };
+  // No GPS device on this car, or it has not reported yet: say so, never show a made-up position
+  const noGps = !live
+    ? 'Looking for the car’s GPS…'
+    : !live.connected
+      ? 'Live location is not available right now.'
+      : !trip?.gps?.linked
+        ? 'This car has no GPS tracker linked.'
+        : 'The car’s GPS tracker has not reported a location yet.';
 
   return (
     <Screen>
-      <PageHeader
-        eyebrow="Active rental"
-        title="Track my car"
-        subtitle={`${booking.vehicleName} · ${booking.vehicleNumber}`}
-        back
-        actions={<Badge label={overdue ? 'Return overdue' : booking.returnInspectionId ? 'Return inspected' : 'On trip'} tone={overdue ? 'danger' : booking.returnInspectionId ? 'warning' : 'success'} />}
-      />
+      <PageHeader eyebrow="Active rental" title="Track my car" subtitle={`${booking.vehicleName} · ${booking.vehicleNumber}`} back actions={<Badge label={status.label} tone={status.tone} />} />
 
       <Section title="Live location" style={{ marginTop: 12 }}>
         {hasLiveFix && pos ? (
@@ -103,25 +111,16 @@ export default function TrackRentalScreen() {
               ]}
             />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Button
-                label="Open in Google Maps"
-                size="sm"
-                icon={(c) => <ExternalLink size={14} color={c} />}
-                onPress={() => void Linking.openURL(`https://maps.google.com/?q=${pos.lat},${pos.lng}`)}
-              />
-              <MapPin size={16} color="#0C3B2E" />
+              <Button label="Open in Google Maps" size="sm" icon={(c) => <ExternalLink size={14} color={c} />} onPress={() => void Linking.openURL(`https://maps.google.com/?q=${pos.lat},${pos.lng}`)} />
+              <MapPin size={16} color={colors.primaryText} />
             </View>
           </Card>
         ) : (
-          <GpsMapPlaceholder
-            height={260}
-            route={ROUTE}
-            markers={[
-              { id: 'start', label: 'Pickup', x: ROUTE[0].x, y: ROUTE[0].y, tone: 'neutral' },
-              { id: 'now', label: vehicle.gps.area, ...ROUTE[ROUTE.length - 1], tone: overdue ? 'danger' : 'primary' },
-            ]}
-            caption={`Sample GPS · updated ${vehicle.gps.updatedAt}`}
-          />
+          <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 24 }}>
+            <MapPinOff size={26} color={colors.muted} />
+            <Text style={{ color: colors.txt, fontSize: 14, fontWeight: '700', textAlign: 'center' }}>{noGps}</Text>
+            <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>Your trip details below are kept up to date by KeyGo.</Text>
+          </Card>
         )}
       </Section>
 
@@ -130,18 +129,30 @@ export default function TrackRentalScreen() {
           <KeyValueGrid
             cols={2}
             items={[
-              { label: 'Start', value: `${formatDate(booking.pickupDate, false)}, ${booking.pickupTime}` },
+              { label: 'Picked up', value: trip?.startedAt ?? `${formatDate(booking.pickupDate, false)}, ${booking.pickupTime}` },
               { label: 'Return by', value: `${formatDate(booking.returnDate, false)}, ${booking.returnTime}` },
-              { label: 'Duration', value: `Day ${Math.min(elapsed, booking.days)} of ${durationLabel}` },
-              { label: 'Driven so far', value: formatKm(booking.kmDriven ?? 0) },
-              { label: 'Status', value: hasLiveFix && pos ? (pos.ignition ? `Moving at ${pos.speedKmh ?? 0} km/h` : 'Parked') : vehicle.gps.ignitionOn ? `Moving at ${vehicle.gps.speedKmh} km/h` : 'Parked' },
-              { label: 'Return status', value: overdue ? 'Overdue' : booking.returnInspectionId ? 'Inspected · pending settlement' : 'Active' },
+              { label: 'Time used', value: trip ? `${trip.usedLabel} of ${trip.bookedLabel}` : '—' },
+              {
+                label: late ? 'Late by' : 'Time left',
+                value: trip ? (late ? status.label.replace('Overdue ', '') : trip.hoursLeft != null ? leftLabel(trip.hoursLeft) : '—') : '—',
+              },
+              { label: 'Driven so far', value: `${formatKm(trip?.kmSoFar ?? booking.kmDriven ?? 0)}${trip?.kmAllowed ? ` of ${formatKm(trip.kmAllowed)} included` : ''}` },
+              { label: 'Car', value: hasLiveFix && pos ? (pos.ignition ? `Moving at ${pos.speedKmh ?? 0} km/h` : 'Parked') : '—' },
             ]}
           />
-          <ProgressBar value={Math.min(1, elapsed / Math.max(1, booking.days))} tone={overdue ? 'danger' : 'primary'} />
+          <ProgressBar value={Math.min(1, trip?.progress ?? 0)} tone={late ? 'danger' : 'primary'} />
+          {late ? (
+            <Text style={{ color: colors.danger, fontSize: 12, marginTop: 10, fontWeight: '700' }}>
+              Your return time has passed. Please return the car or ask KeyGo to extend.{trip?.lateFeePerHour ? ` A late fee of ₹${trip.lateFeePerHour.toLocaleString('en-IN')} per hour applies.` : ''}
+            </Text>
+          ) : null}
+          {trip && trip.extraKm > 0 ? (
+            <Text style={{ color: colors.danger, fontSize: 12, marginTop: 6 }}>
+              {formatKm(trip.extraKm)} over the included km (₹{trip.extraKmRate} per extra km).
+            </Text>
+          ) : null}
         </Card>
       </Section>
-      {!hasLiveFix ? <SimulatedNote>Live Traccar GPS coordinates appear automatically once this vehicle&apos;s tracker reports.</SimulatedNote> : null}
     </Screen>
   );
 }

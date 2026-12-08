@@ -13,7 +13,15 @@ export interface GpsPosition {
   /** When the device last reported (ISO time). */
   at: string | null;
   ignition: boolean | null;
+  /** Total distance the device has measured (km), from Traccar's totalDistance (or the vehicle odometer it reports). */
+  totalKm: number | null;
 }
+
+/** Traccar reports distance in metres (totalDistance, or odometer from the vehicle). */
+const totalKmOf = (attrs: Record<string, unknown> | undefined) => {
+  const m = Number(attrs?.totalDistance ?? attrs?.odometer);
+  return Number.isFinite(m) && m > 0 ? Math.round(m / 100) / 10 : null;
+};
 
 const KNOTS_TO_KMH = 1.852;
 
@@ -68,6 +76,7 @@ export class TraccarService {
           speedKmh: p ? Math.round(p.speed * KNOTS_TO_KMH) : null,
           at: p?.fixTime ?? d.lastUpdate ?? null,
           ignition: typeof p?.attributes?.ignition === 'boolean' ? (p.attributes.ignition as boolean) : null,
+          totalKm: totalKmOf(p?.attributes),
         };
       });
       this.cache = { at: Date.now(), positions };

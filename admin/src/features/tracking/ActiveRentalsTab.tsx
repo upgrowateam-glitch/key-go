@@ -1,17 +1,17 @@
 import { useRouter } from '@/shims/expo-router';
 import { AlertTriangle, Gauge, KeyRound, MapPin, Navigation, Route } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Badge, Button, Card, ChipGroup, EmptyState, Grid, ProgressBar, Section, SegmentedControl, StatTile } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { daysBetween, formatDate, formatKm } from '../../lib/format';
+import { daysBetween, formatDate, formatINR, formatKm } from '../../lib/format';
 import { elapsedDays, isOverdue, rentalDurationLabel, returnStatusLabel } from '../../lib/lifecycle';
 import { ago, useGpsFeed, type CarPosition } from '../../services/gps';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
-import type { Booking, Vehicle } from '../../types';
+import type { Booking } from '../../types';
 import { FilterGroup, ListToolbar, Pager, usePaged } from '../agreements/listTools';
-import { computeUtilization } from './UtilizationTab';
+import { leftLabel, useActiveTracking, useUtilization, type RentalTracking } from '../../services/tracking';
 
 const FILTERS = ['All', 'On time', 'Overdue'] as const;
 type Filter = (typeof FILTERS)[number];
@@ -27,28 +27,38 @@ export default function ActiveRentalsTab() {
   const [sort, setSort] = useState<Sort>('Return date');
   const [query, setQuery] = useState('');
 
-  const vehicleById = useMemo(() => new Map(vehicles.map((v) => [v.id, v])), [vehicles]);
+  const { data: tracking } = useActiveTracking(bookings);
+  const { data: util } = useUtilization(30, undefined, vehicles.length);
+  const trackById = useMemo(() => new Map((tracking?.rentals ?? []).map((t) => [t.bookingId, t])), [tracking]);
   const liveByVehicle = useMemo(() => new Map((feed?.cars ?? []).map((c) => [c.vehicleId, c])), [feed]);
   const active = useMemo(() => bookings.filter((b) => b.status === 'Active'), [bookings]);
-  const overdueCount = active.filter((b) => isOverdue(b, today)).length;
-  const totalKm = active.reduce((s, b) => s + (b.kmDriven ?? 0), 0);
-  const fleetAvg = useMemo(() => computeUtilization(vehicles, bookings, today, 30).fleetAvg, [vehicles, bookings, today]);
+  // Overdue as the server works it out (past the return time and not yet returned)
+  const late = useCallback(
+    (b: Booking) => {
+      const t = trackById.get(b.id);
+      return t ? t.lateMinutes > 0 && !t.returnedAt : isOverdue(b, today);
+    },
+    [trackById, today]
+  );
+  const overdueCount = active.filter(late).length;
+  const totalKm = active.reduce((s, b) => s + (trackById.get(b.id)?.kmSoFar ?? b.kmDriven ?? 0), 0);
+  const fleetAvg = util?.fleetAvg ?? 0;
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return active
-      .filter((b) => (filter === 'All' ? true : filter === 'Overdue' ? isOverdue(b, today) : !isOverdue(b, today)))
+      .filter((b) => (filter === 'All' ? true : filter === 'Overdue' ? late(b) : !late(b)))
       .filter((b) => !q || [b.id, b.customerName, b.vehicleName, b.vehicleNumber].some((s) => s.toLowerCase().includes(q)))
       .sort((a, b) =>
         sort === 'Customer A-Z'
           ? a.customerName.localeCompare(b.customerName)
           : sort === 'Km driven'
-            ? (b.kmDriven ?? 0) - (a.kmDriven ?? 0)
+            ? (trackById.get(b.id)?.kmSoFar ?? b.kmDriven ?? 0) - (trackById.get(a.id)?.kmSoFar ?? a.kmDriven ?? 0)
             : sort === 'Longest running'
               ? a.pickupDate.localeCompare(b.pickupDate)
               : a.returnDate.localeCompare(b.returnDate)
       );
-  }, [active, filter, query, sort, today]);
+  }, [active, filter, query, sort, late, trackById]);
   const paged = usePaged(shown, `${filter}|${sort}|${query}`, 8);
 
   const filtersActive = filter !== 'All' || !!query || sort !== 'Return date';
@@ -96,7 +106,7 @@ export default function ActiveRentalsTab() {
               <RentalCard
                 key={b.id}
                 booking={b}
-                vehicle={vehicleById.get(b.vehicleId)}
+                tracking={trackById.get(b.id)}
                 liveGps={liveByVehicle.get(b.vehicleId)}
                 today={today}
                 onOpen={() => router.push(`/bookings/${encodeURIComponent(b.id)}`)}
@@ -110,19 +120,30 @@ export default function ActiveRentalsTab() {
   );
 }
 
-function RentalCard({ booking: b, vehicle, liveGps, today, onOpen }: { booking: Booking; vehicle?: Vehicle; liveGps?: CarPosition; today: string; onOpen: () => void }) {
+/** What to show for a car's GPS: live position, linked but silent, not linked, or the GPS server not reachable. Never sample data. */
+export function gpsText(t?: RentalTracking, live?: CarPosition) {
+  const pos = live ?? t?.gps?.position ?? null;
+  if (pos && pos.lat != null)
+    return {
+      label: `${pos.status === 'online' ? 'Live' : 'Last seen'} · ${pos.speedKmh ?? 0} km/h (${pos.lat.toFixed(4)}, ${pos.lng?.toFixed(4)})`,
+      sub: `GPS updated ${ago(pos.at)}`,
+      live: pos.status === 'online',
+    };
+  if (t?.gps && !t.gps.connected) return { label: 'GPS server not reachable', sub: 'Check System → Integrations', live: false };
+  if (t?.gps?.linked) return { label: 'GPS device linked · no signal yet', sub: 'The device has not sent a location', live: false };
+  return { label: 'No GPS device linked', sub: 'Add the GPS device ID in Fleet to track this car', live: false };
+}
+
+function RentalCard({ booking: b, tracking: t, liveGps, today, onOpen }: { booking: Booking; tracking?: RentalTracking; liveGps?: CarPosition; today: string; onOpen: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
-  const overdue = isOverdue(b, today);
+  const overdue = t ? t.lateMinutes > 0 && !t.returnedAt : isOverdue(b, today);
   const elapsed = elapsedDays(b, today);
   const left = Math.max(0, daysBetween(today, b.returnDate));
-  const retStatus = returnStatusLabel(b, today);
-  const durationText = rentalDurationLabel(b);
-  const gpsLabel = liveGps
-    ? `${liveGps.status === 'online' ? 'Live' : 'Last seen'} · ${liveGps.speedKmh ?? 0} km/h${liveGps.lat != null ? ` (${liveGps.lat.toFixed(3)}, ${liveGps.lng?.toFixed(3)})` : ''}`
-    : vehicle
-      ? `${vehicle.gps.area} · ${vehicle.gps.speedKmh} km/h`
-      : 'No GPS fix';
+  const retStatus = t?.returnStatus ?? returnStatusLabel(b, today);
+  const durationText = t?.bookedLabel ?? rentalDurationLabel(b);
+  const gps = gpsText(t, liveGps);
+  const gpsLabel = gps.label;
 
   return (
     <Card onPress={onOpen}>
@@ -140,36 +161,62 @@ function RentalCard({ booking: b, vehicle, liveGps, today, onOpen }: { booking: 
 
       <View style={{ marginTop: 10, gap: 3 }}>
         <Text style={styles.metaLabel}>
-          Start: <Text style={{ color: colors.txt, fontWeight: '600' }}>{formatDate(b.pickupDate, false)} · {b.pickupTime}</Text> → End:{' '}
+          Planned: <Text style={{ color: colors.txt, fontWeight: '600' }}>{formatDate(b.pickupDate, false)} · {b.pickupTime}</Text> →{' '}
           <Text style={{ color: colors.txt, fontWeight: '600' }}>{formatDate(b.returnDate, false)} · {b.returnTime}</Text>
         </Text>
+        {t?.startedAt ? (
+          <Text style={styles.metaLabel}>
+            Handed over: <Text style={{ color: colors.txt, fontWeight: '600' }}>{t.startedAt}</Text>
+            {t.returnedAt ? (
+              <>
+                {' '}
+                · Returned: <Text style={{ color: colors.txt, fontWeight: '600' }}>{t.returnedAt}</Text>
+              </>
+            ) : null}
+          </Text>
+        ) : null}
       </View>
 
       <View style={{ marginTop: 10 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-          <Text style={styles.metaLabel}>
-            Day {elapsed} of {durationText}
-          </Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
+          <Text style={styles.metaLabel}>{t ? `Used ${t.usedLabel} of ${durationText}` : `Day ${elapsed} of ${durationText}`}</Text>
           <Text style={[styles.metaLabel, overdue && { color: colors.danger, fontWeight: '700' }]}>
-            {overdue ? `Was due ${formatDate(b.returnDate, false)} · ${b.returnTime}` : left === 0 ? `Due today · ${b.returnTime}` : `${left}d remaining`}
+            {overdue
+              ? t
+                ? `${t.returnStatus.label}${t.lateFee ? ` · late fee ${formatINR(t.lateFee)}` : ''}`
+                : `Was due ${formatDate(b.returnDate, false)} · ${b.returnTime}`
+              : t?.hoursLeft != null
+                ? leftLabel(t.hoursLeft)
+                : left === 0
+                  ? `Due today · ${b.returnTime}`
+                  : `${left}d remaining`}
           </Text>
         </View>
-        <ProgressBar value={b.days ? elapsed / b.days : 0} tone={overdue ? 'danger' : 'primary'} />
+        <ProgressBar value={t ? Math.min(1, t.progress) : b.days ? elapsed / b.days : 0} tone={overdue ? 'danger' : 'primary'} />
       </View>
 
       <View style={styles.metaRow}>
         <View style={styles.metaItem}>
           <Route size={14} color={colors.muted} />
-          <Text style={styles.metaText}>{b.kmDriven != null ? formatKm(b.kmDriven) : '0 km'} driven</Text>
+          <Text style={styles.metaText}>
+            {formatKm(t?.kmSoFar ?? b.kmDriven ?? 0)} so far
+            {t?.kmAllowed ? ` of ${formatKm(t.kmAllowed)} included` : ''}
+            {t?.kmSource === 'gps' ? ' (GPS)' : t?.kmSource === 'odometer update' ? ' (odometer)' : ''}
+          </Text>
         </View>
+        {t && t.extraKm > 0 ? (
+          <Text style={[styles.metaText, { color: colors.danger }]}>
+            +{formatKm(t.extraKm)} extra · {formatINR(t.extraKmCharge)}
+          </Text>
+        ) : null}
         <View style={[styles.metaItem, { flexShrink: 1 }]}>
-          <MapPin size={14} color={liveGps?.status === 'online' ? colors.primaryText : colors.muted} />
+          <MapPin size={14} color={gps.live ? colors.primaryText : colors.muted} />
           <Text style={styles.metaText} numberOfLines={1}>
             {gpsLabel}
           </Text>
         </View>
       </View>
-      <Text style={styles.updated}>{liveGps ? `Live GPS · updated ${ago(liveGps.at)}` : vehicle ? `Sample GPS · ${vehicle.gps.updatedAt}` : ''}</Text>
+      <Text style={styles.updated}>{gps.sub}</Text>
     </Card>
   );
 }

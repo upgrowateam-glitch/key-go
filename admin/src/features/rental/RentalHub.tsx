@@ -40,6 +40,8 @@ import { chargesOutstanding, fetchPayments, type PaymentRecord } from '../../ser
 import { ExtendRentalSheet } from './ExtendRentalSheet';
 import { ExtensionsCard } from './ExtensionsCard';
 import { CancelBookingSheet, ChangeDatesSheet } from './BookingChangeSheets';
+import { gpsText } from '../tracking/ActiveRentalsTab';
+import { leftLabel, useBookingTracking } from '../../services/tracking';
 import type { Booking } from '../../types';
 
 export default function RentalHubScreen() {
@@ -50,6 +52,7 @@ export default function RentalHubScreen() {
   const bookingId = decodeURIComponent(id ?? '');
   const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, askToSign, updateTripOdometer, role, today } = useApp();
   const { feed: gpsFeed } = useGpsFeed();
+  const { data: tr, reload: reloadTracking } = useBookingTracking(bookingId, bookings);
   const [reminding, setReminding] = useState(false);
   const [odoInput, setOdoInput] = useState('');
   const { cols } = useResponsive();
@@ -88,7 +91,9 @@ export default function RentalHubScreen() {
   }, [booking?.status]);
   const fuel = edits.fuel ?? String(suggestedFuel);
   const toll = edits.toll ?? String(billedTolls + unbilledTolls);
-  const fine = edits.fine ?? '0';
+  // Late fee and extra km from Booking policies, worked out on the server from the real return time and km
+  const suggestedFine = (tr?.lateFee ?? 0) + (tr?.extraKmCharge ?? 0);
+  const fine = edits.fine ?? String(suggestedFine);
   const damage = edits.damage ?? String(ret?.estimatedDamageCost ?? 0);
   const setFuel = (v: string) => setEdits((e) => ({ ...e, fuel: v }));
   const setToll = (v: string) => setEdits((e) => ({ ...e, toll: v }));
@@ -188,24 +193,41 @@ export default function RentalHubScreen() {
         const elapsed = elapsedDays(booking, today);
         const retStatus = returnStatusLabel(booking, today);
         const startOdo = booking.startOdometerKm ?? pickup?.odometerKm ?? vehicle?.odometerKm ?? 0;
+        const kmNow = tr?.kmSoFar ?? booking.kmDriven ?? 0;
         const currentOdo = startOdo + (booking.kmDriven ?? 0);
         const livePos = vehicle ? gpsFeed?.cars.find((c) => c.vehicleId === vehicle.id) : undefined;
+        const status = tr?.returnStatus ?? retStatus;
+        const late = tr ? tr.lateMinutes > 0 : overdue;
         return (
           <Card>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={styles.cardTitle}>Rental in progress</Text>
-              <Badge label={retStatus.label} tone={retStatus.tone} />
+              <Badge label={status.label} tone={status.tone} />
             </View>
             <KeyValueGrid
-              cols={cols(2, 4, 4)}
+              cols={cols(2, 3, 3)}
               items={[
-                { label: 'Duration', value: `Day ${Math.min(elapsed, booking.days)} of ${rentalDurationLabel(booking)}` },
-                { label: 'Km driven', value: `${formatKm(booking.kmDriven ?? 0)} (${formatKm(currentOdo)})` },
-                { label: 'Pickup', value: `${formatDate(booking.pickupDate, false)} · ${booking.pickupTime}` },
+                { label: 'Planned pickup', value: `${formatDate(booking.pickupDate, false)} · ${booking.pickupTime}` },
+                { label: 'Handed over', value: tr?.startedAt ?? '—' },
                 { label: 'Return due', value: `${formatDate(booking.returnDate, false)} · ${booking.returnTime}` },
+                { label: 'Time used', value: tr ? `${tr.usedLabel} of ${tr.bookedLabel}` : `Day ${Math.min(elapsed, booking.days)} of ${rentalDurationLabel(booking)}` },
+                {
+                  label: late ? 'Late' : 'Time left',
+                  value: tr ? (late ? `${status.label.replace('Overdue ', '')}${tr.lateFee ? ` · late fee ${formatINR(tr.lateFee)}` : ''}` : tr.hoursLeft != null ? leftLabel(tr.hoursLeft) : '—') : '—',
+                },
+                {
+                  label: 'Km so far',
+                  value: `${formatKm(kmNow)}${tr?.kmAllowed ? ` of ${formatKm(tr.kmAllowed)}` : ''}${tr?.kmSource === 'gps' ? ' (GPS)' : tr?.kmSource === 'odometer update' ? ' (odometer)' : ''}`,
+                },
               ]}
             />
-            <ProgressBar value={elapsed / Math.max(1, booking.days)} tone={overdue ? 'danger' : 'primary'} />
+            <ProgressBar value={tr ? Math.min(1, tr.progress) : elapsed / Math.max(1, booking.days)} tone={late ? 'danger' : 'primary'} />
+            {tr && tr.extraKm > 0 ? (
+              <Text style={[styles.cardSub, { color: colors.danger }]}>
+                {formatKm(tr.extraKm)} over the included km · {formatINR(tr.extraKmCharge)} at {formatINR(tr.extraKmRate)} per km
+              </Text>
+            ) : null}
+            {tr?.overdueAlertedAt ? <Text style={styles.cardSub}>Customer was sent an overdue reminder automatically.</Text> : null}
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
               <View style={{ flex: 1, minWidth: 180 }}>
                 <Field
@@ -222,11 +244,13 @@ export default function RentalHubScreen() {
                 size="sm"
                 variant="outline"
                 disabled={!odoInput.trim()}
-                onPress={() => {
+                onPress={async () => {
                   const n = parseInt(odoInput.replace(/[^0-9]/g, ''), 10);
                   if (!Number.isFinite(n) || n <= 0) return;
-                  updateTripOdometer(booking.id, n);
-                  setOdoInput('');
+                  if (await updateTripOdometer(booking.id, n)) {
+                    setOdoInput('');
+                    reloadTracking();
+                  }
                 }}
               />
             </View>
@@ -253,12 +277,10 @@ export default function RentalHubScreen() {
                     </Text>
                   </View>
                 ) : (
-                  <GpsMapPlaceholder
-                    height={180}
-                    markers={[{ id: vehicle.id, label: `${vehicle.gps.area} · ${vehicle.gps.speedKmh} km/h`, x: 0.62, y: 0.4, tone: overdue ? 'danger' : 'primary' }]}
-                    route={[{ x: 0.1, y: 0.85 }, { x: 0.3, y: 0.7 }, { x: 0.42, y: 0.55 }, { x: 0.62, y: 0.4 }]}
-                    caption={`Sample GPS · link vehicle GPS device ID in Traccar for live tracking`}
-                  />
+                  <View style={styles.noGps}>
+                    <Text style={[styles.cardSub, { fontWeight: '700', marginTop: 0 }]}>{gpsText(tr ?? undefined, livePos).label}</Text>
+                    <Text style={styles.cardSub}>{gpsText(tr ?? undefined, livePos).sub}</Text>
+                  </View>
                 )}
               </View>
             ) : null}
@@ -300,7 +322,14 @@ export default function RentalHubScreen() {
                 value={fine}
                 onChangeText={setFine}
                 keyboardType="numeric"
-                hint={agreement?.fines.length ? 'Tap a rule below to add, or enter an amount' : 'Late return, traffic challans, etc.'}
+                hint={
+                  [
+                    tr?.lateFee ? `Late fee ${formatINR(tr.lateFee)} (${tr.lateHoursCharged} h × ${formatINR(tr.lateFeePerHour)})` : '',
+                    tr?.extraKmCharge ? `Extra km ${formatINR(tr.extraKmCharge)} (${tr.extraKm} km × ${formatINR(tr.extraKmRate)})` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' + ') || (agreement?.fines.length ? 'Tap a rule below to add, or enter an amount' : 'Late return, traffic challans, etc.')
+                }
               />
               <Field label="Damage charges (₹)" value={damage} onChangeText={setDamage} keyboardType="numeric" hint={newMarks ? `${newMarks} new damage mark(s) at return` : 'No new damage recorded'} />
             </FormRow>
@@ -350,7 +379,10 @@ export default function RentalHubScreen() {
             <Line label="Tolls" value={formatINR(booking.tollCharges ?? 0)} />
             <Line label="Fines" value={formatINR(booking.fineCharges ?? 0)} />
             <Line label="Damage" value={formatINR(booking.damageCharges ?? 0)} />
-            <Line label="Km driven" value={formatKm(booking.kmDriven ?? 0)} />
+            <Line label="Km driven" value={`${formatKm(tr?.kmSoFar ?? booking.kmDriven ?? 0)}${tr?.kmAllowed ? ` (${formatKm(tr.kmAllowed)} included)` : ''}`} />
+            {tr?.startedAt ? <Line label="Handed over" value={tr.startedAt} /> : null}
+            {tr?.returnedAt ? <Line label="Returned" value={`${tr.returnedAt} · ${tr.usedLabel} used of ${tr.bookedLabel}`} /> : null}
+            {tr ? <Line label="Return status" value={tr.returnStatus.label} /> : null}
             <Divider />
             {booking.settlement ? (
               <>
@@ -587,6 +619,15 @@ const makeStyles = (colors: ThemeColors) =>
       marginTop: 2,
       lineHeight: 18,
       flexShrink: 1,
+    },
+    noGps: {
+      marginTop: 4,
+      padding: 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: colors.line,
+      backgroundColor: colors.bg2,
     },
     actionsRow: {
       flexDirection: 'row',

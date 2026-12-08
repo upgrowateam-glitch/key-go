@@ -134,7 +134,7 @@ interface AppContextType {
   /** Asks the customer to sign in the app (notification, and WhatsApp when linked). */
   askToSign: (bookingId: string) => Promise<void>;
   recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => Promise<InspectionRecord | null>;
-  updateTripOdometer: (bookingId: string, odometerKm: number) => void;
+  updateTripOdometer: (bookingId: string, odometerKm: number) => Promise<boolean>;
   completeRental: (bookingId: string, settlement: SettlementInput) => Promise<boolean>;
   toggleKeylessUnlock: (bookingId: string) => void;
   extendRental: (bookingId: string, extraDays: number) => void;
@@ -615,18 +615,18 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     }
   };
 
-  const updateTripOdometer = (bookingId: string, odometerKm: number) => {
-    const b = bookingsRef.current.find((x) => x.id === bookingId);
-    if (!b) return;
-    const start = b.startOdometerKm ?? vehiclesRef.current.find((v) => v.id === b.vehicleId)?.odometerKm ?? odometerKm;
-    if (odometerKm < start) {
-      showToast(`Odometer must be at least ${start.toLocaleString('en-IN')} km (pickup reading)`);
-      return;
+  /** Odometer reading during a rental: the server checks it, works out km so far and updates the car. */
+  const updateTripOdometer = async (bookingId: string, odometerKm: number): Promise<boolean> => {
+    try {
+      const res = await api<{ booking: Booking }>(`/admin/bookings/${enc(bookingId)}/odometer`, { method: 'POST', body: { odometerKm } });
+      takeServerBooking(res.booking);
+      setVehiclesLocal(vehiclesRef.current.map((v) => (v.id === res.booking.vehicleId ? { ...v, odometerKm } : v)));
+      showToast(`Odometer updated · ${(res.booking.kmDriven ?? 0).toLocaleString('en-IN')} km so far`);
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
     }
-    const kmDriven = odometerKm - start;
-    patchBooking(bookingId, { kmDriven });
-    updateVehicle(b.vehicleId, { odometerKm });
-    showToast(`Odometer updated · ${kmDriven.toLocaleString('en-IN')} km driven`);
   };
 
   /**

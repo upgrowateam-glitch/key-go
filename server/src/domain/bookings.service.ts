@@ -12,7 +12,20 @@ import { bookingIdPrefix, bookingRules, nextBookingId, quoteValidUntil, reminder
 
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 /** Details only the server writes (the apps send back older copies of a booking, which must not undo them). */
-const SERVER_DETAILS = ['reminderLog', 'quoteValidUntil', 'quoteSentAt', 'quoteSentBy', 'quoteRenewedAt', 'pickupInspectionId', 'returnInspectionId', 'settlement'] as const;
+const SERVER_DETAILS = [
+  'reminderLog',
+  'quoteValidUntil',
+  'quoteSentAt',
+  'quoteSentBy',
+  'quoteRenewedAt',
+  'pickupInspectionId',
+  'returnInspectionId',
+  'settlement',
+  'kmDriven',
+  'odometerUpdate',
+  'gpsStartKm',
+  'overdueAlert',
+] as const;
 /** Lock that makes the day's booking numbers be given out one at a time. */
 const BOOKING_ID_LOCK = 51_302_611;
 /** "26 Nov 10:00 AM" */
@@ -209,6 +222,12 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       requireAadhaar: yes(s.requireAadhaar, true),
       allowOutstation: yes(s.allowOutstation, true),
       requireFaceCheck: yes(s.requireFaceCheck, false),
+      /** Late return: minutes allowed before it counts, and the fee for each hour (or part) after that. */
+      lateGraceMinutes: Math.max(0, n(s.lateGraceMinutes, 30)),
+      lateFeePerHour: Math.max(0, n(s.lateFeePerHour, 250)),
+      /** Km included per rental day (0 = no limit) and the charge for each km over it. */
+      kmLimitPerDay: Math.max(0, n(s.kmLimitPerDay, 250)),
+      extraKmCharge: Math.max(0, n(s.extraKmCharge, 12)),
     };
   }
 

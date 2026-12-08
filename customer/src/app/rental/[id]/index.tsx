@@ -8,6 +8,8 @@ import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, PageHeader, Sc
 import { RENTAL_STEPS, currentStepIndex, isOverdue } from '../../../lib/lifecycle';
 import { amountDue } from '../../../lib/payments';
 import { formatDate, formatINR, formatKm } from '../../../lib/format';
+import { api } from '../../../lib/api';
+import type { RentalTracking } from '../../../types';
 
 function Line({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   const colors = useThemeColors();
@@ -27,9 +29,25 @@ export default function BookingDetailScreen() {
   const bookingId = decodeURIComponent(id ?? '');
   const { bookings, vehicles, inspections, agreements, payments, currentCustomerId, cancelBooking, today } = useApp();
   const [confirmCancel, setConfirmCancel] = React.useState(false);
+  const [trip, setTrip] = React.useState<RentalTracking | null>(null);
 
   // Customers can only open their own bookings
   const booking = bookings.find((b) => b.id === bookingId && b.customerId === currentCustomerId);
+  const started = booking?.status === 'Active' || booking?.status === 'Completed';
+  const statusKey = `${booking?.status}|${booking?.returnInspectionId ?? ''}|${booking?.returnDate}|${booking?.returnTime}`;
+  // Real handover and return times, lateness and km, from the server (only once the car is handed over)
+  React.useEffect(() => {
+    if (!started) return;
+    let live = true;
+    api<RentalTracking>(`/me/bookings/${encodeURIComponent(bookingId)}/tracking`)
+      .then((t) => {
+        if (live) setTrip(t);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [bookingId, started, statusKey]);
   if (!booking) {
     return (
       <Screen>
@@ -99,6 +117,9 @@ export default function BookingDetailScreen() {
           <Line label="Pickup" value={`${formatDate(booking.pickupDate)} · ${booking.pickupTime}`} />
           <Line label="Return" value={`${formatDate(booking.returnDate)} · ${booking.returnTime}`} />
           <Line label="Vehicle number" value={booking.vehicleNumber} />
+          {trip?.startedAt ? <Line label="Picked up" value={trip.startedAt} /> : null}
+          {trip?.returnedAt ? <Line label="Returned" value={`${trip.returnedAt} · ${trip.usedLabel} used`} /> : null}
+          {trip ? <Line label="Return status" value={trip.returnStatus.label} strong /> : null}
           <Divider />
           <Line label="At pickup" value={pickup ? `Fuel ${pickup.fuelPercent}% · ${formatKm(pickup.odometerKm)} · ${pickup.damageMarks.length} damage mark(s)` : 'KeyGo staff will inspect the car with you'} />
           <Line

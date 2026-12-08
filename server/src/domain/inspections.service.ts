@@ -9,6 +9,7 @@ import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { BookingsService } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
+import { TrackingService } from './tracking.service';
 
 export const SETTING_INSPECTION_RATES = 'inspections.rates';
 
@@ -79,6 +80,7 @@ export class InspectionsService {
     private readonly bookings: BookingsService,
     private readonly jwt: JwtService,
     private readonly whatsapp: WhatsAppService,
+    private readonly tracking: TrackingService,
     config: ConfigService,
   ) {
     this.root = resolve(config.get<string>('FILE_STORAGE_DIR') || './storage');
@@ -248,7 +250,9 @@ export class InspectionsService {
 
     let booking: Json;
     if (type === 'Pickup') {
-      booking = await this.bookings.setServerDetails(bookingId, { pickupInspectionId: id, kmDriven: 0 }, { status: 'ACTIVE', startOdometerKm: odometerKm });
+      // The GPS distance counter at handover, so km so far can be read from the device during the rental
+      const gpsStartKm = await this.tracking.gpsTotalKm(row.vehicleId).catch(() => null);
+      booking = await this.bookings.setServerDetails(bookingId, { pickupInspectionId: id, kmDriven: 0, ...(gpsStartKm != null ? { gpsStartKm } : {}) }, { status: 'ACTIVE', startOdometerKm: odometerKm });
     } else {
       booking = await this.bookings.setServerDetails(
         bookingId,

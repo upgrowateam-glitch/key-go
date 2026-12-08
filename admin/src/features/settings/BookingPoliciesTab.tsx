@@ -7,6 +7,7 @@ import {
   bookingRulesStore,
   DEFAULT_BOOKING_RULES,
   DEFAULT_INSPECTION_RATES,
+  DEFAULT_POLICIES,
   inspectionRatesStore,
   policiesStore,
   type BookingPolicies,
@@ -143,7 +144,9 @@ function BookingRulesForm({ rules, save }: { rules: BookingRulesSetting; save: (
 function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p: BookingPolicies) => void }) {
   const { showToast } = useApp();
   const styles = useThemedStyles(makeSettingsStyles);
-  const [form, setForm] = useState(policies);
+  // Fill fields a saved copy does not have yet with the defaults, so the form never breaks
+  const start = { ...DEFAULT_POLICIES, ...(policies ?? {}) };
+  const [form, setForm] = useState(start);
   const [touched, setTouched] = useState(false);
   const patch = (p: Partial<BookingPolicies>) => setForm((f) => ({ ...f, ...p }));
 
@@ -155,7 +158,7 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
   if (!isWholeNumber(form.minDriverAge) || age < 18 || age > 80) errors.minDriverAge = 'Enter an age from 18 to 80';
   if (!isWholeNumber(form.cancellationFeePercent) || Number(form.cancellationFeePercent) > 100) errors.cancellationFeePercent = 'Enter a percentage from 0 to 100';
 
-  const dirty = JSON.stringify(form) !== JSON.stringify(policies);
+  const dirty = JSON.stringify(form) !== JSON.stringify(start);
   const number = (key: NumberKey, label: string, hint?: string) => (
     <Field label={label} required value={form[key]} keyboardType="number-pad" hint={hint} onChangeText={(v) => patch({ [key]: v })} error={touched ? errors[key] : undefined} />
   );
@@ -198,16 +201,16 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
             {number('cancellationFeePercent', 'Cancellation fee %')}
           </FormRow>
           <FormRow>
-            {number('lateGraceMinutes', 'Grace period (minutes)')}
-            {number('lateFeePerHour', 'Late fee per hour (₹)')}
+            {number('lateGraceMinutes', 'Grace period (minutes)', 'After the return time, before it counts as late')}
+            {number('lateFeePerHour', 'Late fee per hour (₹)', 'Each hour or part of an hour after the grace period, suggested at closing')}
           </FormRow>
         </Card>
       </Section>
       <Section title="Mileage and fuel" subtitle="Included distance and fuel handling">
         <Card>
           <FormRow>
-            {number('kmLimitPerDay', 'Km limit per day')}
-            {number('extraKmCharge', 'Extra km charge (₹)')}
+            {number('kmLimitPerDay', 'Km limit per day', '0 = no limit')}
+            {number('extraKmCharge', 'Extra km charge (₹)', 'Per km over the limit, suggested at closing')}
           </FormRow>
           <Text style={styles.label}>Fuel policy</Text>
           <ChipGroup options={FUEL_POLICIES} value={form.fuelPolicy} onChange={(fuelPolicy) => patch({ fuelPolicy })} />
@@ -215,7 +218,7 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
             dirty={dirty}
             onSave={savePolicies}
             onReset={() => {
-              setForm(policies);
+              setForm(start);
               setTouched(false);
             }}
           />

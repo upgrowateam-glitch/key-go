@@ -9,7 +9,7 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { daysBetween, formatDate, formatINR, formatINRCompact } from '../../lib/format';
 import { isOverdue } from '../../lib/lifecycle';
 import { useResource } from '../../services/mockClient';
-import { ContactOutcome, loadContactLog, logContact } from '../../services/tracking';
+import { ContactOutcome, loadContactLog, logContact, useActiveTracking } from '../../services/tracking';
 import type { Booking } from '../../types';
 import { ExtendRentalSheet } from '../rental/ExtendRentalSheet';
 import { FilterGroup, ListToolbar, Pager, parseAmount, useCommonStyles, usePaged } from '../agreements/listTools';
@@ -34,16 +34,27 @@ export default function OverdueRentalsTab() {
   const [errors, setErrors] = useState<{ note?: string; by?: string }>({});
   const [extendSheet, setExtendSheet] = useState<Booking | null>(null);
 
+  // Lateness and the late fee (Booking policies: grace minutes and fee per hour) as the server works them out
+  const { data: tracking } = useActiveTracking(bookings);
+  const trackById = useMemo(() => new Map((tracking?.rentals ?? []).map((t) => [t.bookingId, t])), [tracking]);
   const lateDays = (b: Booking) => daysBetween(b.returnDate, today);
-  const lateCharge = (b: Booking) => lateDays(b) * b.baseRatePerDay;
+  const lateLabel = (b: Booking) => trackById.get(b.id)?.returnStatus.label.replace('Overdue ', '') ?? `${lateDays(b)}d`;
+  const lateCharge = (b: Booking) => trackById.get(b.id)?.lateFee ?? 0;
 
-  const overdue = useMemo(() => bookings.filter((b) => isOverdue(b, today)), [bookings, today]);
+  const overdue = useMemo(
+    () =>
+      bookings.filter((b) => {
+        const t = trackById.get(b.id);
+        return t ? b.status === 'Active' && t.lateMinutes > 0 && !t.returnedAt : isOverdue(b, today);
+      }),
+    [bookings, today, trackById]
+  );
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return overdue
       .filter((b) => !q || [b.id, b.customerName, b.customerPhone, b.vehicleName, b.vehicleNumber].some((s) => s.toLowerCase().includes(q)))
-      .sort((a, b) => (sort === 'Customer A-Z' ? a.customerName.localeCompare(b.customerName) : sort === 'Highest charge' ? daysBetween(b.returnDate, today) * b.baseRatePerDay - daysBetween(a.returnDate, today) * a.baseRatePerDay : a.returnDate.localeCompare(b.returnDate)));
-  }, [overdue, query, sort, today]);
+      .sort((a, b) => (sort === 'Customer A-Z' ? a.customerName.localeCompare(b.customerName) : sort === 'Highest charge' ? (trackById.get(b.id)?.lateFee ?? 0) - (trackById.get(a.id)?.lateFee ?? 0) : a.returnDate.localeCompare(b.returnDate)));
+  }, [overdue, query, sort, trackById]);
   const paged = usePaged(shown, `${query}|${sort}`, 8);
 
   if (res.error || (res.loading && !res.data)) return <ResourceState loading={res.loading} error={res.error} onRetry={res.reload} />;
@@ -83,7 +94,7 @@ export default function OverdueRentalsTab() {
     <View>
       <Grid cols={cols(1, 3, 3)}>
         <StatTile label="Overdue rentals" value={overdue.length} tone={overdue.length ? 'danger' : 'success'} emphasis={overdue.length > 0} hint={overdue.length ? 'Past the return date' : 'All on time'} icon={(c) => <AlertTriangle size={16} color={c} />} />
-        <StatTile label="Estimated late charges" value={formatINRCompact(overdue.reduce((s, b) => s + lateCharge(b), 0))} tone="warning" hint="Late days × daily rate" icon={(c) => <IndianRupee size={16} color={c} />} />
+        <StatTile label="Late fees so far" value={formatINRCompact(overdue.reduce((s, b) => s + lateCharge(b), 0))} tone="warning" hint="Booking policies: fee per hour after the grace period" icon={(c) => <IndianRupee size={16} color={c} />} />
         <StatTile label="Contact attempts logged" value={contacts.filter((c) => overdue.some((b) => b.id === c.bookingId)).length} tone="info" icon={(c) => <Phone size={16} color={c} />} />
       </Grid>
 
@@ -118,7 +129,7 @@ export default function OverdueRentalsTab() {
                       </Text>
                       <Text style={styles.sub}>{b.customerPhone}</Text>
                     </View>
-                    <Badge label={`${lateDays(b)}d late`} tone="danger" />
+                    <Badge label={`${lateLabel(b)} late`} tone="danger" />
                   </View>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
                     <View>
@@ -128,10 +139,13 @@ export default function OverdueRentalsTab() {
                       </Text>
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>
-                      <Text style={styles.kvLabel}>Estimated late charge</Text>
+                      <Text style={styles.kvLabel}>Late fee so far</Text>
                       <Text style={styles.strong}>{formatINR(lateCharge(b))}</Text>
                     </View>
                   </View>
+                  {trackById.get(b.id)?.overdueAlertedAt ? (
+                    <Text style={styles.sub}>Customer was sent an overdue reminder automatically (app notification, and WhatsApp when linked).</Text>
+                  ) : null}
                   {log[0] ? (
                     <Text style={styles.sub} numberOfLines={2}>
                       Last contact: {log[0].outcome} · {log[0].note} ({log[0].by}, {formatDate(log[0].date, false)})

@@ -103,7 +103,7 @@ export interface BookingPolicies {
   allowOutstation: boolean;
 }
 
-export const policiesStore = createStore<BookingPolicies>('settings.policies', {
+export const DEFAULT_POLICIES: BookingPolicies = {
   minDriverAge: '21',
   minAdvanceHours: '4',
   freeCancelHours: '24',
@@ -117,7 +117,9 @@ export const policiesStore = createStore<BookingPolicies>('settings.policies', {
   requireAadhaar: true,
   requireFaceCheck: false,
   allowOutstation: true,
-});
+};
+
+export const policiesStore = createStore<BookingPolicies>('settings.policies', DEFAULT_POLICIES);
 
 /** Level 5 rules the server applies: how long a quotation can be confirmed, and the pickup reminder. */
 export interface BookingRulesSetting {

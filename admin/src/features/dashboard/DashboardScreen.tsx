@@ -27,6 +27,7 @@ import { isOverdue, nextAction } from '../../lib/lifecycle';
 import { effectiveReminderStatus } from '../../services/maintenance';
 import { EXPENSE_CATEGORIES, fetchPayments, outstandingFor } from '../../services/finance';
 import { useResource } from '../../services/mockClient';
+import { useUtilization } from '../../services/tracking';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Booking, MaintenanceReminder } from '../../types';
 import { sumCategories, totalExpense, totalIncome, TREND_MONTHS, useLedger } from '../finance/useLedger';
@@ -104,21 +105,9 @@ export default function OpsDashboardScreen() {
   const renewals = openReminders.filter((r) => RENEWAL_TYPES.includes(r.type)).slice(0, 4);
   const vehicleName = (id: string) => vehicles.find((v) => v.id === id)?.name ?? id;
 
-  // Share of the last 30 days each vehicle was out, from bookings on file
-  const windowStart = addDays(today, -(UTILIZATION_DAYS - 1));
-  const vehicleUtilization = useMemo(
-    () =>
-      vehicles
-        .filter((v) => v.status !== 'Sold')
-        .map((v) => {
-          const days = bookings
-            .filter((b) => b.vehicleId === v.id && (b.status === 'Active' || b.status === 'Completed'))
-            .reduce((s, b) => s + occupiedDays(b, windowStart, today), 0);
-          return { label: v.name, sublabel: v.vehicleNumber, value: Math.min(100, Math.round((days / UTILIZATION_DAYS) * 100)) };
-        })
-        .sort((a, z) => z.value - a.value),
-    [vehicles, bookings, windowStart, today]
-  );
+  // Share of the last 30 days each vehicle was really out on rent (handover to return), worked out by the server
+  const util = useUtilization(UTILIZATION_DAYS, undefined, bookings);
+  const vehicleUtilization = useMemo(() => (util.data?.rows ?? []).map((r) => ({ label: r.name, sublabel: r.vehicleNumber, value: r.pct })), [util.data]);
   const categories = Array.from(new Set(fleet.map((v) => v.type)));
   const categoryOut = categories.map((c) => fleet.filter((v) => v.type === c && (v.status === 'On Rent' || v.status === 'Reserved')).length);
   const categoryFree = categories.map((c, i) => fleet.filter((v) => v.type === c).length - categoryOut[i]);
@@ -277,7 +266,7 @@ export default function OpsDashboardScreen() {
             </Section>
             ) : null}
 
-            <Section title="Vehicle utilization" subtitle={`Share of the last ${UTILIZATION_DAYS} days out on rent, from bookings on file`} action={<Button label="Tracking" size="sm" variant="ghost" onPress={() => open('/tracking?tab=utilization')} />}>
+            <Section title="Vehicle utilization" subtitle={`Share of the last ${UTILIZATION_DAYS} days out on rent, from handover to return`} action={<Button label="Tracking" size="sm" variant="ghost" onPress={() => open('/tracking?tab=utilization')} />}>
               <Grid cols={cols(1, 2, 2)} gap={16}>
                 <Card>
                   {vehicleUtilization.length ? <HBarChart items={vehicleUtilization} formatValue={(v) => `${v}%`} /> : <EmptyState compact title="No vehicles" message="Add vehicles to see utilization." />}
