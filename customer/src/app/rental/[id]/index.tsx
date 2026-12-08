@@ -27,7 +27,7 @@ export default function BookingDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, inspections, agreements, payments, currentCustomerId, cancelBooking, today } = useApp();
+  const { bookings, vehicles, inspections, agreements, payments, fastagLogs, currentCustomerId, cancelBooking, today } = useApp();
   const [confirmCancel, setConfirmCancel] = React.useState(false);
   const [trip, setTrip] = React.useState<RentalTracking | null>(null);
 
@@ -63,6 +63,7 @@ export default function BookingDetailScreen() {
   const agreement = agreements.find((a) => a.id === booking.agreementId);
   const enc = encodeURIComponent(booking.id);
   const due = amountDue(booking);
+  const tolls = fastagLogs.filter((l) => l.bookingId === booking.id).sort((a, b) => a.dateTime.localeCompare(b.dateTime));
   // Return charges above the deposit, less what was paid at the counter
   const chargesLeft = Math.max(
     0,
@@ -167,6 +168,21 @@ export default function BookingDetailScreen() {
           ) : null}
         </Card>
       </Section>
+
+      {tolls.length ? (
+        <Section title="Tolls on this trip">
+          <Card>
+            {tolls.map((l) => (
+              <Line key={l.id} label={`${l.plazaName} · ${formatDate(l.dateTime.slice(0, 10))} ${l.dateTime.slice(11)}`} value={formatINR(l.amount)} />
+            ))}
+            <Divider />
+            <Line label="Total tolls" value={formatINR(tolls.reduce((s, l) => s + l.amount, 0))} strong />
+            <Text style={{ color: colors.muted, fontSize: 12, marginTop: 6 }}>
+              Paid from the car&apos;s FASTag and charged to you {booking.status === 'Completed' ? '(any that arrived after closing are in the balance to pay)' : 'when the rental is closed'}.
+            </Text>
+          </Card>
+        </Section>
+      ) : null}
 
       <ConfirmDialog
         visible={confirmCancel}

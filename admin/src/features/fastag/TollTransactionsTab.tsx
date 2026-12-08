@@ -8,7 +8,7 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatINR } from '../../lib/format';
-import { addManualToll } from '../../services/fastag';
+import { isManualToll } from '../../services/fastag';
 import type { FASTagLog } from '../../types';
 import { downloadCsv, FilterGroup, ISO_DATE, ListToolbar, Pager, parseAmount, useCommonStyles, usePaged } from '../agreements/listTools';
 import { billingState, logDateLabel, lowThresholdOf, useTolls } from './useTolls';
@@ -18,6 +18,8 @@ type LogFilter = (typeof LOG_FILTERS)[number];
 const SORTS = ['Newest', 'Oldest', 'Highest amount'] as const;
 type Sort = (typeof SORTS)[number];
 const NO_BOOKING = 'none';
+/** Let the server find the rental the car was on at that date and time. */
+const AUTO = 'auto';
 
 interface TollForm {
   vehicleNumber: string;
@@ -33,7 +35,8 @@ export default function TollTransactionsTab() {
   const styles = useCommonStyles();
   const router = useRouter();
   const { isPhone } = useResponsive();
-  const { vehicles, bookings, updateVehicle, today, showToast } = useApp();
+  const { vehicles, bookings, today, recordToll, deleteToll, showToast } = useApp();
+  const [saving, setSaving] = useState(false);
   const { logs, manual } = useTolls();
 
   const [query, setQuery] = useState('');
@@ -67,7 +70,7 @@ export default function TollTransactionsTab() {
 
   const openForm = () => {
     setErrors({});
-    setForm({ vehicleNumber: fleet[0]?.vehicleNumber ?? '', plazaName: '', amount: '', date: today, time: '', bookingId: NO_BOOKING });
+    setForm({ vehicleNumber: fleet[0]?.vehicleNumber ?? '', plazaName: '', amount: '', date: today, time: '', bookingId: AUTO });
   };
   const submit = () => {
     if (!form) return;
@@ -81,34 +84,19 @@ export default function TollTransactionsTab() {
     setErrors(e);
     if (Object.keys(e).length) return;
     const vehicle = vehicleByNumber.get(form.vehicleNumber);
-    const booking = bookings.find((b) => b.id === form.bookingId);
-    const debit = Math.round(amount);
-    const nextBalance = vehicle ? Math.max(0, vehicle.fastagBalance - debit) : 0;
-    addManualToll({
-      vehicleNumber: form.vehicleNumber,
+    if (!vehicle || saving) return;
+    setSaving(true);
+    void recordToll({
+      vehicleId: vehicle.id,
       plazaName: form.plazaName.trim(),
-      amount: debit,
+      amount: Math.round(amount),
       dateTime: `${form.date} ${form.time.trim().toUpperCase()}`,
-      balanceRemaining: nextBalance,
-      bookingId: booking?.id,
-      customerName: booking?.customerName,
-    }).then(
-      (d) => {
-        manual.setData(d);
-        if (vehicle) {
-          const nextStatus =
-            vehicle.fastagStatus === 'Blacklisted' || vehicle.fastagStatus === 'Inactive'
-              ? vehicle.fastagStatus
-              : nextBalance < lowThresholdOf(vehicle)
-              ? 'Low Balance'
-              : 'Active';
-          updateVehicle(vehicle.id, { fastagBalance: nextBalance, fastagStatus: nextStatus });
-        }
-        setForm(null);
-        showToast(vehicle ? `Toll added · balance ${formatINR(nextBalance)}` : 'Toll entry added');
-      },
-      (err: Error) => showToast(err.message)
-    );
+      bookingId: form.bookingId === AUTO || form.bookingId === NO_BOOKING ? undefined : form.bookingId,
+      companyTrip: form.bookingId === NO_BOOKING,
+    }).then((saved) => {
+      setSaving(false);
+      if (saved) setForm(null);
+    });
   };
   const exportCsv = () => {
     downloadCsv('toll-transactions.csv', [
@@ -185,6 +173,16 @@ export default function TollTransactionsTab() {
         return <Badge label={s === 'Company' ? 'Company cost' : s} tone={s === 'Billed' ? 'success' : s === 'Unbilled' ? 'warning' : 'neutral'} />;
       },
     },
+    {
+      key: 'actions',
+      label: '',
+      flex: 0.6,
+      minWidth: 80,
+      render: (l) =>
+        !l.billedToCustomer && !isManualToll(l.id) ? (
+          <Button label="Remove" size="sm" variant="ghost" onPress={() => void deleteToll(l.id)} />
+        ) : null,
+    },
   ];
 
   const formBookings = form ? bookingsFor(form.vehicleNumber) : [];
@@ -234,7 +232,7 @@ export default function TollTransactionsTab() {
         footer={
           <>
             <Button label="Cancel" variant="outline" onPress={() => setForm(null)} />
-            <Button label="Save entry" onPress={submit} />
+            <Button label={saving ? 'Saving…' : 'Save entry'} disabled={saving} onPress={submit} />
           </>
         }>
         {form ? (
@@ -244,7 +242,7 @@ export default function TollTransactionsTab() {
               <ChipGroup
                 options={fleet.map((v) => v.vehicleNumber)}
                 value={form.vehicleNumber}
-                onChange={(vehicleNumber) => setForm({ ...form, vehicleNumber, bookingId: NO_BOOKING })}
+                onChange={(vehicleNumber) => setForm({ ...form, vehicleNumber, bookingId: AUTO })}
                 labels={Object.fromEntries(fleet.map((v) => [v.vehicleNumber, `${v.name} · ${v.vehicleNumber}`]))}
                 scroll
               />
@@ -258,11 +256,14 @@ export default function TollTransactionsTab() {
             </FormRow>
             <Text style={styles.label}>Charge to</Text>
             <ChipGroup
-              options={[NO_BOOKING, ...formBookings.map((b) => b.id)]}
+              options={[AUTO, NO_BOOKING, ...formBookings.map((b) => b.id)]}
               value={form.bookingId}
               onChange={(bookingId) => setForm({ ...form, bookingId })}
-              labels={{ [NO_BOOKING]: 'Company trip', ...Object.fromEntries(formBookings.map((b) => [b.id, `${b.id} · ${b.customerName}`])) }}
+              labels={{ [AUTO]: 'Find the rental automatically', [NO_BOOKING]: 'Company trip', ...Object.fromEntries(formBookings.map((b) => [b.id, `${b.id} · ${b.customerName}`])) }}
             />
+            <Text style={[styles.sub, { marginTop: 8 }]}>
+              KeyGo links the toll to the rental the car was on at that date and time. If that rental is already closed, the toll is added to the customer&apos;s balance due.
+            </Text>
           </>
         ) : null}
       </FormSheet>

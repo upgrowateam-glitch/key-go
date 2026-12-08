@@ -10,7 +10,7 @@ export default function FastagPage() {
   return (
     <SectionPage
       section="fastag"
-      pendingIntegration="Toll entries are recorded here by hand until the issuing bank / NETC API is connected; recharges are simulated."
+      pendingIntegration="Tolls are entered here from the bank's FASTag statement or SMS until the bank's API is connected. Recharges are done in the bank's app and recorded here with the reference."
       tabs={{
         'fastag-overview': FastagOverviewTab,
         'toll-transactions': TollTransactionsTab,

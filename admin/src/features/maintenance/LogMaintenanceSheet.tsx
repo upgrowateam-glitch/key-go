@@ -20,6 +20,8 @@ interface LogForm {
   cost: string;
   status: (typeof RECORD_STATUSES)[number];
   nextServiceKm: string;
+  /** Odometer when the work was done: reminders count the next one from here. */
+  odometerKm: string;
   scheduleNext: 'No' | 'Yes';
 }
 
@@ -38,6 +40,7 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
     cost: '',
     status: 'Completed',
     nextServiceKm: '',
+    odometerKm: '',
     scheduleNext: 'No',
   });
   const [form, setForm] = useState<LogForm>(blankForm);
@@ -67,6 +70,9 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
     if (!ISO_DATE.test(form.date)) e.date = 'Use YYYY-MM-DD';
     if (!(cost >= 0) || form.cost.trim() === '') e.cost = 'Enter the cost (0 if free)';
     if (!(nextKm >= 0)) e.nextServiceKm = 'Enter a number';
+    // Blank means the car's current reading (the usual case: logging work done today)
+    const odo = form.odometerKm.trim() ? parseFloat(form.odometerKm.replace(/[^d.]/g, '')) : vehicle?.odometerKm ?? 0;
+    if (!(odo >= 0) || (vehicle && odo > vehicle.odometerKm)) e.odometerKm = vehicle ? `At most the current ${formatKm(vehicle.odometerKm)}` : 'Enter a number';
     setErrors(e);
     if (Object.keys(e).length || !vehicle) return;
     const rec: MaintenanceRecord = {
@@ -81,6 +87,7 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
       date: form.date,
       status: form.status,
       nextServiceKm: Math.round(nextKm) || 0,
+      odometerKm: Math.round(odo) || undefined,
     };
     addMaintenanceRecord(rec);
     if (form.scheduleNext === 'Yes') {
@@ -153,6 +160,15 @@ export function LogMaintenanceSheet({ visible, onClose }: { visible: boolean; on
           error={errors.nextServiceKm}
         />
       </FormRow>
+      <Field
+        label="Odometer at the service (km)"
+        value={form.odometerKm}
+        onChangeText={(t) => setField('odometerKm', t)}
+        keyboardType="number-pad"
+        placeholder={vehicleById.get(form.vehicleId) ? String(vehicleById.get(form.vehicleId)!.odometerKm) : ''}
+        hint="Leave empty for the car's current reading. Oil, brake and service reminders count from here (Settings → Booking policies → Maintenance intervals)."
+        error={errors.odometerKm}
+      />
       <Text style={styles.label}>Status</Text>
       <SegmentedControl options={RECORD_STATUSES} value={form.status} onChange={(s) => setField('status', s)} />
       {form.status === 'Completed' ? (

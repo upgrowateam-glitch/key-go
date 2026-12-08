@@ -127,6 +127,7 @@ const COLLECTION_AREA: Record<string, Area> = {
   driverSalaries: 'people',
   driverPayslips: 'people',
   fastagLogs: 'fastag',
+  fastagRecharges: 'fastag',
   maintenanceLogs: 'maintenance',
   maintenanceReminders: 'maintenance',
   commissions: 'marketing',

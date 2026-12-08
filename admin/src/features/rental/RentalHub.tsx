@@ -117,6 +117,20 @@ export default function RentalHubScreen() {
   }
 
   const conflicts = findConflicts(bookings, booking, { excludeBookingId: booking.id, today });
+  // Insurance or PUC that has expired or runs out before the rental ends: the car cannot be handed over
+  const papersProblem = vehicle
+    ? [
+        vehicle.insuranceExpiry && vehicle.insuranceExpiry < booking.returnDate ? `insurance ${vehicle.insuranceExpiry < today ? 'expired' : 'expires'} on ${formatDate(vehicle.insuranceExpiry, false)}` : '',
+        vehicle.pucExpiry && vehicle.pucExpiry < booking.returnDate ? `PUC ${vehicle.pucExpiry < today ? 'expired' : 'expires'} on ${formatDate(vehicle.pucExpiry, false)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' and ')
+    : '';
+  const papersWarning = papersProblem ? (
+    <Text style={{ color: colors.danger, fontSize: 13, marginTop: 10 }}>
+      {`${booking.vehicleName}'s ${papersProblem}, before this rental ends. Renew it and update the date in Maintenance → Renewal reminders, or give the customer another car. The car can't be handed over until then.`}
+    </Text>
+  ) : null;
   const step = currentStepIndex(booking);
   const enc = encodeURIComponent(booking.id);
   const overdue = isOverdue(booking, today);
@@ -156,6 +170,7 @@ export default function RentalHubScreen() {
                 {quoteExpired ? ' — renew it to confirm.' : ''}
               </Text>
             ) : null}
+            {papersWarning}
             {conflicts.length ? <Text style={{ color: colors.danger, fontSize: 13, marginTop: 10 }}>{`${booking.vehicleName} is already held by ${conflicts[0].id} from ${formatDate(conflicts[0].pickupDate, false)} to ${formatDate(conflicts[0].returnDate, false)}. Change the dates or vehicle before confirming.`}</Text> : null}
             <View style={styles.actionsRow}>
               {quoteExpired ? (
@@ -184,6 +199,7 @@ export default function RentalHubScreen() {
           <Card>
             <Text style={styles.cardTitle}>Next: pickup inspection</Text>
             <Text style={styles.cardSub}>Record photos, existing damage, fuel level and odometer before handing over the keys.</Text>
+            {papersWarning}
             <View style={styles.actionsRow}>
               <Button label="Start pickup inspection" icon={(c) => <ClipboardCheck size={16} color={c} />} onPress={() => router.push(`/bookings/${enc}/inspection?type=Pickup` as any)} />
             </View>

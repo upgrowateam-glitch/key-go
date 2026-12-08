@@ -36,10 +36,12 @@ import { CustomerInspectionsController, InspectionsController, PublicInspectionP
 import { InspectionsService } from './domain/inspections.service';
 import { CustomerTrackingController, TrackingController } from './admin/tracking.controller';
 import { TrackingService } from './domain/tracking.service';
+import { FleetCareController } from './admin/fleet-care.controller';
+import { FleetCareService } from './domain/fleet-care.service';
 
 /** The REST API used by the admin portal (/admin) and the customer app (/me, /public). */
 @Module({
-  controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController, IntegrationsController, AgreementsController, CustomerAgreementsController, PublicPdfController, InspectionsController, CustomerInspectionsController, PublicInspectionPhotoController, TrackingController, CustomerTrackingController],
-  providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService, AgreementsService, InspectionsService, TrackingService],
+  controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController, IntegrationsController, AgreementsController, CustomerAgreementsController, PublicPdfController, InspectionsController, CustomerInspectionsController, PublicInspectionPhotoController, TrackingController, CustomerTrackingController, FleetCareController],
+  providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService, AgreementsService, InspectionsService, TrackingService, FleetCareService],
 })
 export class ApiModule {}

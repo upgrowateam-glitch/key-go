@@ -144,6 +144,21 @@ export const DEFAULT_INSPECTION_RATES: InspectionRatesSetting = { fuelPer10Perce
 
 export const inspectionRatesStore = createStore<InspectionRatesSetting>('inspections.rates', DEFAULT_INSPECTION_RATES);
 
+/** Level 9: when the server reminds staff about oil changes, brake pads and services (0 months = by km only). */
+export interface MaintenanceIntervalsSetting {
+  oilChangeKm: number;
+  oilChangeMonths: number;
+  brakePadKm: number;
+  serviceKm: number;
+  serviceMonths: number;
+  warnKm: number;
+  warnDays: number;
+}
+
+export const DEFAULT_MAINTENANCE_INTERVALS: MaintenanceIntervalsSetting = { oilChangeKm: 5000, oilChangeMonths: 6, brakePadKm: 15000, serviceKm: 10000, serviceMonths: 12, warnKm: 500, warnDays: 15 };
+
+export const maintenanceIntervalsStore = createStore<MaintenanceIntervalsSetting>('maintenance.intervals', DEFAULT_MAINTENANCE_INTERVALS);
+
 export interface PaymentSettings {
   cash: boolean;
   upi: boolean;

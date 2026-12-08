@@ -382,6 +382,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException('This car is out on rent. Put it in maintenance after it is returned.');
     }
     body = { ...body, status: wanted === 'Sold' || wanted === 'Maintenance' ? wanted : (before && before.status !== 'Sold' && before.status !== 'Maintenance' ? before.status : 'Available') };
+    // The FASTag balance is kept by the server (tolls and recharges); an app's copy of the car cannot change it
+    if (before) {
+      body = { ...body, fastagBalance: before.fastagBalance ?? 0, fastagLowAlerted: before.fastagLowAlerted, fastagBalanceLog: before.fastagBalanceLog };
+    }
     // The fleet code is given by the server and never changes
     body = { ...body, code: before?.code ?? vehicleCode(await this.nextCodeNumber()) };
 

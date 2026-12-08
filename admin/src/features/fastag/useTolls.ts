@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatDate } from '../../lib/format';
-import { billManualToll, isManualToll, loadManualTolls } from '../../services/fastag';
+import { isManualToll, loadManualTolls } from '../../services/fastag';
 import { useResource } from '../../services/mockClient';
 import type { FASTagLog, Vehicle } from '../../types';
 
@@ -25,25 +25,13 @@ export const fastagAccountStatus = (v: Pick<Vehicle, 'fastagId' | 'fastagBalance
 
 /** Toll entries from the workspace plus the ones added by hand, and billing that works for both. */
 export function useTolls() {
-  const { fastagLogs, billTollToCustomer, addTollChargeToBooking, showToast } = useApp();
+  const { fastagLogs, billTollToCustomer } = useApp();
   const manual = useResource(loadManualTolls);
   const logs = useMemo(() => [...(manual.data ?? []), ...fastagLogs], [manual.data, fastagLogs]);
-  const bill = (id: string) => {
-    if (!isManualToll(id)) {
-      billTollToCustomer(id);
-      return;
-    }
-    const target = (manual.data ?? []).find((l) => l.id === id);
-    billManualToll(id).then(
-      (d) => {
-        manual.setData(d);
-        if (target && !target.billedToCustomer && target.bookingId) {
-          addTollChargeToBooking(target.bookingId, target.amount);
-        }
-        showToast('Toll added to customer bill');
-      },
-      (e: Error) => showToast(e.message)
-    );
+  // Billing is done by the server: the rental's toll charges while it is open, the balance due once it is closed
+  const bill = async (id: string) => {
+    const saved = await billTollToCustomer(id);
+    if (saved && isManualToll(id)) manual.setData((manual.data ?? []).map((l) => (l.id === id ? saved : l)));
   };
   return { logs, bill, manual };
 }

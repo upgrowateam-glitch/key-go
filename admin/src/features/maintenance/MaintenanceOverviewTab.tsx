@@ -12,6 +12,7 @@ import { useResource } from '../../services/mockClient';
 import type { MaintenanceReminder } from '../../types';
 import { useCommonStyles } from '../agreements/listTools';
 import { LogMaintenanceSheet, REMINDER_TYPES } from './LogMaintenanceSheet';
+import { DueNowSection } from './DueNow';
 
 const TONE: Record<MaintenanceReminder['status'], Tone> = { Overdue: 'danger', 'Due soon': 'warning', Scheduled: 'info', Done: 'success' };
 
@@ -73,7 +74,9 @@ export default function MaintenanceOverviewTab() {
         <StatTile label="Renewals in 30 days" value={expiring} tone={expiring ? 'warning' : 'success'} hint="Insurance and PUC" icon={(c) => <ShieldAlert size={16} color={c} />} onPress={() => router.replace('/maintenance?tab=renewal-reminders')} />
       </Grid>
 
-      <Section title="Next up" subtitle="The five nearest open reminders">
+      <DueNowSection />
+
+      <Section title="Scheduled work" subtitle="The five nearest services you scheduled">
         <Card padded={false} style={{ paddingHorizontal: 16 }}>
           {upcoming.length === 0 ? (
             <EmptyState compact title="Nothing due" message="New reminders appear as vehicles approach service intervals." />

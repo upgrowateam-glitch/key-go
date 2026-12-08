@@ -153,9 +153,12 @@ interface AppContextType {
 
   // FASTag & Maintenance
   fastagLogs: FASTagLog[];
-  billTollToCustomer: (logId: string) => void;
-  addTollChargeToBooking: (bookingId: string, amount: number) => void;
-  rechargeFastag: (vehicleId: string, amount: number) => void;
+  /** Level 9: tolls, billing, recharges and the balance are kept by the server. */
+  billTollToCustomer: (logId: string) => Promise<FASTagLog | null>;
+  recordToll: (input: { vehicleId: string; plazaName: string; amount: number; dateTime: string; bookingId?: string; companyTrip?: boolean }) => Promise<FASTagLog | null>;
+  deleteToll: (logId: string) => Promise<boolean>;
+  rechargeFastag: (vehicleId: string, amount: number, reference: string, date: string) => Promise<boolean>;
+  correctFastagBalance: (vehicleId: string, balance: number, reason: string) => Promise<boolean>;
   maintenanceLogs: MaintenanceRecord[];
   addMaintenanceRecord: (rec: MaintenanceRecord) => void;
   maintenanceReminders: MaintenanceReminder[];
@@ -325,7 +328,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const [agreements, setAgreements, agreementsRef, setAgreementsLocal] = useSyncedList<Agreement>(records('agreements'), recordSync('agreements'));
   const [inspections, setInspections, inspectionsRef, setInspectionsLocal] = useSyncedList<InspectionRecord>(records('inspections'), recordSync('inspections'));
   const [staffPunches, setStaffPunches, , setStaffPunchesLocal] = useSyncedList<StaffPunch>(records('staffPunches'), recordSync('staffPunches'));
-  const [fastagLogs, setFastagLogs, , setFastagLogsLocal] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
+  const [fastagLogs, setFastagLogs, fastagLogsRef, setFastagLogsLocal] = useSyncedList<FASTagLog>(records('fastagLogs'), recordSync('fastagLogs'));
   const [maintenanceLogs, setMaintenanceLogs, , setMaintenanceLogsLocal] = useSyncedList<MaintenanceRecord>(records('maintenanceLogs'), recordSync('maintenanceLogs'));
   const [maintenanceReminders, setMaintenanceReminders, , setMaintenanceRemindersLocal] = useSyncedList<MaintenanceReminder>(records('maintenanceReminders'), recordSync('maintenanceReminders'));
   const [drivers, setDrivers, , setDriversLocal] = useSyncedList<Driver>(records('drivers'), recordSync('drivers'));
@@ -728,50 +731,91 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   };
 
   // ---------- FASTag & maintenance ----------
-  const addTollChargeToBooking = (bookingId: string, amount: number) => {
-    if (!bookingId || !(amount > 0)) return;
-    const b = bookings.find((x) => x.id === bookingId);
-    if (!b) return;
-    patchBooking(b.id, { tollCharges: (b.tollCharges ?? 0) + amount });
-  };
-
-  const billTollToCustomer = (logId: string) => {
-    const target = fastagLogs.find((l) => l.id === logId);
-    if (target && !target.billedToCustomer && target.bookingId) {
-      addTollChargeToBooking(target.bookingId, target.amount);
-    }
-    setFastagLogs((prev) => prev.map((l) => (l.id === logId ? { ...l, billedToCustomer: true } : l)));
-    showToast('Toll added to customer bill');
-  };
-
-  const rechargeFastag = (vehicleId: string, amount: number) => {
-    const v = vehicles.find((x) => x.id === vehicleId);
-    const threshold = v?.fastagLowThreshold ?? 500;
-    const nextBalance = (v?.fastagBalance ?? 0) + amount;
-    setVehicles((prev) =>
-      prev.map((x) =>
-        x.id === vehicleId
-          ? {
-              ...x,
-              fastagBalance: nextBalance,
-              fastagStatus: x.fastagStatus === 'Blacklisted' || x.fastagStatus === 'Inactive' ? x.fastagStatus : nextBalance < threshold ? 'Low Balance' : 'Active',
-            }
-          : x
-      )
+  /** The server keeps each car's FASTag balance; show its new value here. */
+  const setFastagBalanceLocal = (vehicleId: string, balance: number) => {
+    setVehiclesLocal(
+      vehiclesRef.current.map((x) => {
+        if (x.id !== vehicleId) return x;
+        const threshold = x.fastagLowThreshold ?? 500;
+        const fastagStatus = x.fastagStatus === 'Blacklisted' || x.fastagStatus === 'Inactive' ? x.fastagStatus : balance < threshold ? 'Low Balance' : 'Active';
+        return { ...x, fastagBalance: balance, fastagStatus };
+      })
     );
-    setFinanceEntries((prev) => [
-      {
-        id: newId('FIN'),
-        date: TODAY,
-        category: 'Toll',
-        direction: 'out',
-        amount,
-        vehicleId,
-        reference: `FASTag recharge · ${v?.fastagId || v?.vehicleNumber || vehicleId}`,
-      },
-      ...prev,
-    ]);
-    showToast(`FASTag recharged · ₹${amount.toLocaleString('en-IN')} added & logged to Billing`);
+  };
+  const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+  /** Bills a toll on the server: added to the rental's toll charges, or to the balance due if the rental is closed. */
+  const billTollToCustomer = async (logId: string): Promise<FASTagLog | null> => {
+    try {
+      const res = await api<{ toll: FASTagLog; booking: Booking; how: string }>(`/admin/fastag/tolls/${enc(logId)}/bill`, { method: 'POST' });
+      if (fastagLogsRef.current.some((l) => l.id === logId)) setFastagLogsLocal(fastagLogsRef.current.map((l) => (l.id === logId ? res.toll : l)));
+      takeServerBooking(res.booking);
+      showToast(res.how === 'balance due' ? `Toll added to ${res.booking.id}'s balance due · customer told` : `Toll added to ${res.booking.id}'s toll charges`);
+      return res.toll;
+    } catch (e) {
+      showToast((e as Error).message);
+      return null;
+    }
+  };
+
+  /** Records a toll on the server (it finds the rental, lowers the balance, bills a closed rental's balance due). */
+  const recordToll = async (input: { vehicleId: string; plazaName: string; amount: number; dateTime: string; bookingId?: string; companyTrip?: boolean }): Promise<FASTagLog | null> => {
+    try {
+      const res = await api<{ toll: FASTagLog; balance: number; booking: Booking | null }>('/admin/fastag/tolls', { method: 'POST', body: input });
+      setFastagLogsLocal([res.toll, ...fastagLogsRef.current.filter((l) => l.id !== res.toll.id)]);
+      setFastagBalanceLocal(input.vehicleId, res.balance);
+      if (res.booking) takeServerBooking(res.booking);
+      showToast(
+        res.toll.bookingId
+          ? `Toll saved on ${res.toll.bookingId}${res.toll.billedToCustomer ? ' · added to the balance due (rental already closed)' : ''} · balance ${inr(res.balance)}`
+          : `Toll saved as a company trip · balance ${inr(res.balance)}`
+      );
+      return res.toll;
+    } catch (e) {
+      showToast((e as Error).message);
+      return null;
+    }
+  };
+
+  const deleteToll = async (logId: string): Promise<boolean> => {
+    const target = fastagLogsRef.current.find((l) => l.id === logId);
+    try {
+      await api(`/admin/fastag/tolls/${enc(logId)}`, { method: 'DELETE' });
+      setFastagLogsLocal(fastagLogsRef.current.filter((l) => l.id !== logId));
+      const v = vehiclesRef.current.find((x) => x.vehicleNumber === target?.vehicleNumber);
+      if (v && target) setFastagBalanceLocal(v.id, v.fastagBalance + target.amount);
+      showToast('Toll removed · amount put back on the balance');
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
+    }
+  };
+
+  /** Records a recharge done in the bank's FASTag app (KeyGo does not take the money). */
+  const rechargeFastag = async (vehicleId: string, amount: number, reference: string, date: string): Promise<boolean> => {
+    try {
+      const res = await api<{ balance: number }>(`/admin/fastag/vehicles/${enc(vehicleId)}/recharge`, { method: 'POST', body: { amount, reference, date } });
+      setFastagBalanceLocal(vehicleId, res.balance);
+      showToast(`Recharge of ${inr(amount)} recorded · balance ${inr(res.balance)} · logged in Billing`);
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
+    }
+  };
+
+  /** Sets the balance to what the bank shows (opening balance or a correction). */
+  const correctFastagBalance = async (vehicleId: string, balance: number, reason: string): Promise<boolean> => {
+    try {
+      const res = await api<{ balance: number }>(`/admin/fastag/vehicles/${enc(vehicleId)}/balance`, { method: 'POST', body: { balance, reason } });
+      setFastagBalanceLocal(vehicleId, res.balance);
+      showToast(`Balance set to ${inr(res.balance)}`);
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
+    }
   };
 
   const addMaintenanceRecord = (rec: MaintenanceRecord) => {
@@ -979,7 +1023,9 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         addInspection,
         fastagLogs,
         billTollToCustomer,
-        addTollChargeToBooking,
+        recordToll,
+        deleteToll,
+        correctFastagBalance,
         rechargeFastag,
         maintenanceLogs,
         addMaintenanceRecord,

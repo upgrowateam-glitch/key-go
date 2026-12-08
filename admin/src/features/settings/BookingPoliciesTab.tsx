@@ -7,6 +7,9 @@ import {
   bookingRulesStore,
   DEFAULT_BOOKING_RULES,
   DEFAULT_INSPECTION_RATES,
+  DEFAULT_MAINTENANCE_INTERVALS,
+  maintenanceIntervalsStore,
+  type MaintenanceIntervalsSetting,
   DEFAULT_POLICIES,
   inspectionRatesStore,
   policiesStore,
@@ -27,7 +30,71 @@ export default function BookingPoliciesTab() {
       <WithStore store={bookingRulesStore}>{(rules, save) => <BookingRulesForm rules={rules} save={save} />}</WithStore>
       <WithStore store={policiesStore}>{(policies, save) => <PoliciesForm policies={policies} save={save} />}</WithStore>
       <WithStore store={inspectionRatesStore}>{(rates, save) => <InspectionRatesForm rates={rates} save={save} />}</WithStore>
+      <WithStore store={maintenanceIntervalsStore}>{(value, save) => <MaintenanceIntervalsForm value={value} save={save} />}</WithStore>
     </View>
+  );
+}
+
+type IntervalKey = keyof MaintenanceIntervalsSetting;
+const INTERVAL_FIELDS: { key: IntervalKey; label: string; hint?: string }[] = [
+  { key: 'oilChangeKm', label: 'Oil change every (km)' },
+  { key: 'oilChangeMonths', label: 'or every (months)', hint: '0 = by km only' },
+  { key: 'brakePadKm', label: 'Brake pads every (km)' },
+  { key: 'serviceKm', label: 'General service every (km)' },
+  { key: 'serviceMonths', label: 'or every (months)', hint: '0 = by km only' },
+  { key: 'warnKm', label: 'Warn this many km before', hint: 'Due soon' },
+  { key: 'warnDays', label: 'Warn this many days before', hint: 'Due soon' },
+];
+
+/** When KeyGo reminds staff about oil changes, brake pads and services (the server checks every 6 hours). */
+function MaintenanceIntervalsForm({ value, save }: { value: MaintenanceIntervalsSetting; save: (v: MaintenanceIntervalsSetting) => void }) {
+  const { showToast } = useApp();
+  const start = { ...DEFAULT_MAINTENANCE_INTERVALS, ...(value ?? {}) };
+  const toText = (v: MaintenanceIntervalsSetting) => Object.fromEntries(INTERVAL_FIELDS.map((f) => [f.key, String(v[f.key])])) as Record<IntervalKey, string>;
+  const [form, setForm] = useState(toText(start));
+  const [tried, setTried] = useState(false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(toText(start));
+  const errors = Object.fromEntries(INTERVAL_FIELDS.map((f) => [f.key, isWholeNumber(form[f.key]) ? undefined : 'Enter a whole number'])) as Record<IntervalKey, string | undefined>;
+  const onSave = () => {
+    setTried(true);
+    if (Object.values(errors).some(Boolean)) return;
+    save(Object.fromEntries(INTERVAL_FIELDS.map((f) => [f.key, Number(form[f.key])])) as unknown as MaintenanceIntervalsSetting);
+    showToast('Maintenance intervals saved');
+  };
+  const field = (k: IntervalKey) => {
+    const f = INTERVAL_FIELDS.find((x) => x.key === k)!;
+    return (
+      <Field
+        label={f.label}
+        value={form[k]}
+        keyboardType="number-pad"
+        hint={f.hint}
+        onChangeText={(v) => setForm((x) => ({ ...x, [k]: v.replace(/[^0-9]/g, '') }))}
+        error={tried ? errors[k] : undefined}
+      />
+    );
+  };
+  return (
+    <Section title="Maintenance intervals" subtitle="KeyGo counts from the last logged service (with its odometer) and alerts staff and KeyGo's WhatsApp">
+      <Card>
+        <FormScope onSubmit={onSave}>
+          <FormRow>
+            {field('oilChangeKm')}
+            {field('oilChangeMonths')}
+          </FormRow>
+          <FormRow>
+            {field('serviceKm')}
+            {field('serviceMonths')}
+          </FormRow>
+          <FormRow>
+            {field('brakePadKm')}
+            {field('warnKm')}
+            {field('warnDays')}
+          </FormRow>
+          <FormActions dirty={dirty} onSave={onSave} onReset={() => setForm(toText(start))} />
+        </FormScope>
+      </Card>
+    </Section>
   );
 }
 

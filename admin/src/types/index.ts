@@ -71,6 +71,8 @@ export interface Vehicle {
   fastagWalletId?: string;
   fastagStatus?: 'Active' | 'Low Balance' | 'Blacklisted' | 'Inactive';
   fastagLowThreshold?: number;
+  /** Mobile number linked to the tag (the bank sends toll SMS to it). */
+  fastagMobile?: string;
   insuranceProvider: string;
   insurancePolicyNo: string;
   insuranceExpiry: string;
@@ -415,6 +417,8 @@ export interface MaintenanceRecord {
   date: string;
   status: 'Scheduled' | 'In Progress' | 'Completed';
   nextServiceKm: number;
+  /** Odometer when the work was done (reminders count the next one from here). */
+  odometerKm?: number;
 }
 
 export type MaintenanceReminderType =

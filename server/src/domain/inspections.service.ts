@@ -10,6 +10,7 @@ import { BookingsService } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
 import { TrackingService } from './tracking.service';
+import { FleetCareService } from './fleet-care.service';
 
 export const SETTING_INSPECTION_RATES = 'inspections.rates';
 
@@ -81,6 +82,7 @@ export class InspectionsService {
     private readonly jwt: JwtService,
     private readonly whatsapp: WhatsAppService,
     private readonly tracking: TrackingService,
+    private readonly fleetCare: FleetCareService,
     config: ConfigService,
   ) {
     this.root = resolve(config.get<string>('FILE_STORAGE_DIR') || './storage');
@@ -173,6 +175,8 @@ export class InspectionsService {
         throw new BadRequestException(row.status === 'ACTIVE' ? 'This car is already handed over.' : 'Only a confirmed booking can be handed over. Confirm the booking first.');
       }
       if (!b.agreementId) throw new BadRequestException('Sign the rental agreement before handing over the car.');
+      // No handover of a car whose insurance or PUC has expired or runs out during the rental
+      await this.fleetCare.assertRoadLegal(row.vehicleId, row.returnAt);
     } else if (row.status !== 'ACTIVE') {
       throw new BadRequestException(row.status === 'COMPLETED' ? 'This rental is already closed.' : 'The car has not been handed over yet. Do the pickup inspection first.');
     }
