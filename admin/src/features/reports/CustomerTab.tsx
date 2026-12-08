@@ -5,6 +5,8 @@ import { Badge, Card, DataTable, EmptyState, HBarChart, SegmentedControl, type C
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
+import { amountReceived, chargesOutstanding, fetchPayments, outstandingFor } from '../../services/finance';
+import { useResource } from '../../services/mockClient';
 import { useThemedStyles } from '../../theme';
 import { FilterGroup, ListToolbar, Pager, SearchField, usePaged } from '../finance/tableTools';
 import { makeReportStyles, ReportFrame, useReports } from './reportsShared';
@@ -14,7 +16,12 @@ interface CustomerRow {
   customerId?: string;
   name: string;
   trips: number;
+  /** Rent and charges booked (what the trips were worth). */
   spend: number;
+  /** Rent and return charges actually received (deposits not counted). */
+  paid: number;
+  /** Still owed: unpaid rent plus return charges above the deposit. */
+  owed: number;
   avg: number;
   lastTrip: string;
   tier: string;
@@ -29,6 +36,7 @@ export default function CustomerTab() {
   const { isDesktop } = useResponsive();
   const { customers } = useApp();
   const { windowBookings, windowLabel } = useReports();
+  const payRes = useResource(fetchPayments);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<(typeof SORTS)[number]>('Spend');
 
@@ -39,20 +47,28 @@ export default function CustomerTab() {
       const cust = customers.find((c) => c.id === b.customerId);
       const prev = map.get(key);
       const trips = (prev?.trips ?? 0) + 1;
-      const spend = (prev?.spend ?? 0) + b.totalAmount;
+      const payments = payRes.data ?? [];
+      const charges = b.settlement?.balanceDue ?? 0;
+      const spend = (prev?.spend ?? 0) + b.totalAmount + charges;
+      const owedNow = outstandingFor(b, payments) + chargesOutstanding(b, payments);
+      const chargesPaid = payments.filter((p) => p.status === 'Received' && p.bookingId === b.id && p.stage === 'charges').reduce((t, p) => t + p.amount, 0);
+      const paid = (prev?.paid ?? 0) + Math.min(b.totalAmount, amountReceived(b, payments)) + chargesPaid;
+      const owed = (prev?.owed ?? 0) + owedNow;
       map.set(key, {
         key,
         customerId: b.customerId,
         name: cust?.name ?? b.customerName,
         trips,
         spend,
+        paid,
+        owed,
         avg: spend / trips,
         lastTrip: prev && prev.lastTrip > b.pickupDate ? prev.lastTrip : b.pickupDate,
         tier: cust?.loyaltyTier ?? '—',
       });
     });
     return Array.from(map.values()).sort((a, b) => b.spend - a.spend);
-  }, [windowBookings, customers]);
+  }, [windowBookings, customers, payRes.data]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -66,7 +82,9 @@ export default function CustomerTab() {
   const columns: Column<CustomerRow>[] = [
     { key: 'name', label: 'Customer', flex: 1.6, minWidth: 160, render: (r) => <Text style={styles.cellStrong}>{r.name}</Text> },
     { key: 'trips', label: 'Trips', minWidth: 70, flex: 0.6, align: 'right', value: (r) => r.trips },
-    { key: 'spend', label: 'Spend', minWidth: 110, align: 'right', value: (r) => formatINR(r.spend) },
+    { key: 'spend', label: 'Booked', minWidth: 110, align: 'right', value: (r) => formatINR(r.spend) },
+    { key: 'paid', label: 'Received', minWidth: 110, align: 'right', value: (r) => formatINR(r.paid) },
+    { key: 'owed', label: 'Still owed', minWidth: 100, align: 'right', value: (r) => (r.owed ? formatINR(r.owed) : '—') },
     { key: 'avg', label: 'Avg trip', minWidth: 110, align: 'right', value: (r) => formatINR(r.avg) },
     { key: 'last', label: 'Last trip', minWidth: 110, value: (r) => formatDate(r.lastTrip) },
     { key: 'tier', label: 'Tier', minWidth: 90, render: (r) => <Badge label={r.tier} tone={tierTone(r.tier)} /> },
@@ -77,8 +95,8 @@ export default function CustomerTab() {
       name="Customer-wise"
       csv={() => ({
         filename: 'keygo-customer-report.csv',
-        headers: ['Customer', 'Trips', 'Spend (INR)', 'Average trip (INR)', 'Last trip', 'Tier'],
-        rows: rows.map((r) => [r.name, r.trips, r.spend, Math.round(r.avg), r.lastTrip, r.tier]),
+        headers: ['Customer', 'Trips', 'Booked (INR)', 'Received (INR)', 'Still owed (INR)', 'Average trip (INR)', 'Last trip', 'Tier'],
+        rows: rows.map((r) => [r.name, r.trips, r.spend, r.paid, r.owed, Math.round(r.avg), r.lastTrip, r.tier]),
       })}>
       {all.length === 0 ? (
         <Card>

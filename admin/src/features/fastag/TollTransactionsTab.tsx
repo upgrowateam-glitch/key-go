@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { Download, Plus } from 'lucide-react-native';
+import { Download, FileUp, Plus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Badge, Button, ChipGroup, Column, DataTable, EmptyState, Field, FormRow, FormSheet, Section } from '../../components/kit';
@@ -11,6 +11,7 @@ import { formatINR } from '../../lib/format';
 import { isManualToll } from '../../services/fastag';
 import type { FASTagLog } from '../../types';
 import { downloadCsv, FilterGroup, ISO_DATE, ListToolbar, Pager, parseAmount, useCommonStyles, usePaged } from '../agreements/listTools';
+import { ImportStatementSheet } from './ImportStatementSheet';
 import { billingState, logDateLabel, lowThresholdOf, useTolls } from './useTolls';
 
 const LOG_FILTERS = ['All', 'Unbilled', 'Billed', 'Company'] as const;
@@ -44,6 +45,7 @@ export default function TollTransactionsTab() {
   const [sort, setSort] = useState<Sort>('Newest');
   const [form, setForm] = useState<TollForm | null>(null);
   const [errors, setErrors] = useState<Errors>({});
+  const [importing, setImporting] = useState(false);
 
   const vehicleByNumber = useMemo(() => new Map(vehicles.map((v) => [v.vehicleNumber, v])), [vehicles]);
   const fleet = vehicles.filter((v) => v.status !== 'Sold');
@@ -197,6 +199,7 @@ export default function TollTransactionsTab() {
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Button label="Export CSV" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!filtered.length} onPress={exportCsv} />
             <Button label="Download PDF" size="sm" variant="outline" icon={(c) => <Download size={14} color={c} />} disabled={!filtered.length} onPress={exportPdf} />
+            <Button label="Upload bank statement" size="sm" variant="outline" icon={(c) => <FileUp size={14} color={c} />} disabled={!fleet.length} onPress={() => setImporting(true)} />
             <Button label="Add toll entry" size="sm" icon={(c) => <Plus size={14} color={c} />} disabled={!fleet.length} onPress={openForm} />
           </View>
         }>
@@ -267,6 +270,7 @@ export default function TollTransactionsTab() {
           </>
         ) : null}
       </FormSheet>
+      <ImportStatementSheet visible={importing} onClose={() => setImporting(false)} />
     </View>
   );
 }

@@ -169,6 +169,14 @@ export class RealtimeService implements OnModuleDestroy {
     }
   }
 
+  /** How many staff and customers have the portal / app open right now (each person counted once). */
+  online() {
+    const staff = new Set<string>();
+    const customers = new Set<string>();
+    for (const info of this.clients.values()) (info.kind === 'staff' ? staff : customers).add(info.sub);
+    return { staff: staff.size, customers: customers.size };
+  }
+
   /** Broadcasts a sync event to all connected admin/staff sockets. */
   notifyStaff(...scopes: SyncScope[]) {
     if (scopes.length === 0) return;

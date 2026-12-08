@@ -7,6 +7,7 @@ import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { MessagesService } from '../messaging/messages.service';
 import { wallNow } from './booking-rules';
 import { BookingsService } from './bookings.service';
+import { plain, readRow, type StatementRow, type StatementRowIn } from './fastag-statement';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
 
@@ -88,6 +89,8 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
+    // The daily summary counts what is due soon or overdue
+    this.messages.fleetAlertCount = async () => (await this.dueList()).items.filter((i) => this.alertStage(i)).length;
     this.timer = setInterval(() => void this.checkReminders().catch((e) => this.log.warn((e as Error).message)), CHECK_EVERY_MS);
     setTimeout(() => void this.checkReminders().catch(() => undefined), 60_000).unref?.();
   }
@@ -321,6 +324,7 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
       recordedBy: by,
       recordedAt: new Date().toISOString(),
       server: true,
+      ...(str(body.statementRef) ? { statementRef: str(body.statementRef).slice(0, 60), source: 'statement' } : {}),
     };
     let saved = await this.store.put('fastagLogs', id, record);
     // A toll that arrives after the rental was closed is added to what the customer still owes
@@ -435,5 +439,117 @@ export class FleetCareService implements OnModuleInit, OnModuleDestroy {
       fastagBalanceLog: [...((obj(v.details).fastagBalanceLog as Json[] | undefined) ?? []).slice(-19), { from: before, to: target, reason, by, at: new Date().toISOString() }],
     });
     return { balance };
+  }
+
+  // ---------------------------------------------------------------- bank statement upload (Level 12)
+
+  /**
+   * Checks the rows of a bank FASTag statement before anything is saved: which car each row is for (tag ID, car number,
+   * or a car number inside the description), which rental the car was on, and whether it is already recorded
+   * (same bank reference, or the same car, time and amount), so a statement can be uploaded more than once safely.
+   */
+  async previewStatement(rowsIn: unknown) {
+    const input = Array.isArray(rowsIn) ? (rowsIn as StatementRowIn[]) : [];
+    if (!input.length) throw new BadRequestException('The statement has no rows.');
+    if (input.length > 3000) throw new BadRequestException('Upload at most 3,000 rows at a time (split the statement by month).');
+    const [cars, tolls, recharges] = await Promise.all([
+      this.prisma.vehicle.findMany({ where: { status: { not: 'SOLD' } }, select: { id: true, name: true, registrationNo: true, fastagId: true } }),
+      this.store.list('fastagLogs'),
+      this.store.list('fastagRecharges'),
+    ]);
+    const byTag = new Map(cars.filter((c) => c.fastagId).map((c) => [plain(c.fastagId), c]));
+    const byPlate = new Map(cars.map((c) => [plain(c.registrationNo), c]));
+    const tollRefs = new Set(tolls.map((t) => plain(t.statementRef)).filter(Boolean));
+    const tollKeys = new Set(tolls.map((t) => `${t.vehicleId}|${String(t.dateTime).toUpperCase()}|${Math.round(Number(t.amount))}`));
+    const rechargeRefs = new Set(recharges.map((r) => `${r.vehicleId}|${plain(r.reference)}`));
+    const seen = new Set<string>();
+    const now = new Date(wallNow().getTime() + 5 * 60000);
+    const rows: (Json & { line: number; status: 'new' | 'duplicate' | 'problem' | 'skip'; kind?: StatementRow['kind'] })[] = [];
+    for (let i = 0; i < input.length; i++) {
+      const r = readRow(input[i] ?? {});
+      if ('error' in r) {
+        rows.push({ line: i + 1, status: 'problem' as const, reason: r.error });
+        continue;
+      }
+      const car = (r.tag && byTag.get(r.tag)) || (r.vehicle && byPlate.get(r.vehicle)) || (r.text ? cars.find((c) => plain(c.registrationNo).length >= 6 && r.text.includes(plain(c.registrationNo))) : undefined);
+      const base = { line: i + 1, kind: r.kind, ref: r.ref, dateTime: r.dateTime, date: r.date, plaza: r.plaza, amount: r.amount, vehicleId: car?.id, vehicleNumber: car?.registrationNo, vehicleName: car?.name };
+      const out = (status: 'new' | 'duplicate' | 'problem' | 'skip', reason?: string, extra: Json = {}) => rows.push({ ...base, status, ...(reason ? { reason } : {}), ...extra });
+      if (!car) {
+        out('problem', r.tag || r.vehicle ? `No car with ${r.tag ? `tag ${r.tag}` : `number ${r.vehicle}`} in the fleet` : 'Car not found (choose the tag ID or vehicle number column)');
+        continue;
+      }
+      if (r.at > now) {
+        out('problem', 'The date is in the future');
+        continue;
+      }
+      if (r.reversal) {
+        out('skip', 'Refund or reversal from the bank: check it and correct the balance by hand if needed');
+        continue;
+      }
+      const fileKey = `${r.kind}|${car.id}|${r.ref ? plain(r.ref) : `${r.dateTime}|${r.amount}`}`;
+      if (seen.has(fileKey)) {
+        out('duplicate', 'Twice in this file');
+        continue;
+      }
+      seen.add(fileKey);
+      if (r.kind === 'toll') {
+        if (r.amount > 50_000) {
+          out('problem', 'Toll amount looks wrong (over ₹50,000)');
+          continue;
+        }
+        if ((r.ref && tollRefs.has(plain(r.ref))) || tollKeys.has(`${car.id}|${r.dateTime}|${Math.round(r.amount)}`)) {
+          out('duplicate', 'Already recorded');
+          continue;
+        }
+        const rental = await this.rentalAt(car.id, r.at);
+        out('new', undefined, rental ? { bookingId: rental.id, customerName: rental.customerName, rentalClosed: rental.status === 'COMPLETED' } : { companyTrip: true });
+      } else {
+        if (!r.ref || r.ref.length < 4) {
+          out('problem', 'A recharge needs the bank reference (choose the reference column)');
+          continue;
+        }
+        if (r.amount < 100) {
+          out('skip', 'Credit under ₹100: not a recharge (cashback or a small refund?)');
+          continue;
+        }
+        if (rechargeRefs.has(`${car.id}|${plain(r.ref)}`)) {
+          out('duplicate', 'Recharge already recorded');
+          continue;
+        }
+        out('new');
+      }
+    }
+    const count = (st: string, kind?: string) => rows.filter((x) => x.status === st && (!kind || ('kind' in x && x.kind === kind))).length;
+    return {
+      rows,
+      totals: { rows: rows.length, newTolls: count('new', 'toll'), newRecharges: count('new', 'recharge'), duplicates: count('duplicate'), problems: count('problem'), skipped: count('skip') },
+    };
+  }
+
+  /** Saves the new rows of a statement (checked again here), oldest first: tolls on their rentals, recharges on the balance. */
+  async importStatement(rowsIn: unknown, by: string) {
+    return this.store.withLock('fastag:statement', async () => {
+      const preview = await this.previewStatement(rowsIn);
+      const fresh = (preview.rows.filter((r) => r.status === 'new') as unknown as (Json & { kind: StatementRow['kind']; dateTime: string; date: string })[]).sort((a, b) => String(a.date + a.dateTime).localeCompare(String(b.date + b.dateTime)));
+      let tolls = 0;
+      let recharges = 0;
+      let billed = 0;
+      const failed: { line: number; reason: string }[] = [];
+      for (const r of fresh) {
+        try {
+          if (r.kind === 'toll') {
+            const res = await this.recordToll({ vehicleId: r.vehicleId, plazaName: str(r.plaza).length >= 3 ? r.plaza : 'Toll (bank statement)', amount: r.amount, dateTime: r.dateTime, statementRef: r.ref }, by);
+            tolls++;
+            if (res.toll && (res.toll as Json).billedToCustomer) billed++;
+          } else {
+            await this.recordRecharge(String(r.vehicleId), { amount: r.amount, reference: r.ref, date: r.date }, by);
+            recharges++;
+          }
+        } catch (e) {
+          failed.push({ line: Number(r.line), reason: (e as Error).message });
+        }
+      }
+      return { tolls, recharges, billedToClosedRentals: billed, duplicates: preview.totals.duplicates, problems: preview.totals.problems, skipped: preview.totals.skipped, failed };
+    });
   }
 }

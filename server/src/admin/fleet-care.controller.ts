@@ -76,6 +76,22 @@ export class FleetCareController {
     return this.care.addAfterClose(id, body?.amount, 'fine', `${label} of ₹${Math.round(Number(body?.amount) || 0).toLocaleString('en-IN')}`);
   }
 
+  @Post('fastag/statement/preview')
+  @HttpCode(200)
+  @Can('fastag', 'edit')
+  @ApiOperation({ summary: 'Check the rows of a bank FASTag statement: car, rental, new / already recorded / problem (nothing is saved)' })
+  statementPreview(@Body() body: Json) {
+    return this.care.previewStatement(body?.rows);
+  }
+
+  @Post('fastag/statement/import')
+  @HttpCode(200)
+  @Can('fastag', 'edit')
+  @ApiOperation({ summary: 'Save the new rows of a bank FASTag statement (tolls linked to rentals, recharges on the balance); duplicates are skipped' })
+  statementImport(@Body() body: Json, @CurrentUser() me: AuthPayload) {
+    return this.care.importStatement(body?.rows, me.name);
+  }
+
   @Get('fastag/recharges')
   @Can('fastag', 'view')
   @ApiOperation({ summary: 'Recorded FASTag recharges, newest first' })

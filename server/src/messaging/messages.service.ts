@@ -12,11 +12,15 @@ import { SmsService } from './sms.service';
 export const MESSAGES_SETTING = 'notifications.messages';
 const LOG = 'messageLog';
 const EMI_LOG = 'notifications.emiLog';
+const SUMMARY_LOG = 'notifications.dailySummaryLog';
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const INCOME = ['Rental income', 'Fine collection', 'Toll recovery'];
+const EXPENSES = ['Maintenance', 'Loan EMI', 'Fuel', 'Toll', 'Salary', 'Commission', 'Other'];
 const CHECK_EVERY_MS = 5 * 60 * 1000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-export const MESSAGE_KINDS = ['booking_confirmed', 'pickup_reminder', 'return_reminder', 'overdue', 'payment_due', 'balance_due', 'emi_due', 'fleet_alerts', 'custom'] as const;
+export const MESSAGE_KINDS = ['booking_confirmed', 'pickup_reminder', 'return_reminder', 'overdue', 'payment_due', 'balance_due', 'emi_due', 'fleet_alerts', 'daily_summary', 'custom'] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
 export interface MessageRule {
@@ -36,6 +40,8 @@ export interface MessageRule {
   /** Balance due: days between reminders, and how many at most. */
   everyDays?: number;
   maxTimes?: number;
+  /** Daily summary: the time it is sent each day (24-hour, India time), e.g. "21:00". */
+  at?: string;
 }
 
 interface KindMeta {
@@ -57,6 +63,7 @@ export const KIND_META: Record<MessageKind, KindMeta> = {
   balance_due: { label: 'Balance due after return', description: 'Charges above the deposit still unpaid after the rental closed', audience: 'customer', type: 'booking', title: 'Balance due', blanks: ['name', 'booking', 'amount'] },
   emi_due: { label: 'Loan EMI reminder', description: "To KeyGo's phone, days before each car's EMI due date", audience: 'staff', type: 'emi', title: 'Loan EMI due', blanks: ['car', 'bank', 'amount', 'date'] },
   fleet_alerts: { label: 'Insurance, PUC and service alerts', description: "Daily list to KeyGo's phone (each alert is also in the portal)", audience: 'staff', type: 'alert', title: 'Fleet reminders', blanks: ['alerts'] },
+  daily_summary: { label: 'Daily summary', description: "Once a day at the set time, to KeyGo's phone: the day's bookings, pickups, returns, money and alerts", audience: 'staff', type: 'system', title: 'Daily summary', blanks: ['date', 'bookings', 'pickups', 'returns', 'overdue', 'received', 'deposits', 'expenses', 'toCollect', 'alerts'] },
   custom: { label: 'Messages typed by staff', description: 'Follow-ups and messages sent by hand from the portal', audience: 'customer', type: 'system', title: 'A message from KeyGo', blanks: ['name', 'message'] },
 };
 
@@ -69,6 +76,15 @@ export const DEFAULT_MESSAGES: Record<MessageKind, MessageRule> = {
   balance_due: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, {amount} is still due for booking {booking} (charges after the return). Please pay at the KeyGo counter.', everyDays: 3, maxTimes: 3 },
   emi_due: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'KeyGo: loan EMI {amount} for {car} ({bank}) is due on {date}.', daysBefore: 3 },
   fleet_alerts: { enabled: true, app: false, whatsapp: true, sms: false, smsTemplateId: '', text: 'KeyGo fleet reminders:\n{alerts}' },
+  daily_summary: {
+    enabled: true,
+    app: true,
+    whatsapp: true,
+    sms: false,
+    smsTemplateId: '',
+    text: 'KeyGo summary for {date}\nNew bookings: {bookings}\nPickups: {pickups}\nReturns: {returns}\nOverdue now: {overdue}\nMoney received: {received} (deposits {deposits}, kept apart)\nExpenses: {expenses}\nStill to collect: {toCollect}\nAlerts: {alerts}',
+    at: '21:00',
+  },
   custom: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: '{message}' },
 };
 
@@ -124,6 +140,8 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Messages');
   private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
+  /** Set by the maintenance service: how many insurance, PUC and service items are due soon or overdue. */
+  fleetAlertCount?: () => Promise<number>;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -163,6 +181,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       if (d.daysBefore !== undefined) r.daysBefore = whole(s.daysBefore, d.daysBefore, 0, 30);
       if (d.everyDays !== undefined) r.everyDays = whole(s.everyDays, d.everyDays, 1, 30);
       if (d.maxTimes !== undefined) r.maxTimes = whole(s.maxTimes, d.maxTimes, 0, 10);
+      if (d.at !== undefined) r.at = HHMM.test(str(s.at).trim()) ? str(s.at).trim() : d.at;
       out[k] = r;
     }
     return out;
@@ -297,7 +316,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     if (!MESSAGE_KINDS.includes(kind)) throw new BadRequestException('Unknown message.');
     if (str(phone).replace(/\D/g, '').length < 10) throw new BadRequestException('Enter the phone number to send the test to.');
     const rule = (await this.rules())[kind];
-    const vars: Record<string, string> = { name: 'Rahul', booking: 'KG-TEST-001', car: 'Innova (KA 01 AB 1234)', pickup: when('2026-12-20', '10:00 AM'), return: when('2026-12-23', '10:00 AM'), location: ' at Indiranagar', amount: '₹7,080', lateFee: '', bank: 'HDFC Bank', date: dayLabel('2026-12-05'), alerts: 'Innova: insurance due in 7 days', message: 'This is a test message from KeyGo.' };
+    const vars: Record<string, string> = { name: 'Rahul', booking: 'KG-TEST-001', car: 'Innova (KA 01 AB 1234)', pickup: when('2026-12-20', '10:00 AM'), return: when('2026-12-23', '10:00 AM'), location: ' at Indiranagar', amount: '₹7,080', lateFee: '', bank: 'HDFC Bank', date: dayLabel('2026-12-05'), alerts: 'Innova: insurance due in 7 days', bookings: '3', pickups: '2', returns: '1', overdue: '0', received: '₹12,400', deposits: '₹5,000', expenses: '₹1,850', toCollect: '₹3,200', message: 'This is a test message from KeyGo.' };
     const text = `[Test] ${fillBlanks(rule.text, vars)}`;
     const out: { channel: string; status: string; reason?: string }[] = [];
     if (rule.whatsapp) {
@@ -328,6 +347,69 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     return (await this.store.list(LOG)).sort((a, b) => str(b.at).localeCompare(str(a.at))).slice(0, limit);
   }
 
+  // ---------------------------------------------------------------- daily summary
+
+  /** The day's figures for the owner: bookings, pickups, returns, overdue, money in and out, and alerts (India time). */
+  async summaryVars(dateIn?: string) {
+    const today = wallNow().toISOString().slice(0, 10);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(str(dateIn)) ? str(dateIn) : today;
+    // Booking times are kept as India wall-clock; "created" is a real instant (India midnight = 18:30 UTC the day before)
+    const wallStart = new Date(`${date}T00:00:00.000Z`);
+    const wallEnd = new Date(wallStart.getTime() + DAY);
+    const realStart = new Date(wallStart.getTime() - 5.5 * HOUR);
+    const realEnd = new Date(realStart.getTime() + DAY);
+    const live = { notIn: ['QUOTED', 'CANCELLED'] as ('QUOTED' | 'CANCELLED')[] };
+    const [created, pickups, returns, overdue] = await Promise.all([
+      this.prisma.booking.count({ where: { createdAt: { gte: realStart, lt: realEnd }, status: live } }),
+      this.prisma.booking.count({ where: { pickupAt: { gte: wallStart, lt: wallEnd }, status: { in: ['CONFIRMED', 'ACTIVE', 'COMPLETED'] } } }),
+      this.prisma.booking.count({ where: { returnAt: { gte: wallStart, lt: wallEnd }, status: { in: ['ACTIVE', 'COMPLETED'] } } }),
+      this.prisma.booking.count({ where: { status: 'ACTIVE', returnAt: { lt: wallNow() } } }),
+    ]);
+    const book = obj(await this.store.setting<Json>(FINANCE_BOOK_KEY, {}));
+    const ledger = [...((book.ledgerExtras as Json[]) ?? []), ...(await this.store.list('financeEntries'))].filter((e) => str(e.date).slice(0, 10) === date);
+    const sum = (match: (e: Json) => boolean) => ledger.filter(match).reduce((t, e) => t + (Number(e.amount) || 0), 0);
+    const received = sum((e) => INCOME.includes(str(e.category)) || (e.category === 'Other' && e.direction === 'in'));
+    const deposits = sum((e) => e.category === 'Security deposit');
+    const expenses = sum((e) => EXPENSES.includes(str(e.category)) && e.direction !== 'in');
+    // Still to collect: rent not received on confirmed/active/closed rentals, and charges above the deposit
+    const payments = ((book.payments as Json[]) ?? []).filter((p) => p.status === 'Received');
+    const open = await this.prisma.booking.findMany({ where: { status: { in: ['CONFIRMED', 'ACTIVE', 'COMPLETED'] } } });
+    let toCollect = 0;
+    for (const row of open) {
+      const b = bookingToApi(row as never) as Json;
+      const receipts = payments.filter((p) => p.bookingId === row.id);
+      const total = Number(b.totalAmount) || 0;
+      // Same rule as Billing: marked paid counts as the full rent, plus any receipts
+      const rentPaid = (b.paymentStatus === 'Paid' || b.paymentStatus === 'Refunded' ? total : 0) + this.rentReceived(receipts);
+      toCollect += Math.max(0, total - rentPaid) + this.chargesOutstanding(b, receipts);
+    }
+    const alertCount = this.fleetAlertCount ? await this.fleetAlertCount().catch(() => 0) : 0;
+    return {
+      date,
+      vars: {
+        date: dayLabel(date),
+        bookings: String(created),
+        pickups: String(pickups),
+        returns: String(returns),
+        overdue: String(overdue),
+        received: inr(received),
+        deposits: inr(deposits),
+        expenses: inr(expenses),
+        toCollect: inr(toCollect),
+        alerts: alertCount ? `${alertCount} insurance/PUC/service item${alertCount === 1 ? '' : 's'} due (see Maintenance)` : 'none',
+      } as Record<string, string>,
+    };
+  }
+
+  /** Sends the daily summary now (by hand from Message settings, or at the set time). */
+  async sendDailySummary(manual = true) {
+    const { date, vars } = await this.summaryVars();
+    const res = await this.deliver({ kind: 'daily_summary', vars, ref: `summary-${date}`, title: `Daily summary · ${vars.date}`, manual });
+    if (manual && !res.sent && res.failed.length === 0) throw new BadRequestException('No channel is switched on for the daily summary (Message settings).');
+    await this.store.saveSetting(SUMMARY_LOG, { date, at: new Date().toISOString(), channels: res.channels }, manual ? 'staff' : 'KeyGo (automatic)');
+    return { ...res, vars };
+  }
+
   // ---------------------------------------------------------------- scheduled reminders
 
   private rentReceived(receipts: Json[]) {
@@ -346,9 +428,9 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   }
 
   async runDue() {
-    if (this.running) return { returns: 0, payments: 0, balances: 0, emis: 0 };
+    if (this.running) return { returns: 0, payments: 0, balances: 0, emis: 0, summary: 0 };
     this.running = true;
-    const done = { returns: 0, payments: 0, balances: 0, emis: 0 };
+    const done = { returns: 0, payments: 0, balances: 0, emis: 0, summary: 0 };
     try {
       const rules = await this.rules();
       const now = wallNow();
@@ -415,12 +497,23 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       if (rules.emi_due.enabled) {
         done.emis = await this.emiReminders(rules.emi_due.daysBefore ?? 3, book);
       }
+
+      // Daily summary: once a day, at or after the set time
+      if (rules.daily_summary.enabled) {
+        const today = now.toISOString().slice(0, 10);
+        const hhmm = now.toISOString().slice(11, 16);
+        const last = obj(await this.store.setting<Json>(SUMMARY_LOG, {}));
+        if (hhmm >= (rules.daily_summary.at ?? '21:00') && last.date !== today) {
+          await this.sendDailySummary(false);
+          done.summary = 1;
+        }
+      }
     } catch (e) {
       this.log.warn(`Scheduled messages failed: ${(e as Error).message}`);
     } finally {
       this.running = false;
     }
-    if (done.returns || done.payments || done.balances || done.emis) this.log.log(`Reminders sent: ${JSON.stringify(done)}`);
+    if (done.returns || done.payments || done.balances || done.emis || done.summary) this.log.log(`Reminders sent: ${JSON.stringify(done)}`);
     return done;
   }
 

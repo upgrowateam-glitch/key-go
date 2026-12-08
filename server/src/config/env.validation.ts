@@ -66,6 +66,15 @@ class Env {
   @IsString()
   TRACCAR_PASSWORD?: string;
 
+  /** The GPS server's web address and the address phones/trackers send to (shown in the GPS setup guide). */
+  @IsOptional()
+  @IsString()
+  GPS_DOMAIN?: string;
+
+  @IsOptional()
+  @IsString()
+  GPS_INGEST_DOMAIN?: string;
+
   /** Optional Razorpay API credentials (may also be saved in Admin -> Settings -> Payment Settings). */
   @IsOptional()
   @IsString()

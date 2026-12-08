@@ -8,7 +8,7 @@ import { api } from '../../lib/api';
 import { ListToolbar, Pager, useListControls } from './listControls';
 
 /** Level 12: the server's messages — wording, channels and timing for each, the delivery log, tests and "send now". */
-export type MessageKind = 'booking_confirmed' | 'pickup_reminder' | 'return_reminder' | 'overdue' | 'payment_due' | 'balance_due' | 'emi_due' | 'fleet_alerts' | 'custom';
+export type MessageKind = 'booking_confirmed' | 'pickup_reminder' | 'return_reminder' | 'overdue' | 'payment_due' | 'balance_due' | 'emi_due' | 'fleet_alerts' | 'daily_summary' | 'custom';
 export interface MessageRule {
   enabled: boolean;
   app: boolean;
@@ -20,6 +20,8 @@ export interface MessageRule {
   daysBefore?: number;
   everyDays?: number;
   maxTimes?: number;
+  /** Daily summary: the time it goes out each day (24-hour, India time). */
+  at?: string;
 }
 interface KindInfo {
   kind: MessageKind;
@@ -96,6 +98,8 @@ const timingText = (k: MessageKind, r: MessageRule) =>
               ? 'After the grace minutes'
               : k === 'fleet_alerts'
                 ? 'Daily check'
+                : k === 'daily_summary'
+                  ? `Every day at ${r.at ?? '21:00'}`
                 : k === 'custom'
                   ? 'When staff send one'
                   : 'When confirmed';
@@ -243,6 +247,10 @@ export function MessageAutomationSection() {
   const onCount = auto.filter((k) => draft[k.kind].enabled).length;
 
   const submit = async () => {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.daily_summary?.at ?? '21:00')) {
+      showToast('Daily summary time: use 24-hour time such as 21:00');
+      return;
+    }
     setBusy(true);
     try {
       const d = await save(draft);
@@ -259,6 +267,18 @@ export function MessageAutomationSection() {
     try {
       const r = await api<{ returns: number; payments: number; balances: number; emis: number }>('/admin/messages/run', { method: 'POST' });
       showToast(`Checked now · ${r.returns} return, ${r.payments} payment, ${r.balances} balance and ${r.emis} EMI reminder(s) sent`);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const summaryNow = async () => {
+    setBusy(true);
+    try {
+      const r = await api<{ sent: boolean; channels: string[]; failed: { channel: string; reason: string }[] }>('/admin/messages/daily-summary', { method: 'POST' });
+      showToast(r.sent ? `Today's summary sent (${r.channels.join(', ')})${r.failed.length ? ` · ${r.failed.map((f) => `${f.channel}: ${f.reason}`).join(' · ')}` : ''}` : `Not sent · ${r.failed.map((f) => `${f.channel}: ${f.reason}`).join(' · ')}`);
     } catch (e) {
       showToast((e as Error).message);
     } finally {
@@ -284,6 +304,14 @@ export function MessageAutomationSection() {
               {draft[k.kind].enabled && k.kind === 'return_reminder' ? <FormRow>{num(k.kind, 'hoursBefore', 'Hours before the return time')}<View /></FormRow> : null}
               {draft[k.kind].enabled && k.kind === 'payment_due' ? <FormRow>{num(k.kind, 'daysBefore', 'Days before pickup')}<View /></FormRow> : null}
               {draft[k.kind].enabled && k.kind === 'emi_due' ? <FormRow>{num(k.kind, 'daysBefore', 'Days before the EMI due date')}<View /></FormRow> : null}
+              {k.kind === 'daily_summary' ? (
+                <FormRow>
+                  {draft[k.kind].enabled ? <Field label="Send at (24-hour, India time)" value={draft[k.kind].at ?? ''} placeholder="21:00" onChangeText={(t) => set(k.kind, { at: t.replace(/[^\d:]/g, '').slice(0, 5) })} /> : <View />}
+                  <View style={{ justifyContent: 'flex-end' }}>
+                    <Button label="Send today's summary now" size="sm" variant="outline" disabled={busy} onPress={() => void summaryNow()} />
+                  </View>
+                </FormRow>
+              ) : null}
               {draft[k.kind].enabled && k.kind === 'balance_due' ? (
                 <FormRow>
                   {num(k.kind, 'everyDays', 'Days between reminders')}

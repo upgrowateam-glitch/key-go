@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Put } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
 import type { Json } from '../domain/mappers';
-import { KIND_META, MESSAGE_KINDS, MessagesService, type MessageKind } from './messages.service';
+import { fillBlanks, KIND_META, MESSAGE_KINDS, MessagesService, type MessageKind } from './messages.service';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const kindOf = (v: unknown): MessageKind => {
@@ -74,5 +74,22 @@ export class MessagesController {
   @ApiOperation({ summary: 'Check now for return, payment, balance-due and EMI reminders that are due' })
   run() {
     return this.messages.runDue();
+  }
+
+  @Get('daily-summary')
+  @Can('notifications', 'view')
+  @ApiOperation({ summary: "The daily summary's figures for a day (?date=YYYY-MM-DD, default today) and its wording" })
+  async summary(@Query('date') date?: string) {
+    const { date: day, vars } = await this.messages.summaryVars(date);
+    const rule = (await this.messages.rules()).daily_summary;
+    return { date: day, vars, text: fillBlanks(rule.text, vars) };
+  }
+
+  @Post('daily-summary')
+  @HttpCode(200)
+  @Can('notifications', 'edit')
+  @ApiOperation({ summary: "Send today's summary to KeyGo's phone now" })
+  sendSummary() {
+    return this.messages.sendDailySummary(true);
   }
 }

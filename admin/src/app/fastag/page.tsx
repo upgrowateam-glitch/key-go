@@ -10,7 +10,7 @@ export default function FastagPage() {
   return (
     <SectionPage
       section="fastag"
-      pendingIntegration="Tolls are entered here from the bank's FASTag statement or SMS until the bank's API is connected. Recharges are done in the bank's app and recorded here with the reference."
+      pendingIntegration="Upload the statement from your bank's FASTag fleet portal under Toll Transactions (CSV or Excel): tolls are matched to the car and rental, recharges go on the balance, and rows already recorded are skipped. Single tolls can still be added by hand."
       tabs={{
         'fastag-overview': FastagOverviewTab,
         'toll-transactions': TollTransactionsTab,
