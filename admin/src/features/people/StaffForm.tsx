@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Text } from 'react-native';
 import { Button, ChipGroup, Field, FormRow, FormSheet } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
-import { saveStaffProfile, type StaffProfile } from '../../services/people';
+import { saveStaffProfile, shiftProblem, shortStaffCode, type StaffProfile } from '../../services/people';
 import { useThemeColors } from '../../theme';
 import type { StaffPunch } from '../../types';
 
@@ -44,6 +44,7 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
     tripAllowance: f.tripAllowance.trim() && !/^\d{1,7}$/.test(f.tripAllowance.trim()) ? 'Whole rupees' : undefined,
     joinedOn: !ISO.test(f.joinedOn) ? 'Use YYYY-MM-DD' : undefined,
     email: f.email.trim() && !/^\S+@\S+\.\S+$/.test(f.email.trim()) ? 'Enter a valid email' : undefined,
+    shift: f.shift.trim() ? shiftProblem(f.shift) : undefined,
   };
   const err = (k: keyof typeof errors) => (touched ? errors[k] : undefined);
 
@@ -84,7 +85,7 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
     try {
       await saveStaffProfile({
         staffId: id,
-        employeeCode: f.employeeCode.trim() || id.toUpperCase(),
+        employeeCode: f.employeeCode.trim() || shortStaffCode(id),
         email: f.email.trim(),
         branch: f.branch.trim(),
         joinedOn: f.joinedOn,
@@ -134,7 +135,7 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
       </FormRow>
       <FormRow>
         <Field label="Joined on" required value={f.joinedOn} onChangeText={set('joinedOn')} placeholder="YYYY-MM-DD" error={err('joinedOn')} />
-        <Field label="Shift" value={f.shift} onChangeText={set('shift')} placeholder="09:00 – 18:00" />
+        <Field label="Shift" value={f.shift} onChangeText={set('shift')} placeholder="09:00 – 18:00" hint="24-hour times, e.g. 09:00 – 20:00" error={err('shift')} />
       </FormRow>
       <FormRow>
         <Field label="Monthly salary (₹)" value={f.baseSalary} onChangeText={set('baseSalary')} keyboardType="number-pad" placeholder="0" error={err('baseSalary')} />

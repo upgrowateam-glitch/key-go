@@ -80,9 +80,9 @@ export function VehicleThumb({ vehicle, width = 56 }: { vehicle?: Vehicle; width
   );
 }
 
+/** The pickup reminder can be sent for a confirmed booking that has not started. */
 export function sendReminderLabel(b: Booking) {
-  if (b.status === 'Active') return 'Send return reminder';
-  if (b.status === 'Confirmed' || b.status === 'Quoted' || b.status === 'Pending') return 'Send pickup reminder';
+  if (b.status === 'Confirmed') return b.reminderSent ? 'Send pickup reminder again' : 'Send pickup reminder';
   return null;
 }
 

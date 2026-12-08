@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
-import { Bell, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, XCircle } from 'lucide-react-native';
+import { Bell, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, XCircle } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
@@ -38,6 +38,7 @@ import { ago, useGpsFeed } from '../../services/gps';
 import { extensionLabel, extensionSummary } from '../../services/extensions';
 import { ExtendRentalSheet } from './ExtendRentalSheet';
 import { ExtensionsCard } from './ExtensionsCard';
+import { CancelBookingSheet, ChangeDatesSheet } from './BookingChangeSheets';
 import type { Booking } from '../../types';
 
 export default function RentalHubScreen() {
@@ -54,6 +55,7 @@ export default function RentalHubScreen() {
   const { session } = useStaffSession();
   const canEditBookings = canAccess(session, 'bookings', 'edit');
   const [extending, setExtending] = useState(false);
+  const [changing, setChanging] = useState<'dates' | 'cancel' | null>(null);
 
   const booking = bookings.find((b) => b.id === bookingId);
   const vehicle = vehicles.find((v) => v.id === booking?.vehicleId);
@@ -108,7 +110,16 @@ export default function RentalHubScreen() {
     if (booking.status === 'Cancelled') {
       return (
         <Card>
-          <EmptyState title="Booking cancelled" message="This booking was cancelled. The vehicle has been released." icon={(c) => <XCircle size={22} color={c} />} compact />
+          <EmptyState
+            title="Booking cancelled"
+            message={
+              booking.cancelReason
+                ? `${booking.cancelReason}${booking.cancelledBy ? ` · by ${booking.cancelledBy}` : ''}${booking.cancelledOn ? ` on ${formatDate(booking.cancelledOn.slice(0, 10))}` : ''}. The vehicle has been released.`
+                : 'This booking was cancelled. The vehicle has been released.'
+            }
+            icon={(c) => <XCircle size={22} color={c} />}
+            compact
+          />
         </Card>
       );
     }
@@ -351,6 +362,20 @@ export default function RentalHubScreen() {
             <Section title="Next step" style={{ marginTop: 16 }}>
               {nextCard()}
             </Section>
+            {canEditBookings && ['Quoted', 'Pending', 'Confirmed'].includes(booking.status) ? (
+              <Section title="Booking changes">
+                <Card>
+                  <Text style={styles.cardSub}>
+                    Before pickup you can move this booking to other dates or cancel it. The customer is told in the app.
+                    {booking.datesChanged ? ` Dates last changed by ${booking.datesChanged.by} (was ${booking.datesChanged.was}).` : ''}
+                  </Text>
+                  <View style={styles.actionsRow}>
+                    <Button label="Change dates" variant="outline" icon={(c) => <CalendarClock size={16} color={c} />} onPress={() => setChanging('dates')} />
+                    <Button label="Cancel booking" variant="danger" icon={(c) => <XCircle size={16} color={c} />} onPress={() => setChanging('cancel')} />
+                  </View>
+                </Card>
+              </Section>
+            ) : null}
             <Section title="Extensions">
               <ExtensionsCard booking={booking} canEdit={canEditBookings} onExtend={() => setExtending(true)} />
             </Section>
@@ -441,6 +466,8 @@ export default function RentalHubScreen() {
         }
       />
       {extending ? <ExtendRentalSheet booking={booking} onClose={() => setExtending(false)} /> : null}
+      {changing === 'dates' ? <ChangeDatesSheet booking={booking} onClose={() => setChanging(null)} /> : null}
+      {changing === 'cancel' ? <CancelBookingSheet booking={booking} onClose={() => setChanging(null)} /> : null}
       <ConfirmDialog
         visible={pendingAction !== null}
         title={pendingAction === 'confirm' ? 'Confirm this booking?' : 'Cancel this quote?'}

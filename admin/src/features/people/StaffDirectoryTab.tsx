@@ -9,7 +9,7 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { downloadTablePdf } from '../../lib/documentsPdf';
 import { formatDate, formatINR } from '../../lib/format';
 import { useResource } from '../../services/mockClient';
-import { fetchStaffProfiles, removeStaffProfile, uploadStaffDocument, type StaffProfile } from '../../services/people';
+import { fetchStaffProfiles, removeStaffProfile, shortStaffCode, uploadStaffDocument, type StaffProfile } from '../../services/people';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { StaffPunch } from '../../types';
 import { CsvButton, FilterGroup, ListToolbar, Pager, SearchField, usePaged } from '../finance/tableTools';
@@ -78,7 +78,7 @@ export default function StaffDirectoryTab() {
               </Text>
               {r.staff.userId ? <KeyRound size={12} color={colors.muted} accessibilityLabel="Has a sign-in account" /> : null}
             </View>
-            <Text style={styles.sub}>{r.profile?.employeeCode ?? r.staff.id}</Text>
+            <Text style={styles.sub}>{r.profile?.employeeCode || shortStaffCode(r.staff.id)}</Text>
           </View>
         </View>
       ),
@@ -131,7 +131,7 @@ export default function StaffDirectoryTab() {
             data={() => ({
               filename: 'keygo-staff.csv',
               headers: ['Code', 'Name', 'Role', 'Branch', 'Phone', 'Email', 'Shift', 'Joined'],
-              rows: rows.map((r) => [r.profile?.employeeCode ?? r.staff.id, r.staff.staffName, r.staff.role, r.profile?.branch ?? '', r.staff.phone, r.profile?.email ?? '', r.staff.shift, r.profile?.joinedOn ?? '']),
+              rows: rows.map((r) => [r.profile?.employeeCode || shortStaffCode(r.staff.id), r.staff.staffName, r.staff.role, r.profile?.branch ?? '', r.staff.phone, r.profile?.email ?? '', r.staff.shift, r.profile?.joinedOn ?? '']),
             })}
           />
           <Button
@@ -147,7 +147,7 @@ export default function StaffDirectoryTab() {
                 subtitle: `${rows.length} staff members`,
                 headers: ['Code', 'Name', 'Role', 'Branch', 'Phone', 'Shift', 'Status'],
                 rows: rows.map((r) => [
-                  r.profile?.employeeCode ?? r.staff.id,
+                  r.profile?.employeeCode || shortStaffCode(r.staff.id),
                   r.staff.staffName,
                   r.staff.role,
                   r.profile?.branch ?? '—',
@@ -186,7 +186,7 @@ export default function StaffDirectoryTab() {
               <Avatar name={selected.staff.staffName} size={48} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{selected.staff.role}</Text>
-                <Text style={styles.sub}>{selected.profile?.employeeCode ?? selected.staff.id}</Text>
+                <Text style={styles.sub}>{selected.profile?.employeeCode || shortStaffCode(selected.staff.id)}</Text>
               </View>
               <StatusBadge status={selected.staff.status} />
             </View>

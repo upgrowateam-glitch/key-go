@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { Card, ChipGroup, Field, FormRow, FormScope, Section, SimulatedNote, ToggleRow } from '../../components/kit';
+import { Card, ChipGroup, Field, FormRow, FormScope, Section, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useThemedStyles } from '../../theme';
 import { bookingRulesStore, DEFAULT_BOOKING_RULES, policiesStore, type BookingPolicies, type BookingRulesSetting } from '../../services/settings';
@@ -120,7 +120,14 @@ function PoliciesForm({ policies, save }: { policies: BookingPolicies; save: (p:
   return (
     <FormScope onSubmit={savePolicies} disabled={!dirty}>
     <View>
-      <SimulatedNote>Policies are saved on this page. The booking flow starts applying them when the backend exists.</SimulatedNote>
+      <Card tone="soft" style={{ marginTop: 4 }}>
+        <Text style={styles.label}>Applied when booking</Text>
+        <Text style={styles.meta}>
+          Minimum driver age (from the date of birth) and outstation trips: for every booking. Minimum notice: for bookings made in the customer app
+          (staff can still book a walk-in for right now). Driving licence and Aadhaar required: the customer must upload them before confirming in the
+          app. Face check, cancellation, late return, km limit and fuel rules are used at pickup, return and settlement.
+        </Text>
+      </Card>
       <Section title="Eligibility and lead time" subtitle="Who can book, and how early">
         <Card>
           <FormRow>

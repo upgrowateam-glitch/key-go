@@ -3,7 +3,8 @@ import type { Prisma } from '@prisma/client';
 import { rethrowDbError } from '../common/prisma-errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
-import { isIsoDate, isoDate, todayIst } from '../common/dates';
+import { daysBetween, isIsoDate, isoDate, todayIst } from '../common/dates';
+import { computeQuote, type Term } from './pricing';
 import { pricingRules, SETTING_PRICING, type PricingRules } from './catalog';
 import { codeNumber, normaliseRegistration, vehicleCode } from './vehicle-rules';
 import { bookingFromApi, bookingToApi, currentRate, ratesToApi, vehicleFromApi, vehicleToApi, type Json } from './mappers';
@@ -113,7 +114,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    * Creates a quotation with the next booking ID of the day (KG26112301, KG26112302, …). The IDs are given out one
    * at a time under a database lock, so two staff (or a customer and staff) never get the same number.
    */
-  async createBooking(body: Json) {
+  async createBooking(body: Json, opts: { byCustomer?: boolean } = {}) {
     const rules = await this.bookingRules();
     const now = new Date();
     const data = bookingFromApi({ ...body, status: body.status ?? 'Quoted' });
@@ -121,6 +122,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: data.vehicleId }, select: { status: true } });
     if (!vehicle) throw new NotFoundException('Vehicle not found.');
     if (vehicle.status === 'SOLD' || vehicle.status === 'MAINTENANCE') throw new BadRequestException('This car is not available for booking.');
+    await this.checkBookingPolicies({ customerId: data.customerId, pickupAt: data.pickupAt as Date, purpose: String(data.purpose), byCustomer: !!opts.byCustomer });
     const details = { ...obj(data.details), quoteValidUntil: quoteValidUntil(now, rules).toISOString() };
     const prefix = bookingIdPrefix(now);
     const saved = await this.prisma.$transaction(async (tx) => {
@@ -161,15 +163,127 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Confirms a quotation (the clash check runs in saveBooking). An expired quotation must be renewed first. */
-  async confirmQuote(id: string) {
+  async confirmQuote(id: string, opts: { byCustomer?: boolean } = {}) {
     const b = await this.getBooking(id);
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quotation can be confirmed.');
+    await this.checkBookingPolicies({ customerId: b.customerId, pickupAt: b.pickupAt, purpose: b.purpose, byCustomer: false });
+    if (opts.byCustomer) await this.checkCustomerDocuments(b.customerId);
     const until = obj(b.details).quoteValidUntil;
     if (typeof until === 'string' && new Date(until) < new Date()) {
       const when = new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
       throw new BadRequestException(`Quotation ${id} expired on ${when}. Renew it to confirm.`);
     }
     return this.patchBooking(id, { status: 'Confirmed', ...(b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
+  }
+
+  /** Settings → Booking policies, read as numbers and switches (defaults when never saved). */
+  async bookingPolicies() {
+    const row = await this.prisma.appSetting.findUnique({ where: { key: 'settings.policies' } });
+    const s = obj(row?.value);
+    const n = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : fallback);
+    const yes = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
+    return {
+      minDriverAge: n(s.minDriverAge, 21),
+      minAdvanceHours: n(s.minAdvanceHours, 4),
+      requireLicence: yes(s.requireLicence, true),
+      requireAadhaar: yes(s.requireAadhaar, true),
+      allowOutstation: yes(s.allowOutstation, true),
+    };
+  }
+
+  /**
+   * The booking policies a new booking must meet. Everyone: minimum driver age (from the date of birth on file) and
+   * whether outstation trips are allowed. Customers booking in the app also need the minimum notice before pickup
+   * (staff can still book a walk-in for right now).
+   */
+  async checkBookingPolicies(input: { customerId?: string | null; pickupAt: Date; purpose: string; byCustomer: boolean }) {
+    const p = await this.bookingPolicies();
+    if (!p.allowOutstation && input.purpose === 'OUTSTATION') throw new BadRequestException('Outstation trips are not offered right now. Choose another purpose.');
+    if (input.byCustomer && p.minAdvanceHours > 0) {
+      const earliest = new Date(wallNow().getTime() + p.minAdvanceHours * 3600_000);
+      if (input.pickupAt < earliest) {
+        throw new BadRequestException(`Please book at least ${p.minAdvanceHours} hour${p.minAdvanceHours === 1 ? '' : 's'} before pickup. Choose a later pickup time, or call KeyGo.`);
+      }
+    }
+    if (input.customerId && p.minDriverAge > 0) {
+      const c = await this.prisma.customer.findUnique({ where: { id: input.customerId }, select: { dob: true } });
+      if (c?.dob) {
+        const pick = input.pickupAt.toISOString().slice(0, 10);
+        const dob = isoDate(c.dob);
+        let age = Number(pick.slice(0, 4)) - Number(dob.slice(0, 4));
+        if (pick.slice(5) < dob.slice(5)) age--;
+        if (age < p.minDriverAge) throw new BadRequestException(`The driver must be at least ${p.minDriverAge} years old on the pickup day.`);
+      }
+    }
+  }
+
+  /** Before a customer confirms in the app: the licence and the ID card must be uploaded (and not rejected), if required. */
+  private async checkCustomerDocuments(customerId: string | null) {
+    if (!customerId) return;
+    const p = await this.bookingPolicies();
+    if (!p.requireLicence && !p.requireAadhaar) return;
+    const docs = await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: customerId }, select: { kind: true, status: true } });
+    const ok = (kind: string) => docs.some((d) => d.kind === kind && d.status !== 'REJECTED');
+    const missing = [p.requireLicence && !ok('dl_front') ? 'driving licence' : '', p.requireAadhaar && !ok('id_front') ? 'ID card (Aadhaar)' : ''].filter(Boolean);
+    if (missing.length) throw new BadRequestException(`Upload your ${missing.join(' and ')} before confirming (Profile → Identity Verification).`);
+  }
+
+  /** Bookings staff may still cancel or move: quotations and confirmed bookings whose rental has not started. */
+  private notStarted(status: string) {
+    return status === 'QUOTED' || status === 'PENDING' || status === 'CONFIRMED';
+  }
+
+  /** Staff cancel a quotation or a confirmed booking before pickup, giving a reason. The car is released. */
+  async cancelByStaff(id: string, reason: unknown, by: string) {
+    const b = await this.getBooking(id);
+    if (!this.notStarted(b.status)) {
+      throw new BadRequestException(
+        b.status === 'ACTIVE' ? 'This rental has already started. Complete it (return the car) instead of cancelling.' : 'This booking is already closed.'
+      );
+    }
+    const why = typeof reason === 'string' ? reason.trim() : '';
+    if (why.length < 3) throw new BadRequestException('Give a reason for cancelling (the customer sees it).');
+    return this.patchBooking(id, { status: 'Cancelled', cancelReason: why.slice(0, 300), cancelledBy: by, cancelledOn: new Date().toISOString() });
+  }
+
+  /**
+   * Staff move a booking that has not started to new pickup and return times. The price is worked out again for the
+   * new length (same car, term and manual discount); the clash check, the driver rules and the reminder reset all run
+   * in saveBooking.
+   */
+  async reschedule(id: string, body: Json, by: string) {
+    const b = await this.getBooking(id);
+    if (!this.notStarted(b.status)) throw new BadRequestException('Dates can only be changed before the rental starts.');
+    const { pickupDate, returnDate } = body;
+    const pickupTime = String(body.pickupTime ?? '');
+    const returnTime = String(body.returnTime ?? '');
+    if (!isIsoDate(pickupDate) || !isIsoDate(returnDate)) throw new BadRequestException('Choose valid pickup and return dates.');
+    if (pickupDate < todayIst()) throw new BadRequestException('The pickup date cannot be in the past.');
+    const days = Math.max(1, daysBetween(pickupDate, returnDate) || 1);
+    if (returnDate <= pickupDate) throw new BadRequestException('The return date must be after the pickup date.');
+    const current = bookingToApi(b);
+    const vehicle = await this.vehicleWithRates(b.vehicleId);
+    const rules = await this.pricing();
+    const rates = this.ratesFor(vehicle, rules);
+    if (!rates) throw new BadRequestException('This car has no price yet.');
+    const term = (['Daily', 'Weekly', 'Monthly'].includes(String(current.term)) ? current.term : 'Daily') as Term;
+    const manual = Math.max(0, Number(current.manualDiscount) || 0);
+    const q = computeQuote(rates, days, term, manual, rules.taxRate);
+    const was = `${current.pickupDate} ${current.pickupTime} → ${current.returnDate} ${current.returnTime}`;
+    return this.patchBooking(id, {
+      pickupDate,
+      pickupTime,
+      returnDate,
+      returnTime,
+      days,
+      baseRatePerDay: q.ratePerDay,
+      subtotal: q.subtotal,
+      discount: q.manualDiscount + q.termDiscount,
+      tax: q.tax,
+      totalAmount: q.total,
+      depositAmount: q.deposit,
+      datesChanged: { on: new Date().toISOString(), by, was, wasTotal: current.totalAmount },
+    });
   }
 
   /** Gives a quotation a fresh validity period (same price). */

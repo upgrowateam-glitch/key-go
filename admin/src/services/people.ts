@@ -4,6 +4,19 @@ import { TODAY } from '../lib/today';
 import type { CustomerDocument } from '../types';
 import { addLedgerEntry } from './finance';
 
+/** A short staff code for people without an employee code (e.g. "STF-8Y36E"), instead of the long internal id. */
+export const shortStaffCode = (staffId: string) => `STF-${staffId.replace(/^stf-m?/i, '').slice(-5).toUpperCase()}`;
+
+/** "09:00 – 20:00" (24-hour) → the problem with it, if any: both times valid and the end after the start. */
+export function shiftProblem(shift: string): string | undefined {
+  const m = /^\s*(\d{1,2}):(\d{2})\s*[–—-]\s*(\d{1,2}):(\d{2})\s*$/.exec(shift);
+  if (!m) return 'Use 24-hour times, e.g. 09:00 – 20:00';
+  const [h1, m1, h2, m2] = m.slice(1).map(Number);
+  if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return 'Use 24-hour times, e.g. 09:00 – 20:00';
+  if (h2 * 60 + m2 <= h1 * 60 + m1) return 'The shift must end after it starts (for 8 PM write 20:00)';
+  return undefined;
+}
+
 /** HR records the portal state does not hold, stored on the server as documents. */
 
 export interface StaffProfile {

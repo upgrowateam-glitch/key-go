@@ -2,7 +2,7 @@ import { useRouter } from '@/shims/expo-router';
 import { Bell, CalendarCheck, Car, CheckCircle2, Download, FileText, IndianRupee, Plus, RotateCcw, Send } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { Badge, Button, Card, Column, DataTable, EmptyState, Grid, ListRow, Section, SimulatedNote, StatTile, StatusBadge } from '../../components/kit';
+import { Badge, Button, Card, Column, DataTable, EmptyState, Grid, ListRow, Section, StatTile, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { downloadBookingPdf, downloadTablePdf } from '../../lib/documentsPdf';
@@ -19,7 +19,6 @@ import {
     makeStyles,
     matchesStatus,
     ReminderIndicator,
-    reminderPreview,
     sendReminderLabel,
     STATUS_FILTERS,
     StatusFilter,
@@ -40,7 +39,8 @@ export function BookingListTab() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { isDesktop, cols } = useResponsive();
-  const { bookings, vehicles, customers, today, messageLog, sendTestMessage } = useApp();
+  const { bookings, vehicles, customers, today, sendReminder: sendReminderNow } = useApp();
+  const [sending, setSending] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('All');
@@ -102,7 +102,7 @@ export function BookingListTab() {
         .sort((a, b) => (a.pickupDate < b.pickupDate ? -1 : 1)),
     [bookings, today]
   );
-  const wasReminded = (b: Booking) => b.reminderSent || messageLog.some((m) => m.preview.includes(b.id));
+  const wasReminded = (b: Booking) => !!b.reminderSent;
 
   const activeFilters: ActiveFilter[] = [
     ...(status !== 'All' ? [{ key: 'status', label: `Status: ${status}`, onClear: () => setStatus('All') }] : []),
@@ -140,9 +140,12 @@ export function BookingListTab() {
       ]),
       weights: [1.1, 1.4, 1.5, 1.1, 1.1, 0.9, 0.9],
     });
-  const sendReminder = (b: Booking) => {
-    const kind = b.status === 'Active' ? 'Return' : 'Pickup';
-    sendTestMessage(kind === 'Return' ? 'return' : 'booking', 'WhatsApp', `${b.customerName} · ${b.customerPhone}`, reminderPreview(b));
+  /** Sends the real pickup reminder now (in the customer app, and by WhatsApp when KeyGo's number is linked). */
+  const sendReminder = async (b: Booking) => {
+    if (sending) return;
+    setSending(b.id);
+    await sendReminderNow(b.id);
+    setSending(null);
   };
 
   const columns: Column<Booking>[] = [
@@ -254,7 +257,7 @@ export function BookingListTab() {
           {sendReminderLabel(b) ? (
             <TouchableOpacity
               accessibilityRole="button"
-              accessibilityLabel={`${sendReminderLabel(b)} to ${b.customerName} (simulated)`}
+              accessibilityLabel={`${sendReminderLabel(b)} to ${b.customerName}`}
               onPress={() => sendReminder(b)}
               hitSlop={8}
               style={styles.sendBtn}>
@@ -315,7 +318,7 @@ export function BookingListTab() {
                   wasReminded(b) ? (
                     <Badge label="Reminder sent" tone="success" />
                   ) : (
-                    <Button label="Send" variant="outline" size="sm" icon={(c) => <Send size={14} color={c} />} onPress={() => sendReminder(b)} />
+                    <Button label={sending === b.id ? 'Sending…' : 'Send'} variant="outline" size="sm" disabled={sending === b.id || b.status !== 'Confirmed'} icon={(c) => <Send size={14} color={c} />} onPress={() => sendReminder(b)} />
                   )
                 }
                 style={i === dueReminders.length - 1 ? { borderBottomWidth: 0 } : undefined}
@@ -383,7 +386,10 @@ export function BookingListTab() {
           )}
         </View>
         <ListPager paged={paged} />
-        <SimulatedNote>Reminders are scheduled automatically 2 days before pickup. WhatsApp/SMS delivery is simulated in this build.</SimulatedNote>
+        <Text style={[styles.cardSub, { marginTop: 8 }]}>
+          Pickup reminders go out automatically before pickup (set the day and time in Settings → Booking policies), in the customer app and by
+          WhatsApp when KeyGo&apos;s number is linked. The send button sends one now.
+        </Text>
       </Section>
     </View>
   );

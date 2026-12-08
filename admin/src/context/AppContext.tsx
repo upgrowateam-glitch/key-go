@@ -124,7 +124,10 @@ interface AppContextType {
   renewQuote: (bookingId: string) => Promise<Booking | null>;
   sendQuote: (bookingId: string) => Promise<Booking | null>;
   sendReminder: (bookingId: string) => Promise<Booking | null>;
-  cancelBooking: (bookingId: string) => void;
+  /** Cancels a quotation or a confirmed booking that has not started; the customer is told the reason. */
+  cancelBooking: (bookingId: string, reason?: string) => Promise<Booking | null>;
+  /** Moves a booking that has not started to new times; the server re-prices it and checks clashes. */
+  rescheduleBooking: (bookingId: string, window: { pickupDate: string; pickupTime: string; returnDate: string; returnTime: string }) => Promise<Booking | null>;
   signAgreement: (bookingId: string, input: SignAgreementInput) => Agreement;
   recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => InspectionRecord;
   updateTripOdometer: (bookingId: string, odometerKm: number) => void;
@@ -471,9 +474,9 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   };
 
   /** A booking action on the server (confirm, renew, send…); shows the server's reason when it refuses. */
-  const bookingAction = async (bookingId: string, path: string, done: (b: Booking) => string): Promise<Booking | null> => {
+  const bookingAction = async (bookingId: string, path: string, done: (b: Booking) => string, body?: unknown): Promise<Booking | null> => {
     try {
-      const saved = await api<Booking>(`/admin/bookings/${enc(bookingId)}/${path}`, { method: 'POST' });
+      const saved = await api<Booking>(`/admin/bookings/${enc(bookingId)}/${path}`, { method: 'POST', body });
       takeServerBooking(saved);
       showToast(done(saved));
       return saved;
@@ -516,6 +519,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       createdAt: TODAY,
       reminderSent: false,
       driverId: input.driverId,
+      manualDiscount: input.discount ?? 0,
     };
     try {
       const saved = await api<Booking>('/admin/bookings', { method: 'POST', body: booking });
@@ -539,13 +543,18 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   const sendReminder = (bookingId: string) =>
     bookingAction(bookingId, 'reminder', (b) => `Pickup reminder sent (${b.reminderLog?.channels?.length ? b.reminderLog.channels.join(' + ') : 'not delivered'})`);
 
-  const cancelBooking = (bookingId: string) => {
-    const b = bookingsRef.current.find((x) => x.id === bookingId);
-    if (!b) return;
-    patchBooking(bookingId, { status: 'Cancelled' });
-    const stillHeld = bookingsRef.current.some((x) => x.id !== bookingId && x.vehicleId === b.vehicleId && (x.status === 'Confirmed' || x.status === 'Active'));
-    if (!stillHeld) followBookings(b.vehicleId);
-    showToast(`Booking ${bookingId} cancelled`);
+  const cancelBooking = async (bookingId: string, reason?: string) => {
+    const before = bookingsRef.current.find((x) => x.id === bookingId);
+    const why = reason?.trim() || (before?.status === 'Quoted' || before?.status === 'Pending' ? 'Quotation cancelled' : '');
+    const saved = await bookingAction(bookingId, 'cancel', (b) => `Booking ${b.id} cancelled`, { reason: why });
+    if (saved) followBookings(saved.vehicleId);
+    return saved;
+  };
+
+  const rescheduleBooking = async (bookingId: string, window: { pickupDate: string; pickupTime: string; returnDate: string; returnTime: string }) => {
+    const saved = await bookingAction(bookingId, 'reschedule', (b) => `${b.id} moved to ${b.pickupDate} ${b.pickupTime} → ${b.returnDate} ${b.returnTime}`, window);
+    if (saved) followBookings(saved.vehicleId);
+    return saved;
   };
 
   const createBooking = async (vehicle: Vehicle): Promise<Booking | null> => {
@@ -965,6 +974,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         sendReminder,
         confirmBooking,
         cancelBooking,
+        rescheduleBooking,
         signAgreement,
         recordInspection,
         updateTripOdometer,

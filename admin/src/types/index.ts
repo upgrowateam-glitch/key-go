@@ -185,6 +185,14 @@ export interface Booking {
   quoteSentAt?: string;
   quoteSentBy?: string;
   quoteRenewedAt?: string;
+  /** The manual discount given by staff (₹), kept so a date change can work the price out again. */
+  manualDiscount?: number;
+  /** Why and by whom the booking was cancelled (set by the server). */
+  cancelReason?: string;
+  cancelledBy?: string;
+  cancelledOn?: string;
+  /** The last change of dates: when, by whom, the old times and the old total. */
+  datesChanged?: { on: string; by: string; was: string; wasTotal: number };
   keylessUnlocked?: boolean;
   driverId?: string;
   /** Extensions of the rental (hours or days), newest last. */

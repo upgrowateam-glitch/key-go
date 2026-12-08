@@ -4,6 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
 import { BookingsService } from '../domain/bookings.service';
 import { RemindersService } from '../domain/reminders.service';
+import { StoreService } from '../domain/store.service';
 import { bookingToApi, type Json } from '../domain/mappers';
 import { dateTime } from '../common/dates';
 
@@ -18,8 +19,44 @@ import { dateTime } from '../common/dates';
 export class BookingFlowController {
   constructor(
     private readonly bookings: BookingsService,
-    private readonly reminders: RemindersService
+    private readonly reminders: RemindersService,
+    private readonly store: StoreService
   ) {}
+
+  @Post(':id/cancel')
+  @HttpCode(200)
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'Cancel a quotation or a confirmed booking before pickup: { reason } (the customer is told)' })
+  async cancel(@Param('id') id: string, @Body() body: { reason?: unknown }, @CurrentUser() me: AuthPayload) {
+    const saved = await this.bookings.cancelByStaff(id, body?.reason, me.name);
+    if (saved?.customerId) {
+      await this.store.notify({
+        type: 'booking',
+        customerId: String(saved.customerId),
+        title: 'Booking cancelled',
+        message: `Your booking ${id} (${saved.vehicleName ?? 'car'}, ${saved.pickupDate}) was cancelled by KeyGo: ${saved.cancelReason}`,
+      });
+    }
+    await this.store.notify({ type: 'booking', title: 'Booking cancelled by staff', message: `${id} · ${saved?.customerName} · by ${me.name}: ${saved?.cancelReason}` });
+    return saved;
+  }
+
+  @Post(':id/reschedule')
+  @HttpCode(200)
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'Change the pickup and return times of a booking that has not started (re-priced; 409 on a clash)' })
+  async reschedule(@Param('id') id: string, @Body() body: Json, @CurrentUser() me: AuthPayload) {
+    const saved = await this.bookings.reschedule(id, body ?? {}, me.name);
+    if (saved?.customerId) {
+      await this.store.notify({
+        type: 'booking',
+        customerId: String(saved.customerId),
+        title: 'Booking dates changed',
+        message: `Your booking ${id} is now from ${saved.pickupDate} ${saved.pickupTime} to ${saved.returnDate} ${saved.returnTime}. New total ₹${Number(saved.totalAmount).toLocaleString('en-IN')}.`,
+      });
+    }
+    return saved;
+  }
 
   @Post()
   @Can('bookings', 'edit')

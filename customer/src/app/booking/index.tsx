@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, CheckCircle2, Clock, CreditCard, Landmark, MapPin, QrCode, ShieldCheck, Smartphone, Wallet } from 'lucide-react-native';
 import { DateField } from '../../components/ui/DateField';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
 import { useApp } from '../../context/AppContext';
+import { api } from '../../lib/api';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 import {
@@ -52,7 +53,7 @@ export default function BookingFlowScreen() {
   const insets = useSafeAreaInsets();
   const { isPhone } = useResponsive();
   const params = useLocalSearchParams<{ vehicleId?: string }>();
-  const { vehicles, bookings, customers, currentCustomerId, bookingDraft, setBookingDraft, createQuote, confirmBooking, showToast, resolveBookingId } = useApp();
+  const { vehicles, bookings, customers, currentCustomerId, bookingDraft, setBookingDraft, createQuote, confirmBooking, showToast, resolveBookingId, refreshMe } = useApp();
 
   const bookable = vehicles.filter((v) => v.status === 'Available');
   const [vehicleId, setVehicleId] = useState(params.vehicleId ?? bookable[0]?.id ?? vehicles[0].id);
@@ -64,11 +65,39 @@ export default function BookingFlowScreen() {
   const [booking, setBooking] = useState<Booking | null>(null);
   const [done, setDone] = useState(false);
   const [triedNext, setTriedNext] = useState(false);
-  const [docs, setDocs] = useState<Record<string, VerificationStatus>>({
-    dl: customer?.documents.some((d) => d.kind === 'Driving licence' && d.status === 'Verified') ? 'Verified' : 'Not uploaded',
-    id: customer?.idCardStatus ?? 'Not uploaded',
+  // The customer's real documents (Profile → Identity Verification); the server checks the same before confirming
+  const docOf = (kind: string) => customer?.identityDocs?.find((x) => x.kind === kind);
+  const docStatus = (kind: string): VerificationStatus => docOf(kind)?.status ?? 'Not uploaded';
+  const docs: Record<'dl' | 'id' | 'face', VerificationStatus> = {
+    dl: docStatus('dl_front'),
+    id: docStatus('id_front'),
     face: customer?.faceVerification ?? 'Not uploaded',
-  });
+  };
+  const [opening, setOpening] = useState(false);
+  const openedUpload = useRef(false);
+  // Coming back from the upload page: load the documents again
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && openedUpload.current) {
+        openedUpload.current = false;
+        refreshMe().catch(() => undefined);
+      }
+    });
+    return () => sub.remove();
+  }, [refreshMe]);
+  const openUpload = async () => {
+    if (opening) return;
+    setOpening(true);
+    try {
+      const { url } = await api<{ url: string }>('/me/document-link', { method: 'POST' });
+      openedUpload.current = true;
+      await Linking.openURL(url);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setOpening(false);
+    }
+  };
   const [payMethod, setPayMethod] = useState<(typeof PAY_METHODS)[number]>('UPI');
   const [upi, setUpi] = useState('');
 
@@ -87,7 +116,8 @@ export default function BookingFlowScreen() {
     vehicle: vehicle.status !== 'Available' ? 'Vehicle unavailable' : conflicts.length ? 'Already booked for these dates' : undefined,
   };
   const tripValid = !Object.values(errors).some(Boolean);
-  const docsValid = docs.dl !== 'Not uploaded' && docs.id !== 'Not uploaded';
+  const usable = (st: VerificationStatus) => st !== 'Not uploaded' && st !== 'Rejected';
+  const docsValid = usable(docs.dl) && usable(docs.id);
 
   // Editing the trip after a quote was generated invalidates that quote; a new one is created on the next step
   const set = (patch: Partial<typeof d>) => {
@@ -95,7 +125,8 @@ export default function BookingFlowScreen() {
     setBooking(null);
   };
 
-  const next = () => {
+  const [paying, setPaying] = useState(false);
+  const next = async () => {
     setTriedNext(true);
     if (step === 0 && !tripValid) return;
     if (step === 1 && !booking) {
@@ -111,12 +142,21 @@ export default function BookingFlowScreen() {
         term,
         purpose: d.purpose,
         classification: 'Online',
+      }, () => {
+        // The server refused the quote (car taken, too little notice, age…): back to the quote step
+        setBooking(null);
+        setStep(1);
       });
       setBooking(b);
     }
     if (step === 2 && !docsValid) return;
     if (step === 3) {
-      if (booking) confirmBooking(booking.id);
+      if (!booking || paying) return;
+      // Wait for the server: it checks the car is still free and the documents are on file
+      setPaying(true);
+      const ok = await confirmBooking(booking.id);
+      setPaying(false);
+      if (!ok) return;
       showToast('Payment simulated — no money was charged');
       setDone(true);
       return;
@@ -127,11 +167,6 @@ export default function BookingFlowScreen() {
 
   const back = () => (step > 0 && !done ? setStep((s) => s - 1) : router.back());
 
-  const simulateDoc = (key: string, label: string) => {
-    setDocs((prev) => ({ ...prev, [key]: 'Pending' }));
-    showToast(`${label} captured (simulated) · verification pending`);
-    setTimeout(() => setDocs((prev) => ({ ...prev, [key]: 'Verified' })), 1500);
-  };
 
   // ------------------------------------------------ Confirmation
   if (done && booking) {
@@ -209,8 +244,9 @@ export default function BookingFlowScreen() {
               </View>
               {!isPhone ? <Button label="Back" variant="ghost" onPress={back} /> : null}
               <Button
-                label={step === 1 ? (booking ? 'Continue' : 'Accept quote') : step === 3 ? `Pay ${formatINR(quote.deposit)} deposit` : 'Continue'}
+                label={step === 1 ? (booking ? 'Continue' : 'Accept quote') : step === 3 ? (paying ? 'Confirming…' : `Pay ${formatINR(quote.deposit)} deposit`) : 'Continue'}
                 size="lg"
+                disabled={paying}
                 onPress={next}
               />
             </ActionBar>
@@ -299,11 +335,30 @@ export default function BookingFlowScreen() {
               {step === 2 && (
                 <Section title="Documents & identity" subtitle="Upload once — reused for future trips">
                   <Card>
-                    <DocumentSlot title="Driving licence" subtitle={customer ? `${customer.dlNumber} · ${customer.dlState}` : undefined} status={docs.dl} onUpload={() => simulateDoc('dl', 'Driving licence')} onScan={() => simulateDoc('dl', 'Driving licence')} />
-                    <DocumentSlot title="Government ID (Aadhaar / passport)" subtitle={customer?.aadhaarNo} status={docs.id} onUpload={() => simulateDoc('id', 'ID card')} onScan={() => simulateDoc('id', 'ID card')} />
-                    <DocumentSlot title="Face verification" subtitle="Quick selfie match with your ID" status={docs.face} onScan={() => simulateDoc('face', 'Selfie')} />
-                    {triedNext && !docsValid ? <Text style={styles.error}>Upload your driving licence and ID to continue.</Text> : null}
-                    <SimulatedNote>Document scanning and face verification are placeholders — nothing leaves your device.</SimulatedNote>
+                    <DocumentSlot
+                      title="Driving licence"
+                      subtitle={docOf('dl_front')?.rejectReason ? `Rejected: ${docOf('dl_front')!.rejectReason}` : customer?.dlNumber ? `${customer.dlNumber}${customer.dlState ? ` · ${customer.dlState}` : ''}` : 'Front and back'}
+                      status={docs.dl}
+                      onUpload={usable(docs.dl) ? undefined : openUpload}
+                    />
+                    <DocumentSlot
+                      title="Government ID (Aadhaar / passport)"
+                      subtitle={docOf('id_front')?.rejectReason ? `Rejected: ${docOf('id_front')!.rejectReason}` : customer?.aadhaarNo || 'Front and back'}
+                      status={docs.id}
+                      onUpload={usable(docs.id) ? undefined : openUpload}
+                    />
+                    <DocumentSlot
+                      title="Face verification"
+                      subtitle={docs.face === 'Verified' ? 'Checked by KeyGo' : 'Upload a selfie; KeyGo staff compare it with your ID'}
+                      status={docs.face}
+                      onUpload={docs.face === 'Verified' || docStatus('selfie') !== 'Not uploaded' ? undefined : openUpload}
+                    />
+                    {triedNext && !docsValid ? <Text style={styles.error}>Upload your driving licence and ID card to continue (a rejected one must be uploaded again).</Text> : null}
+                    <Text style={styles.docNote}>
+                      {opening
+                        ? 'Opening the upload page…'
+                        : 'Upload opens KeyGo’s secure page. Files are encrypted; KeyGo staff check them before your pickup. Pending documents are fine for booking.'}
+                    </Text>
                   </Card>
                 </Section>
               )}
@@ -378,6 +433,7 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: 13,
       lineHeight: 18,
     },
+    docNote: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 10 },
     error: {
       color: colors.danger,
       fontSize: 12,

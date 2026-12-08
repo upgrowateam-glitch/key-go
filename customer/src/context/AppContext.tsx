@@ -78,10 +78,12 @@ interface AppContextType {
   bookings: Booking[];
   bookingDraft: BookingDraft;
   setBookingDraft: React.Dispatch<React.SetStateAction<BookingDraft>>;
-  createQuote: (input: QuoteInput) => Booking;
+  /** Shows the quote at once; onRefused runs if the server turns it down (its reason is shown). */
+  createQuote: (input: QuoteInput, onRefused?: () => void) => Booking;
   /** The server's booking ID for a booking made in this session (quotes show a temporary number until the server answers). */
   resolveBookingId: (id: string) => string;
-  confirmBooking: (bookingId: string) => void;
+  /** Confirms on the server; resolves true when the server accepted it (otherwise its reason is shown). */
+  confirmBooking: (bookingId: string) => Promise<boolean>;
   cancelBooking: (bookingId: string) => void;
   /** Records a payment (test-mode fallback): the deposit confirms a quote, the balance settles a confirmed booking. */
   payBooking: (bookingId: string) => void;
@@ -204,18 +206,21 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
   };
 
   /** Sends a booking action; on success the server's booking replaces the local one, on failure `undo` runs. */
-  const sendBookingAction = (bookingId: string, path: string, body: unknown, undo: () => void) => {
+  const sendBookingAction = (bookingId: string, path: string, body: unknown, undo: () => void): Promise<boolean> =>
     // runs after the quote itself was saved (same queue), so the server's ID is known by then
     enqueue(bookingId, () => api<Booking>(`/me/bookings/${encodeURIComponent(resolveBookingId(bookingId))}${path}`, { method: 'POST', body }))
-      .then((saved) => putBooking(bookingId, saved))
+      .then((saved) => {
+        putBooking(bookingId, saved);
+        return true;
+      })
       .catch((e: Error) => {
         undo();
         showToast(e.message);
+        return false;
       });
-  };
 
   // ---------- Bookings ----------
-  const createQuote = (input: QuoteInput): Booking => {
+  const createQuote = (input: QuoteInput, onRefused?: () => void): Booking => {
     const vehicle = vehiclesRef.current.find((v) => v.id === input.vehicleId) ?? vehiclesRef.current[0];
     const customer = customersRef.current[0];
     const days = Math.max(1, daysBetween(input.pickupDate, input.returnDate) || 1);
@@ -274,14 +279,15 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       .catch((e: Error) => {
         setBookings((prev) => prev.filter((b) => b.id !== booking.id));
         showToast(e.message);
+        onRefused?.();
       });
     showToast('Quote generated');
     return booking;
   };
 
-  const confirmBooking = (bookingId: string) => {
+  const confirmBooking = async (bookingId: string): Promise<boolean> => {
     const b = findBooking(bookingId);
-    if (!b) return;
+    if (!b) return false;
     const previousStatus = vehicleStatus(b.vehicleId);
     patchBooking(bookingId, {
       status: 'Confirmed',
@@ -290,11 +296,12 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     });
     // Like the server: a confirmed booking holds the car only from its pickup day
     if (previousStatus === 'Available' && b.pickupDate <= TODAY) setVehicleStatus(b.vehicleId, 'Reserved');
-    sendBookingAction(bookingId, '/confirm', undefined, () => {
+    const ok = await sendBookingAction(bookingId, '/confirm', undefined, () => {
       putBooking(bookingId, b);
       setVehicleStatus(b.vehicleId, previousStatus);
     });
-    showToast(`Booking ${bookingId} confirmed · reminder scheduled`);
+    if (ok) showToast(`Booking ${resolveBookingId(bookingId)} confirmed · reminder scheduled`);
+    return ok;
   };
 
   const cancelBooking = (bookingId: string) => {
@@ -315,7 +322,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     const b = findBooking(bookingId);
     if (!b) return;
     if (b.paymentStatus === 'Unpaid') {
-      confirmBooking(bookingId);
+      void confirmBooking(bookingId);
       return;
     }
     patchBooking(bookingId, { paymentStatus: 'Paid' });

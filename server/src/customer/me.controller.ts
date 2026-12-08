@@ -1,8 +1,11 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { CurrentUser, CustomerOnly, type AuthPayload } from '../auth/auth.decorators';
-import { daysBetween, isIsoDate, todayIst } from '../common/dates';
+import { dateTime, daysBetween, isIsoDate, todayIst } from '../common/dates';
+
+/** What a customer is told when a car is taken: never another customer's booking or name. */
+const CAR_TAKEN = 'Sorry, this car is already booked for these dates. Choose other dates or another car.';
 import { rethrowDbError } from '../common/prisma-errors';
 import { BookingsService } from '../domain/bookings.service';
 import { DEFAULT_LOYALTY_TIERS, DEFAULT_PENALTIES, SETTING_LOYALTY_TIERS, SETTING_PENALTIES } from '../domain/defaults';
@@ -165,6 +168,10 @@ export class MeController {
     const rules = await this.bookings.pricing();
     const rates = this.bookings.ratesFor(vehicle, rules);
     if (!rates) throw new BadRequestException('This car has no price yet.');
+    // Tell the customer now (not at payment) when the car is already booked then
+    const from = dateTime(body.pickupDate, body.pickupTime);
+    const to = dateTime(body.returnDate, body.returnTime);
+    if (from && to && (await this.bookings.findClashes(vehicle.id, from, to)).length) throw new ConflictException(CAR_TAKEN);
     const customer = await this.profile(me);
     const days = Math.max(1, daysBetween(body.pickupDate, body.returnDate) || 1);
     const q = computeQuote(rates, days, body.term, 0, rules.taxRate);
@@ -195,7 +202,7 @@ export class MeController {
       status: 'Quoted',
       paymentStatus: 'Unpaid',
       createdAt: todayIst(),
-    });
+    }, { byCustomer: true });
   }
 
   @Post('bookings/:id/confirm')
@@ -204,7 +211,14 @@ export class MeController {
   async confirm(@CurrentUser() me: AuthPayload, @Param('id') id: string) {
     const b = await this.ownBooking(me, id);
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quote can be confirmed.');
-    const saved = await this.bookings.confirmQuote(id);
+    let saved;
+    try {
+      saved = await this.bookings.confirmQuote(id, { byCustomer: true });
+    } catch (e) {
+      // The staff message names the booking in the way; a customer only hears that the car is taken
+      if (e instanceof ConflictException) throw new ConflictException(CAR_TAKEN);
+      throw e;
+    }
     const vehicle = await this.bookings.vehicleWithRates(b.vehicleId);
     await this.store.notify({ type: 'booking', title: 'New app booking', message: `${b.customerName} confirmed ${vehicle.name} (${id}) for ${saved?.pickupDate}.` });
     await this.store.notify({ type: 'booking', customerId: me.sub, title: 'Booking confirmed', message: `Your ${vehicle.name} (${id}) is confirmed for pickup on ${saved?.pickupDate} at ${saved?.pickupTime}.` });
