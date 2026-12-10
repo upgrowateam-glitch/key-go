@@ -45,6 +45,14 @@ export class InspectionsController {
     return this.inspections.complete(id, body ?? {}, { name: me.name });
   }
 
+  @Post('bookings/:id/fuel-review')
+  @HttpCode(200)
+  @Can('fuelApproval', 'edit')
+  @ApiOperation({ summary: 'Confirm, change or waive the fuel shortage charge found at return (Owner, or whoever has Fuel charge approval)' })
+  reviewFuel(@Param('id') id: string, @Body() body: Json, @CurrentUser() me: AuthPayload) {
+    return this.inspections.reviewFuel(id, body ?? {}, { name: me.name });
+  }
+
   @Get('inspections/:id/pdf')
   @Can('inspections', 'view')
   @ApiOperation({ summary: 'An inspection report as a PDF, with photos' })

@@ -38,8 +38,9 @@ import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { CarZone, DamageMark, InspectionRecord } from '../../types';
 import { readSession } from '../../services/auth';
 
-const PHOTO_SLOTS = ['Front', 'Rear', 'Left side', 'Right side', 'Interior', 'Odometer', 'Boot', 'Tyres'];
-const REQUIRED_PHOTOS = ['Front', 'Rear', 'Left side', 'Right side'];
+const PHOTO_SLOTS = ['Front', 'Rear', 'Left side', 'Right side', 'Fuel gauge', 'Interior', 'Odometer', 'Boot', 'Tyres'];
+/** The fuel gauge photo is the evidence for the fuel level (fuel shortage charges). */
+const REQUIRED_PHOTOS = ['Front', 'Rear', 'Left side', 'Right side', 'Fuel gauge'];
 const KINDS = ['Scratch', 'Dent', 'Crack', 'Paint chip'] as const;
 const SEVERITIES = ['Minor', 'Moderate', 'Major'] as const;
 const severityTone = (s: DamageMark['severity']): Tone => (s === 'Major' ? 'danger' : s === 'Moderate' ? 'warning' : 'highlight');
@@ -279,7 +280,7 @@ export default function InspectionScreen() {
                   <ProgressBar value={existing.fuelPercent / 100} tone="primary" />
                   {type === 'Return' && existing.fuelShortfallCharge ? (
                     <Text style={[styles.muted, { marginTop: 10, fontWeight: '700' }]}>
-                      Fuel charge: {formatINR(existing.fuelShortfallCharge)}
+                      Fuel charge proposed: {formatINR(existing.fuelShortfallCharge)} (confirmed by the Owner on the rental page)
                       {existing.suggestedFuelCharge !== undefined && existing.suggestedFuelCharge !== existing.fuelShortfallCharge ? ` (suggested ${formatINR(existing.suggestedFuelCharge)})` : ''}
                     </Text>
                   ) : null}
@@ -441,7 +442,7 @@ export default function InspectionScreen() {
               </Card>
             </Section>
 
-            <Section title="Photos" subtitle={`Front, rear and both sides are required · ${Object.keys(photoFileIds).length}/${PHOTO_SLOTS.length} taken`}>
+            <Section title="Photos" subtitle={`Front, rear, both sides and the fuel gauge are required ·${Object.keys(photoFileIds).length}/${PHOTO_SLOTS.length} taken`}>
               <PhotoCaptureGrid
                 slots={PHOTO_SLOTS}
                 captured={photos.filter((p) => photoFileIds[p])}
@@ -530,7 +531,7 @@ export default function InspectionScreen() {
                 <Card style={{ marginTop: 14, gap: 8 }}>
                   <Text style={styles.label}>Additional return charges (carried into rental settlement)</Text>
                   <Field
-                    label="Fuel shortfall charge (₹)"
+                    label="Proposed fuel shortage charge (₹)"
                     value={fuelChargeText}
                     onChangeText={(v) => {
                       setFuelChargeEdited(true);
@@ -543,6 +544,9 @@ export default function InspectionScreen() {
                         : 'No fuel drop recorded'
                     }
                   />
+                  {fuelShortfallNum > 0 ? (
+                    <Text style={styles.muted}>Not final yet: the Owner confirms, changes or waives the fuel charge on the rental page before the rental can be closed.</Text>
+                  ) : null}
                   <Divider />
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Text style={styles.totalLabel}>Total inspection charges</Text>

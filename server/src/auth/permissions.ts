@@ -24,6 +24,7 @@ export const AREAS = [
   'marketing',
   'settings',
   'users',
+  'fuelApproval',
 ] as const;
 export type Area = (typeof AREAS)[number];
 export type Access = 'none' | 'view' | 'edit';
@@ -47,6 +48,7 @@ export const AREA_LABELS: Record<Area, string> = {
   marketing: 'Marketing & loyalty',
   settings: 'Settings',
   users: 'User accounts',
+  fuelApproval: 'Fuel charge approval',
 };
 
 const all = (access: Access): PermissionMap => Object.fromEntries(AREAS.map((a) => [a, access])) as PermissionMap;
@@ -54,13 +56,15 @@ const all = (access: Access): PermissionMap => Object.fromEntries(AREAS.map((a) 
 /** KeyGo's starting access for each role. The Owner can change Admin, Manager and Staff in Settings → Permissions. */
 export const DEFAULT_PERMISSIONS: Record<StaffRoleLabel, PermissionMap> = {
   Owner: all('edit'),
-  Admin: all('edit'),
+  // Fuel shortage charges are confirmed by the Owner only, unless the Owner grants it in Settings → Permissions
+  Admin: { ...all('edit'), fuelApproval: 'none' },
   Manager: {
     ...all('edit'),
     finance: 'none',
     reports: 'view',
     settings: 'view',
     users: 'none',
+    fuelApproval: 'none',
   },
   // Staff can upload a customer's documents and see their status, but not open them or decide on them
   Staff: {

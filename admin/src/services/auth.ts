@@ -21,7 +21,8 @@ export type Area =
   | 'notifications'
   | 'marketing'
   | 'settings'
-  | 'users';
+  | 'users'
+  | 'fuelApproval';
 export type Access = 'none' | 'view' | 'edit';
 
 export interface StaffSession {

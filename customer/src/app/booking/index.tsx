@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, CheckCircle2, Clock, CreditCard, Landmark, MapPin, QrCode, ShieldCheck, Smartphone, Wallet } from 'lucide-react-native';
+import { Bell, CheckCircle2, Clock, CreditCard, Landmark, MapPin, ShieldCheck, Smartphone, Wallet } from 'lucide-react-native';
 import { DateField } from '../../components/ui/DateField';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
 import { useApp } from '../../context/AppContext';
@@ -32,7 +32,7 @@ import {
 } from '../../components/kit';
 import { Booking, RentalPurpose, RentalTerm, VerificationStatus } from '../../types';
 import { findConflicts } from '../../lib/availability';
-import { computeQuote, PRICING_RULES, termForDays } from '../../lib/pricing';
+import { computeQuote, discountPercent, kmRule, PRICING_RULES, termForDays } from '../../lib/pricing';
 import { addDays, daysBetween, formatDate, formatINR, parseISODate } from '../../lib/format';
 
 const STEPS = [
@@ -99,7 +99,6 @@ export default function BookingFlowScreen() {
     }
   };
   const [payMethod, setPayMethod] = useState<(typeof PAY_METHODS)[number]>('UPI');
-  const [upi, setUpi] = useState('');
 
   const d = bookingDraft;
   const days = Math.max(0, daysBetween(d.pickupDate, d.returnDate));
@@ -270,10 +269,6 @@ export default function BookingFlowScreen() {
               <Bell size={14} color={colors.warmText} />
               <Text style={styles.reminderText}>Pickup reminder scheduled for {formatDate(addDays(d.pickupDate, -2), false)} (2 days before)</Text>
             </View>
-            <View style={styles.qr}>
-              <QrCode size={96} color={colors.primaryText} />
-              <Text style={styles.muted}>Scan at pickup for keyless handover</Text>
-            </View>
           </Card>
 
           <Section title="Next steps">
@@ -303,7 +298,7 @@ export default function BookingFlowScreen() {
       {quote.termDiscount ? <Line label={`${term} discount`} value={`− ${formatINR(quote.termDiscount)}`} /> : null}
       {savings?.offer ? <Line label={savings.offer.title} value={`− ${formatINR(savings.offer.discount)}`} /> : null}
       {savings?.pointsUsed ? <Line label={`${savings.pointsUsed.points} points`} value={`− ${formatINR(savings.pointsUsed.value)}`} /> : null}
-      <Line label="GST (18%)" value={formatINR(shownTax)} />
+      <Line label={`GST (${Math.round(PRICING_RULES.taxRate * 100)}%)`} value={formatINR(shownTax)} />
       <Line label="Total" value={formatINR(shownTotal)} strong />
       <Line label="Refundable deposit" value={formatINR(quote.deposit)} />
     </Card>
@@ -384,7 +379,7 @@ export default function BookingFlowScreen() {
                       />
                     </Card>
                   </Section>
-                  <Section title="Rental plan" subtitle={`${days || 0} day trip · weekly saves 10%, monthly saves 25% (sample rates)`}>
+                  <Section title="Rental plan" subtitle={`${days || 0} day trip · weekly saves ${discountPercent('Weekly')}%, monthly saves ${discountPercent('Monthly')}%`}>
                     <SegmentedControl options={TERMS} value={term} onChange={(t) => {
                       setTermOverride(t);
                       setBooking(null);
@@ -442,7 +437,7 @@ export default function BookingFlowScreen() {
               )}
 
               {step === 1 && (
-                <Section title="Your quote" subtitle="All-inclusive — insurance, delivery and unlimited km included">
+                <Section title="Your quote" subtitle={kmRule() || undefined}>
                   <Card>
                     <Line label="Vehicle category" value={vehicle.type} />
                     <Line label="Pickup" value={`${formatDate(d.pickupDate)} · ${d.pickupTime}`} />
@@ -451,11 +446,9 @@ export default function BookingFlowScreen() {
                     <Divider />
                     <Line label={`Base (${formatINR(quote.ratePerDay)} × ${quote.days} days)`} value={formatINR(quote.base)} />
                     <Line label={`${term} plan discount`} value={quote.termDiscount ? `− ${formatINR(quote.termDiscount)}` : '—'} />
-                    <Line label="Zero-liability insurance" value="Included" />
-                    <Line label="Doorstep delivery" value="Included" />
                     {savings?.offer ? <Line label={savings.offer.title} value={`− ${formatINR(savings.offer.discount)}`} /> : null}
                     {savings?.pointsUsed ? <Line label={`${savings.pointsUsed.points} loyalty points`} value={`− ${formatINR(savings.pointsUsed.value)}`} /> : null}
-                    <Line label="GST (18%)" value={formatINR(shownTax)} />
+                    <Line label={`GST (${Math.round(PRICING_RULES.taxRate * 100)}%)`} value={formatINR(shownTax)} />
                     <Divider />
                     <Line label="Trip total" value={formatINR(shownTotal)} strong />
                     <View style={styles.depositBox}>
@@ -517,20 +510,6 @@ export default function BookingFlowScreen() {
                           </TouchableOpacity>
                         );
                       })}
-                    </View>
-                    <View style={{ marginTop: 16 }}>
-                      {payMethod === 'UPI' ? <Field label="UPI ID" value={upi} onChangeText={setUpi} /> : null}
-                      {payMethod === 'Card' ? (
-                        <>
-                          <Field label="Card number" value="4111 1111 1111 1111" editable={false} />
-                          <FormRow>
-                            <Field label="Expiry" value="12/29" editable={false} />
-                            <Field label="CVV" value="•••" editable={false} />
-                          </FormRow>
-                        </>
-                      ) : null}
-                      {payMethod === 'Net banking' ? <ChipGroup options={['HDFC', 'ICICI', 'SBI', 'Axis'] as const} value="HDFC" onChange={() => undefined} /> : null}
-                      {payMethod === 'Wallet' ? <ChipGroup options={['Paytm', 'PhonePe', 'Amazon Pay'] as const} value="Paytm" onChange={() => undefined} /> : null}
                     </View>
                     {paymentGateway.mode === 'razorpay' ? <Text style={styles.docNote}>You pay securely in Razorpay Checkout and get a receipt.</Text> : <Text style={styles.docNote}>No money is taken in the app yet. KeyGo collects the deposit at pickup and gives you a receipt.</Text>}
                   </Card>

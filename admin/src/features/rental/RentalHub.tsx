@@ -21,6 +21,7 @@ import {
     SplitView,
     StatusBadge,
     Stepper,
+    StoredPhotoThumb,
     VEHICLE_PHOTO_ASPECT,
     VehiclePhoto,
 } from '../../components/kit';
@@ -50,7 +51,7 @@ export default function RentalHubScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookingId = decodeURIComponent(id ?? '');
-  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, renewQuote, sendReminder, askToSign, updateTripOdometer, role, today } = useApp();
+  const { bookings, vehicles, customers, inspections, agreements, fastagLogs, confirmBooking, cancelBooking, completeRental, reviewFuel, renewQuote, sendReminder, askToSign, updateTripOdometer, role, today } = useApp();
   const { feed: gpsFeed } = useGpsFeed();
   const { data: tr, reload: reloadTracking } = useBookingTracking(bookingId, bookings);
   const [reminding, setReminding] = useState(false);
@@ -58,6 +59,10 @@ export default function RentalHubScreen() {
   const { cols } = useResponsive();
   const { session } = useStaffSession();
   const canEditBookings = canAccess(session, 'bookings', 'edit');
+  const canApproveFuel = canAccess(session, 'fuelApproval', 'edit');
+  const [fuelAmount, setFuelAmount] = useState('');
+  const [fuelReason, setFuelReason] = useState('');
+  const [deciding, setDeciding] = useState(false);
   const [extending, setExtending] = useState(false);
   const [changing, setChanging] = useState<'dates' | 'cancel' | null>(null);
 
@@ -113,10 +118,12 @@ export default function RentalHubScreen() {
 
   const settlement = useMemo(() => {
     const n = (s: string) => Math.max(0, parseInt(s.replace(/[^0-9]/g, ''), 10) || 0);
-    const extras = n(fuel) + n(toll) + n(fine) + n(damage);
+    // A reviewed fuel charge is fixed: the server uses only the confirmed amount
+    const fuelNow = booking?.fuelReview ? Math.round(booking.fuelReview.amount ?? 0) : n(fuel);
+    const extras = fuelNow + n(toll) + n(fine) + n(damage);
     const deposit = depositPaid;
-    return { fuel: n(fuel), toll: n(toll), fine: n(fine), damage: n(damage), extras, refund: Math.max(0, deposit - extras), due: Math.max(0, extras - deposit) };
-  }, [fuel, toll, fine, damage, depositPaid]);
+    return { fuel: fuelNow, toll: n(toll), fine: n(fine), damage: n(damage), extras, refund: Math.max(0, deposit - extras), due: Math.max(0, extras - deposit) };
+  }, [fuel, toll, fine, damage, depositPaid, booking?.fuelReview]);
 
   if (!booking) {
     return (
@@ -331,8 +338,81 @@ export default function RentalHubScreen() {
           setClosing(false);
         };
         const newMarks = ret?.damageMarks.filter((m) => !m.existing).length ?? 0;
+        const review = booking.fuelReview;
+        const fuelPending = review?.status === 'pending';
+        const decide = async (decision: 'confirm' | 'change' | 'waive') => {
+          if (deciding) return;
+          const amount = Math.max(0, parseInt(fuelAmount.replace(/[^0-9]/g, ''), 10) || 0);
+          setDeciding(true);
+          const ok = await reviewFuel(booking.id, { decision, ...(decision === 'change' ? { amount } : {}), ...(decision !== 'confirm' ? { reason: fuelReason.trim() } : {}) });
+          setDeciding(false);
+          if (ok) {
+            setFuelAmount('');
+            setFuelReason('');
+          }
+        };
+        const fuelPanel = review ? (
+          <Card style={{ marginBottom: 14 }} tone={fuelPending ? undefined : 'soft'}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text style={styles.cardTitle}>Fuel shortage charge</Text>
+              <Badge
+                label={fuelPending ? 'Waiting for Owner' : review.status === 'waived' ? 'Waived' : review.status === 'changed' ? 'Changed' : 'Confirmed'}
+                tone={fuelPending ? 'warning' : review.status === 'waived' ? 'neutral' : 'success'}
+              />
+            </View>
+            <KeyValueGrid
+              items={[
+                { label: 'Pickup fuel', value: review.pickupPercent === null ? 'Not recorded' : `${review.pickupPercent}%` },
+                { label: 'Return fuel', value: `${review.returnPercent}%` },
+                { label: 'Shortage', value: `${review.shortage}%` },
+                { label: 'Suggested', value: `${formatINR(review.suggested)} (${formatINR(review.ratePer10Percent)} per 10%)` },
+              ]}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardSub}>Pickup fuel gauge</Text>
+                <StoredPhotoThumb fileId={pickup?.photoFileIds?.['Fuel gauge']} label="Pickup" height={110} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardSub}>Return fuel gauge</Text>
+                <StoredPhotoThumb fileId={ret?.photoFileIds?.['Fuel gauge']} label="Return" height={110} />
+              </View>
+            </View>
+            {!review.pickupPhoto ? (
+              <Text style={[styles.cardSub, { color: colors.danger }]}>No fuel gauge photo at pickup (handed over before photos were required). Check the pickup fuel level before deciding.</Text>
+            ) : null}
+            <Text style={styles.cardSub}>
+              Proposed by {review.proposedBy}: {formatINR(review.proposed)}
+              {review.proposed !== review.suggested ? ` (suggested ${formatINR(review.suggested)})` : ''}
+            </Text>
+            {fuelPending ? (
+              canApproveFuel ? (
+                <View style={{ marginTop: 10 }}>
+                  <FormRow>
+                    <Field label="Different amount (₹)" value={fuelAmount} onChangeText={setFuelAmount} keyboardType="numeric" placeholder={String(review.proposed)} hint="Only for “Change amount”" />
+                    <Field label="Reason" value={fuelReason} onChangeText={setFuelReason} placeholder="Needed to change or waive" />
+                  </FormRow>
+                  <View style={styles.actionsRow}>
+                    <Button label={`Confirm ${formatINR(review.proposed)}`} disabled={deciding} icon={(c) => <CheckCircle2 size={16} color={c} />} onPress={() => void decide('confirm')} />
+                    <Button label="Change amount" variant="outline" disabled={deciding || !fuelAmount.trim() || fuelReason.trim().length < 3} onPress={() => void decide('change')} />
+                    <Button label="Waive" variant="danger" disabled={deciding || fuelReason.trim().length < 3} onPress={() => void decide('waive')} />
+                  </View>
+                </View>
+              ) : (
+                <Text style={[styles.cardSub, { fontWeight: '700' }]}>Waiting for the Owner to confirm the fuel charge. The rental can be closed after that.</Text>
+              )
+            ) : (
+              <Text style={[styles.cardSub, { fontWeight: '700' }]}>
+                Final fuel charge {formatINR(review.amount ?? 0)} · {review.status} by {review.decidedBy}
+                {review.decidedAt ? ` on ${formatDate(review.decidedAt.slice(0, 10))}` : ''}
+                {review.reason ? ` · “${review.reason}”` : ''}
+              </Text>
+            )}
+          </Card>
+        ) : null;
         return (
           <FormScope onSubmit={settle}>
+          {fuelPanel}
           <Card>
             <Text style={styles.cardTitle}>Settle & complete rental</Text>
             <Text style={styles.cardSub}>
@@ -341,11 +421,20 @@ export default function RentalHubScreen() {
             <FormRow>
               <Field
                 label="Fuel charge (₹)"
-                value={fuel}
+                value={review ? String(settlement.fuel) : fuel}
                 onChangeText={setFuel}
+                editable={!review}
                 keyboardType="numeric"
                 placeholder="0"
-                hint={fuelDrop > 0 ? `Returned with ${fuelDrop}% less fuel than pickup` : 'Fuel level matched pickup'}
+                hint={
+                  review
+                    ? fuelPending
+                      ? 'Set by the Owner’s fuel charge decision above'
+                      : `Decided by the Owner (${review.status}); cannot be changed here`
+                    : fuelDrop > 0
+                      ? `Returned with ${fuelDrop}% less fuel than pickup`
+                      : 'Fuel level matched pickup'
+                }
               />
               <Field label="Toll charges (₹)" value={toll} onChangeText={setToll} keyboardType="numeric" hint={`${tolls.length} FASTag entries on this rental`} />
             </FormRow>
@@ -392,7 +481,7 @@ export default function RentalHubScreen() {
             <View style={styles.actionsRow}>
               <Button
                 label={closing ? 'Closing…' : 'Complete rental'}
-                disabled={closing}
+                disabled={closing || fuelPending}
                 icon={(c) => <CheckCircle2 size={16} color={c} />}
                 onPress={() => void settle()}
               />

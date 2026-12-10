@@ -8,6 +8,7 @@ import { VideoBackground } from '../components/ui/VideoBackground';
 import { ClockBackground } from '../components/ui/ClockBackground';
 import { SigningBackground } from '../components/ui/SigningBackground';
 import { completeOnboarding } from '../services/auth';
+import { useContact } from '../hooks/useContact';
 import { useThemeColors } from '../theme';
 
 /** Each slide has its own illustrated background (assets/images/onboarding-1..3.jpg). */
@@ -19,7 +20,7 @@ const SLIDES: { title: string; body: string; image: ImageSourcePropType }[] = [
   },
   {
     title: 'Book in minutes',
-    body: 'Choose daily, weekly or monthly pricing, see the full price breakdown and pay online.',
+    body: 'Choose daily, weekly or monthly pricing and see the full price breakdown before you confirm.',
     image: require('../../assets/images/onboarding-2.jpg'),
   },
   {
@@ -34,7 +35,10 @@ export default function OnboardingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(0);
-  const slide = SLIDES[index];
+  const { contact } = useContact();
+  const base = SLIDES[index];
+  // "Pay online" only when KeyGo has switched online payment on
+  const slide = index === 1 && contact?.onlinePayments ? { ...base, body: 'Choose daily, weekly or monthly pricing, see the full price breakdown and pay online.' } : base;
   const last = index === SLIDES.length - 1;
 
   const finish = (href: string) => {

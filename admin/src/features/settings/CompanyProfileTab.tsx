@@ -25,6 +25,7 @@ function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: Com
     email: !isEmail(form.email) ? 'Enter a valid email address' : undefined,
     website: !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(form.website.trim()) ? 'Enter a full https:// URL' : undefined,
     address: !form.address.trim() ? 'Address is required' : undefined,
+    roadsidePhone: form.roadsidePhone?.trim() && !isPhone(form.roadsidePhone) ? 'Enter a valid phone number' : undefined,
   };
   const err = (key: keyof CompanyProfile) => (touched ? errors[key] : undefined);
   const dirty = JSON.stringify(form) !== JSON.stringify(profile);
@@ -62,6 +63,14 @@ function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: Com
             <Field label="Website" required value={form.website} onChangeText={set('website')} keyboardType="url" error={err('website')} />
             <Field label="Support hours" value={form.supportHours} onChangeText={set('supportHours')} />
           </FormRow>
+          <Field
+            label="24/7 roadside helpline"
+            value={form.roadsidePhone ?? ''}
+            onChangeText={set('roadsidePhone')}
+            keyboardType="phone-pad"
+            error={err('roadsidePhone')}
+            hint="Customers call this from their active trip (Roadside help). Leave empty to use +91 98475 27321."
+          />
           <Field label="Registered address" required multiline value={form.address} onChangeText={set('address')} error={err('address')} />
           <FormActions
             dirty={dirty}

@@ -144,9 +144,25 @@ export default function BookingDetailScreen() {
           <Line label="Refundable deposit" value={formatINR(booking.depositAmount)} />
           <Divider />
           <Line label="Payment status" value={booking.paymentStatus} />
+          {booking.status === 'Active' && booking.fuelReview?.status === 'pending' ? (
+            <Line label={`Fuel ${booking.fuelReview.pickupPercent ?? '?'}% at pickup → ${booking.fuelReview.returnPercent}% at return`} value="Being checked by KeyGo" />
+          ) : null}
           {booking.status === 'Completed' ? (
             <>
-              <Line label="Fuel, tolls, fines & damage" value={formatINR((booking.fuelCharges ?? 0) + (booking.tollCharges ?? 0) + (booking.fineCharges ?? 0) + (booking.damageCharges ?? 0))} />
+              {booking.fuelCharges ? (
+                <Line
+                  label={booking.fuelReview ? `Fuel shortage charge (${booking.fuelReview.pickupPercent ?? '?'}% → ${booking.fuelReview.returnPercent}%)` : 'Fuel shortage charge'}
+                  value={formatINR(booking.fuelCharges)}
+                />
+              ) : null}
+              {booking.tollCharges ? <Line label="Tolls" value={formatINR(booking.tollCharges)} /> : null}
+              {booking.fineCharges ? <Line label="Fines, late return & extra km" value={formatINR(booking.fineCharges)} /> : null}
+              {booking.damageCharges ? <Line label="Damage" value={formatINR(booking.damageCharges)} /> : null}
+              <Line
+                label="Final total (trip + charges)"
+                value={formatINR(booking.totalAmount + (booking.fuelCharges ?? 0) + (booking.tollCharges ?? 0) + (booking.fineCharges ?? 0) + (booking.damageCharges ?? 0))}
+                strong
+              />
               <Line label="Km driven" value={formatKm(booking.kmDriven ?? 0)} />
               {booking.settlement ? (
                 <>

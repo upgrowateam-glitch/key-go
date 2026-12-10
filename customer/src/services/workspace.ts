@@ -1,5 +1,5 @@
 import { FLEET_PHOTOS } from '../data/fleetPhotos';
-import { applyPricingRules } from '../lib/pricing';
+import { applyPricingRules, applyRentalTerms } from '../lib/pricing';
 import { api, API_URL } from '../lib/api';
 import type {
   Agreement,
@@ -32,6 +32,8 @@ export interface Workspace {
   standardFines: AgreementFine[];
   /** Pricing rules from Settings → Rental pricing (GST, term discounts, minimum days). */
   pricing?: { taxRate: number; termDiscount: Record<string, number>; minDays: Record<string, number> };
+  /** Settings → Booking policies: km included per day (0 = unlimited), extra km charge, fuel charge per 10%. */
+  rentalTerms?: { kmLimitPerDay: number; extraKmCharge: number; fuelPer10Percent: number };
 }
 
 /** The car's own main photo uploaded by KeyGo, else the standard picture shipped with the app. */
@@ -42,5 +44,6 @@ export const withPhoto = (v: Vehicle): Vehicle =>
 export async function loadWorkspace(): Promise<Workspace> {
   const data = await api<Workspace>('/me/workspace');
   applyPricingRules(data.pricing as Parameters<typeof applyPricingRules>[0]);
+  applyRentalTerms(data.rentalTerms);
   return { ...data, vehicles: data.vehicles.map(withPhoto) };
 }

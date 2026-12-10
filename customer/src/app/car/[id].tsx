@@ -13,10 +13,8 @@ import {
   Check,
   ShieldCheck,
   Navigation,
-  KeyRound,
   Headphones,
   Sparkles,
-  Truck,
   CalendarClock,
   FileCheck2,
   CarFront,
@@ -41,21 +39,20 @@ import {
 } from '../../components/kit';
 import { customerAvailability } from '../../components/ui/CarCard';
 import { useResponsive } from '../../hooks/useResponsive';
-import { computeQuote, PRICING_RULES } from '../../lib/pricing';
+import { computeQuote, fuelRule, kmRule, PRICING_RULES } from '../../lib/pricing';
 import { formatDate, formatINR } from '../../lib/format';
 import { RentalTerm } from '../../types';
 
 const TERMS = ['Daily', 'Weekly', 'Monthly'] as const;
 const TERM_UNIT: Record<RentalTerm, string> = { Daily: 'day', Weekly: 'week', Monthly: 'month' };
 
-const PERKS = [
-  { label: 'Comprehensive insurance included', Icon: ShieldCheck },
-  { label: 'Unlimited kilometres, no mileage caps', Icon: Navigation },
-  { label: 'Doorstep delivery and pickup', Icon: Truck },
-  { label: 'Sanitized and inspected before handover', Icon: Sparkles },
-  { label: 'Keyless smartphone unlock', Icon: KeyRound },
-  { label: '24/7 roadside assistance', Icon: Headphones },
-];
+/** Only what KeyGo really provides; the km line follows Settings → Booking policies (see kmRule). */
+const perks = () =>
+  [
+    { label: kmRule(), Icon: Navigation },
+    { label: 'Sanitized and inspected before handover', Icon: Sparkles },
+    { label: '24/7 roadside assistance', Icon: Headphones },
+  ].filter((p) => p.label);
 
 export default function VehicleDetailsScreen() {
   const colors = useThemeColors();
@@ -175,7 +172,7 @@ export default function VehicleDetailsScreen() {
       <Section title="Included with every rental">
         <Card>
           <Grid cols={cols(1, 2, 2)} gap={4}>
-            {PERKS.map((p) => (
+            {perks().map((p) => (
               <View key={p.label} style={styles.perkRow}>
                 <View style={styles.perkIcon}>
                   <p.Icon size={15} color={colors.secondaryText} />
@@ -196,8 +193,8 @@ export default function VehicleDetailsScreen() {
               d: `${formatINR(quote.deposit)} held for this category and refunded after the return inspection, less any tolls, fines or damage.`,
               Icon: ShieldCheck,
             },
-            { t: 'Fuel / charge policy', d: 'Configurable — final policy pending business rules.', Icon: Fuel },
-          ].map((row, i) => (
+            { t: 'Fuel policy', d: fuelRule(), Icon: Fuel },
+          ].filter((row) => row.d).map((row, i) => (
             <View key={row.t} style={[styles.knowRow, i > 0 && { borderTopWidth: 1, borderTopColor: colors.line }]}>
               <row.Icon size={18} color={colors.primaryText} />
               <View style={{ flex: 1 }}>
@@ -234,7 +231,7 @@ export default function VehicleDetailsScreen() {
           <Divider />
           <PriceLine label="Total" value={formatINR(quote.total)} strong />
           <PriceLine label="Refundable deposit" value={formatINR(quote.deposit)} muted />
-          <Text style={styles.fine}>Sample pricing — final rates and taxes are confirmed at booking.</Text>
+          <Text style={styles.fine}>Your exact price for your dates is confirmed in the quote.</Text>
         </Card>
 
         <Card tone="soft" style={{ marginTop: 12 }}>

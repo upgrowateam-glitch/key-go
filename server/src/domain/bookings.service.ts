@@ -24,6 +24,7 @@ const SERVER_DETAILS = [
   'pickupInspectionId',
   'returnInspectionId',
   'settlement',
+  'fuelReview',
   'kmDriven',
   'odometerUpdate',
   'gpsStartKm',

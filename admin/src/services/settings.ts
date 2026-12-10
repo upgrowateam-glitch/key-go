@@ -14,6 +14,8 @@ export interface CompanyProfile {
   website: string;
   address: string;
   supportHours: string;
+  /** 24/7 roadside helpline shown to customers on an active trip (empty = the temporary number on the server). */
+  roadsidePhone?: string;
 }
 
 export const companyStore = createStore<CompanyProfile>('settings.company', {

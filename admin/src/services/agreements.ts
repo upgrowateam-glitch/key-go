@@ -89,6 +89,7 @@ const termsDoc = serverDoc<{ version: number; clauses: TermClause[] }>('agreemen
     { id: 'tc-5', category: 'Liability', title: 'Damage assessment', body: 'Damage beyond the pickup inspection record is assessed at return and charged as per the inspection report.', required: true, active: true, updatedOn: '' },
     { id: 'tc-6', category: 'Charges', title: 'Deposit refund', body: 'The security deposit is refunded within 48 hours of return after deducting applicable charges.', required: false, active: true, updatedOn: '' },
     { id: 'tc-7', category: 'Usage', title: 'Lawful driving', body: 'Speed limits and all applicable laws of India must be followed at all times.', required: false, active: true, updatedOn: '' },
+    { id: 'tc-8', category: 'Liability', title: 'Insurance and damage', body: 'The vehicle is insured. The customer is responsible for any damage during the rental, as per this rental agreement.', required: true, active: true, updatedOn: '' },
   ],
 });
 

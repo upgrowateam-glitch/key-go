@@ -19,6 +19,7 @@ import { IdentityService } from '../identity/identity.service';
 import { ExtensionsService } from '../domain/extensions.service';
 import { PaymentsService } from '../domain/payments.service';
 import { TraccarService } from '../gps/traccar.service';
+import { InspectionsService } from '../domain/inspections.service';
 
 class CreateBookingDto {
   /** Optional id chosen by the app, so it can show the booking before the server answers. */
@@ -62,6 +63,7 @@ export class MeController {
     private readonly extensions: ExtensionsService,
     private readonly payments: PaymentsService,
     private readonly traccar: TraccarService,
+    private readonly inspections: InspectionsService,
   ) {}
 
   /** The customer's own documents (status only; staff names left out). */
@@ -119,8 +121,15 @@ export class MeController {
       promoOffers,
       // Rules and lists the app needs to price trips the same way as the server
       pricing: await this.bookings.pricing(),
+      // Settings → Booking policies: km included per day (0 = unlimited), extra km and fuel charges, shown before booking
+      rentalTerms: await this.rentalTerms(),
       standardFines: (penalties as Json[]).filter((p) => p.active !== false).map((p) => ({ id: p.id, label: p.label, amount: p.amount })),
     };
+  }
+
+  private async rentalTerms() {
+    const [policies, rates] = await Promise.all([this.bookings.bookingPolicies(), this.inspections.rates()]);
+    return { kmLimitPerDay: policies.kmLimitPerDay, extraKmCharge: policies.extraKmCharge, fuelPer10Percent: rates.fuelPer10Percent };
   }
 
   @Patch()

@@ -17,6 +17,9 @@ export interface VehicleRates {
 /** GST applied to the rental amount. */
 export const TAX_RATE = 0.18;
 
+/** KeyGo's weekly/monthly discount, set from the server's pricing rules (used only for a car sent without rates). */
+export const FALLBACK_DISCOUNT = { Weekly: 0, Monthly: 0 };
+
 /**
  * The vehicle's price list as worked out by the server (its own prices, or the daily price less KeyGo's
  * weekly/monthly discount). A vehicle without one is priced from its daily rate with the usual discounts.
@@ -25,8 +28,8 @@ export function ratesFor(vehicle: { pricePerDay: number; rates?: VehicleRates })
   return (
     vehicle.rates ?? {
       daily: vehicle.pricePerDay,
-      weekly: Math.round(vehicle.pricePerDay * 7 * 0.9),
-      monthly: Math.round(vehicle.pricePerDay * 30 * 0.75),
+      weekly: Math.round(vehicle.pricePerDay * 7 * (1 - FALLBACK_DISCOUNT.Weekly)),
+      monthly: Math.round(vehicle.pricePerDay * 30 * (1 - FALLBACK_DISCOUNT.Monthly)),
       deposit: 5000,
       driverPerDay: 800,
     }

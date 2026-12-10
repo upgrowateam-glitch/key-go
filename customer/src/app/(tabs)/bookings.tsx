@@ -1,9 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Linking, Platform, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
-  Unlock,
-  Lock,
   PhoneCall,
   CalendarPlus,
   MapPin,
@@ -34,15 +32,14 @@ import {
   Stepper,
   ProgressBar,
   FormSheet,
-  Field,
   ChipGroup,
   SegmentedControl,
-  SimulatedNote,
   EmptyState,
   Divider,
   VehiclePhoto,
 } from '../../components/kit';
 import { useResponsive } from '../../hooks/useResponsive';
+import { phoneDigits, useContact } from '../../hooks/useContact';
 import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState } from '../../lib/lifecycle';
 import { addDays, daysBetween, formatDate, formatINR, formatKm } from '../../lib/format';
 import { amountDue as dueForBooking } from '../../lib/payments';
@@ -55,8 +52,6 @@ const PAY_METHODS = ['UPI', 'Card', 'Net banking', 'Wallet'] as const;
 type PayMethod = (typeof PAY_METHODS)[number];
 const EXTEND_UNITS = ['Hours', 'Days'] as const;
 const EXTEND_MAX = { hours: 23, days: 60 } as const;
-const ROADSIDE_ISSUES = ['Flat tyre', 'Battery / won’t start', 'Accident', 'Locked out', 'Other'] as const;
-type RoadsideIssue = (typeof ROADSIDE_ISSUES)[number];
 
 type Sheet =
   | { kind: 'extend'; booking: Booking }
@@ -68,7 +63,8 @@ type Sheet =
 export default function MyBookingsScreen() {
   const router = useRouter();
   const { isDesktop, cols } = useResponsive();
-  const { bookings, vehicles, customers, payments, currentCustomerId, today } = useApp();
+  const colors = useThemeColors();
+  const { bookings, vehicles, customers, payments, currentCustomerId, today, paymentGateway } = useApp();
 
   const [sheet, setSheet] = useState<Sheet>(null);
 
@@ -106,7 +102,7 @@ export default function MyBookingsScreen() {
           <Card>
             <EmptyState
               title="No active trip"
-              message="When your rental starts, keyless unlock, trip view and extensions appear here."
+              message="When your rental starts, your trip details, roadside help and extensions appear here."
               icon={(c) => <Car size={22} color={c} />}
               action={<Button label="Browse cars" onPress={() => router.push('/(tabs)/explore' as any)} />}
             />
@@ -166,9 +162,11 @@ export default function MyBookingsScreen() {
         </View>
       </View>
 
-      <View style={{ marginTop: 16 }}>
-        <SimulatedNote>Keyless unlock, GPS trip view and roadside requests are preview actions. Pay the deposit and rental at the KeyGo counter until online payment is switched on; receipts appear here.</SimulatedNote>
-      </View>
+      {paymentGateway.mode !== 'razorpay' ? (
+        <View style={{ marginTop: 16 }}>
+          <Text style={{ color: colors.muted, fontSize: 12.5 }}>Pay the deposit and rental at the KeyGo counter until online payment is switched on; receipts appear here.</Text>
+        </View>
+      ) : null}
 
       {sheet?.kind === 'extend' ? (
         <ExtendSheet booking={sheet.booking} onClose={() => setSheet(null)} />
@@ -210,7 +208,6 @@ function ActiveTripCard({
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { isPhone, isDesktop } = useResponsive();
-  const { toggleKeylessUnlock } = useApp();
   const [showSteps, setShowSteps] = useState(false);
 
   const step = currentStepIndex(b);
@@ -218,7 +215,6 @@ function ActiveTripCard({
   const overdue = isOverdue(b, today);
   const progress = b.days > 0 ? Math.min(1, elapsedDays(b, today) / b.days) : 0;
   const timeLeft = overdue ? `Overdue by ${-daysLeft} ${-daysLeft === 1 ? 'day' : 'days'}` : daysLeft === 0 ? 'Due today' : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
-  const unlocked = !!b.keylessUnlocked;
   const stepLabel = RENTAL_STEPS[Math.min(step, RENTAL_STEPS.length - 1)].label;
 
   const info = (
@@ -253,25 +249,6 @@ function ActiveTripCard({
         </Text>
       </View>
 
-      {/* Keyless unlock demo */}
-      <TouchableOpacity
-        activeOpacity={0.85}
-        accessibilityRole="switch"
-        accessibilityState={{ checked: unlocked }}
-        accessibilityLabel={unlocked ? 'Car unlocked. Tap to lock' : 'Car locked. Tap to unlock'}
-        style={[styles.unlockBtn, unlocked && styles.unlockBtnOn]}
-        onPress={() => toggleKeylessUnlock(b.id)}>
-        <View style={[styles.unlockIcon, unlocked && { backgroundColor: colors.primarySoft }]}>
-          {unlocked ? <Unlock size={20} color={colors.primaryText} /> : <Lock size={20} color={colors.onPrimary} />}
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.unlockTitle, unlocked && { color: colors.primaryText }]}>{unlocked ? 'Car unlocked' : 'Car locked'}</Text>
-          <Text style={[styles.unlockSub, unlocked && { color: colors.muted }]}>
-            {unlocked ? 'Digital key active · tap to lock' : 'Tap to unlock with your phone'}
-          </Text>
-        </View>
-        <Badge label="Simulated" tone={unlocked ? 'neutral' : 'highlight'} />
-      </TouchableOpacity>
     </View>
   );
 
@@ -577,39 +554,36 @@ function ExtendSheet({ booking: b, onClose }: { booking: Booking; onClose: () =>
   );
 }
 
-function RoadsideSheet({ booking: b, vehicle, onClose }: { booking: Booking; vehicle?: Vehicle; onClose: () => void }) {
+function RoadsideSheet({ booking: b, onClose }: { booking: Booking; vehicle?: Vehicle; onClose: () => void }) {
   const styles = useThemedStyles(makeStyles);
   const { showToast } = useApp();
-  const [issue, setIssue] = useState<RoadsideIssue>('Flat tyre');
-  const [note, setNote] = useState('');
-  const requestHelp = () => {
-    showToast(`Roadside request for "${issue}" sent · simulated, no dispatch`);
-    onClose();
+  const { contact } = useContact();
+  const number = contact?.roadsidePhone ?? '';
+  const call = () => {
+    if (!number) {
+      showToast('Loading the helpline number… try again in a moment');
+      return;
+    }
+    Linking.openURL(`tel:+${phoneDigits(number)}`).catch(() => showToast(`Call ${number}`));
   };
   return (
     <FormSheet
       visible
       title="Roadside help"
       onClose={onClose}
-      onSubmit={requestHelp}
+      onSubmit={call}
       footer={
         <>
-          <Button
-            label="Call 24/7 helpline"
-            variant="outline"
-            icon={(c) => <PhoneCall size={16} color={c} />}
-            onPress={() => showToast('Calling 24/7 roadside assistance: 1800-KEYGO-HELP (simulated)')}
-          />
-          <Button label="Request assistance" onPress={requestHelp} />
+          <Button label="Close" variant="ghost" onPress={onClose} />
+          <Button label={number ? `Call 24/7 helpline ${number}` : 'Call 24/7 helpline'} icon={(c) => <PhoneCall size={16} color={c} />} onPress={call} />
         </>
       }>
       <Text style={styles.sheetLead}>
         {b.vehicleName} · {b.vehicleNumber}
       </Text>
-      <Text style={styles.fieldLabel}>What happened?</Text>
-      <ChipGroup options={ROADSIDE_ISSUES} value={issue} onChange={setIssue} />
-      <Field label="Details (optional)" value={note} onChangeText={setNote} placeholder="Landmark, what you see, etc." multiline style={{ marginTop: 16 }} />
-      <SimulatedNote>Your shared location and booking details are attached to the request. Simulated in this preview.</SimulatedNote>
+      <Text style={styles.metaText}>
+        Call KeyGo&apos;s 24/7 roadside helpline. Tell them your booking number ({b.id}), where you are and what happened (flat tyre, battery, accident, locked out).
+      </Text>
     </FormSheet>
   );
 }

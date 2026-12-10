@@ -3,14 +3,12 @@ import { Platform, View, Text, ScrollView, TouchableOpacity, TextInput, Image, S
 import { useRouter } from 'expo-router';
 import {
   Search,
-  Zap,
-  ShieldCheck,
   Navigation,
   Headphones,
-  Smartphone,
+  Sparkles,
+  CalendarRange,
   X,
   SearchX,
-  KeyRound,
   LayoutGrid,
   CarFront,
   Car,
@@ -24,7 +22,6 @@ import { FeaturedCarousel } from '../../components/home/FeaturedCarousel';
 import { HomeHero } from '../../components/home/HomeHero';
 import { RentalPlanner } from '../../components/home/RentalPlanner';
 import { HowItWorks } from '../../components/home/HowItWorks';
-import { StatsCard } from '../../components/home/StatsCard';
 import {
   Screen,
   Section,
@@ -34,6 +31,7 @@ import {
   EmptyState,
 } from '../../components/kit';
 import { useResponsive } from '../../hooks/useResponsive';
+import { kmHeadline, kmRule } from '../../lib/pricing';
 import { Vehicle } from '../../types';
 
 // Official manufacturer logos (sourced from Wikimedia), trimmed and scaled onto
@@ -182,9 +180,6 @@ export default function HomeScreen() {
         <HomeHero width={width} gutter={gutter} />
       </View>
       <View style={{ marginTop: 18 }}>
-        <StatsCard />
-      </View>
-      <View style={{ marginTop: 16 }}>
         <FeaturedCarousel width={width - gutter * 2} lowestPrice={lowestPrice} onOpenFleet={() => router.push('/(tabs)/explore' as any)} />
       </View>
       <View style={{ marginTop: 16 }}>
@@ -389,17 +384,17 @@ export default function HomeScreen() {
             <Text style={styles.featBigNum}>0%</Text>
             <Text style={styles.featBigTitle}>Hidden fees. Ever.</Text>
             <Text style={styles.featBigDesc}>
-              The price you see is the price you pay. Insurance and taxes shown upfront at checkout.
+              Rent and GST are shown upfront in your quote. Fuel, extra km and damage charges follow the rules in your rental agreement.
             </Text>
           </Card>
           <View style={!isPhone ? { flex: 1.3 } : undefined}>
             <Grid cols={2} gap={12} style={{ marginBottom: -12 }}>
               {[
-                { t: 'Full insurance', d: 'Zero-liability cover on every trip.', Icon: ShieldCheck },
-                { t: '60-min delivery', d: 'At your doorstep in major cities.', Icon: Zap },
-                { t: 'Unlimited km', d: 'Take the long road. No caps.', Icon: Navigation },
+                { t: kmHeadline(), d: kmRule(), Icon: Navigation },
                 { t: '24/7 roadside help', d: 'Real people on call, day or night.', Icon: Headphones },
-              ].map((f) => (
+                { t: 'Sanitized cars', d: 'Cleaned and inspected before every handover.', Icon: Sparkles },
+                { t: 'Daily to monthly', d: 'Rent for a day, a week or a whole month.', Icon: CalendarRange },
+              ].filter((f) => f.t).map((f) => (
                 <Card key={f.t} style={{ minHeight: 128 }}>
                   <View style={styles.featIcon}>
                     <f.Icon size={20} color={colors.secondaryText} />
@@ -413,17 +408,6 @@ export default function HomeScreen() {
         </View>
       </Section>
 
-      {/* --- KEYLESS CTA --- */}
-      <Card tone="soft" style={[styles.ctaCard, !isPhone && { flexDirection: 'row', alignItems: 'center', gap: 20 }]}>
-        <View style={styles.ctaIcon}>
-          <Smartphone size={28} color={colors.onPrimary} />
-        </View>
-        <View style={[{ flex: isPhone ? undefined : 1 }, isPhone && { alignItems: 'center' }]}>
-          <Text style={[styles.ctaTitle, isPhone && { textAlign: 'center' }]}>Unlock your car with your phone</Text>
-          <Text style={[styles.ctaSub, isPhone && { textAlign: 'center' }]}>Keyless entry, live trip view and instant extensions.</Text>
-        </View>
-        <Button label="Try keyless unlock" onPress={() => router.push('/(tabs)/bookings' as any)} icon={(c) => <KeyRound size={16} color={c} />} style={isPhone ? { alignSelf: 'center' } : undefined} />
-      </Card>
 
     </Screen>
   );

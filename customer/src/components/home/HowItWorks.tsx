@@ -11,14 +11,19 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { useContact } from '../../hooks/useContact';
 import { boxShadow, useThemedStyles, useThemeColors, withAlpha, type ThemeColors } from '../../theme';
 
-const STEPS = [
+/** Online payment is mentioned only when KeyGo has switched Razorpay on (from /public/contact). */
+const stepsFor = (onlinePayments: boolean) => [
   { step: '01', title: 'Choose a car', desc: 'Browse verified cars with real photos and specs.', Icon: Search },
   { step: '02', title: 'Pick your dates', desc: 'Rent for a day, a week or a whole month.', Icon: CalendarRange },
-  { step: '03', title: 'Pay securely', desc: 'UPI, cards or wallets. Deposit returned after the trip.', Icon: CreditCard },
-  { step: '04', title: 'Get the keys', desc: 'Delivered to your door, sanitized and ready to go.', Icon: KeyRound },
+  onlinePayments
+    ? { step: '03', title: 'Pay securely', desc: 'UPI, cards or wallets. Deposit returned after the trip.', Icon: CreditCard }
+    : { step: '03', title: 'Confirm your booking', desc: 'Pay the deposit and rent at the KeyGo counter. Deposit returned after the trip.', Icon: CreditCard },
+  { step: '04', title: 'Get the keys', desc: 'Collect your car from KeyGo, sanitized and ready to go.', Icon: KeyRound },
 ];
+type Step = ReturnType<typeof stepsFor>[number];
 const STAGGER = 140;
 
 /**
@@ -29,6 +34,8 @@ export function HowItWorks() {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const still = useReducedMotion();
+  const { contact } = useContact();
+  const STEPS = stepsFor(!!contact?.onlinePayments);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const turn = useSharedValue(0);
@@ -106,7 +113,7 @@ export function HowItWorks() {
   );
 }
 
-function StepCard({ item, progress, last }: { item: (typeof STEPS)[number]; progress: SharedValue<number>; last: boolean }) {
+function StepCard({ item, progress, last }: { item: Step; progress: SharedValue<number>; last: boolean }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   // swings in: from tipped back and turned a little, low and see-through, to flat and in place

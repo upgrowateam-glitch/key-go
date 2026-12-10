@@ -167,6 +167,8 @@ export interface Booking {
   /** Charges settled at return. */
   damageCharges?: number;
   fuelCharges?: number;
+  /** Fuel shortage found at return: waits for KeyGo's confirmation; only a decided amount is charged. */
+  fuelReview?: { status: 'pending' | 'confirmed' | 'changed' | 'waived'; pickupPercent: number | null; returnPercent: number; shortage: number; amount?: number };
   tollCharges?: number;
   fineCharges?: number;
   completedAt?: string;

@@ -1,5 +1,5 @@
 import { RentalTerm, Vehicle } from '../types';
-import { ratesFor, TAX_RATE } from '../data/pricing';
+import { FALLBACK_DISCOUNT, ratesFor, TAX_RATE } from '../data/pricing';
 
 /**
  * Rules that turn a vehicle's price list into a quote, as set by KeyGo in the admin portal (Settings → Rental
@@ -17,6 +17,53 @@ export function applyPricingRules(rules: { taxRate?: number; termDiscount?: Part
   if (typeof rules.taxRate === 'number') PRICING_RULES.taxRate = rules.taxRate;
   Object.assign(PRICING_RULES.termDiscount, rules.termDiscount ?? {});
   Object.assign(PRICING_RULES.minDays, rules.minDays ?? {});
+  FALLBACK_DISCOUNT.Weekly = PRICING_RULES.termDiscount.Weekly;
+  FALLBACK_DISCOUNT.Monthly = PRICING_RULES.termDiscount.Monthly;
+}
+
+/** A term discount as a whole percentage, e.g. 0.09 → 9. */
+export const discountPercent = (term: RentalTerm) => Math.round((PRICING_RULES.termDiscount[term] ?? 0) * 100);
+
+/**
+ * Settings → Booking policies, as sent by the server: km included per day (0 = unlimited), the charge for each km
+ * over it, and the fuel charge for every 10% of the tank. Nothing is shown until the server has sent them.
+ */
+export const RENTAL_TERMS: { loaded: boolean; kmLimitPerDay: number; extraKmCharge: number; fuelPer10Percent: number } = {
+  loaded: false,
+  kmLimitPerDay: 0,
+  extraKmCharge: 0,
+  fuelPer10Percent: 0,
+};
+
+export function applyRentalTerms(t: { kmLimitPerDay?: number; extraKmCharge?: number; fuelPer10Percent?: number } | undefined) {
+  if (!t) return;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  RENTAL_TERMS.kmLimitPerDay = num(t.kmLimitPerDay) ?? RENTAL_TERMS.kmLimitPerDay;
+  RENTAL_TERMS.extraKmCharge = num(t.extraKmCharge) ?? RENTAL_TERMS.extraKmCharge;
+  RENTAL_TERMS.fuelPer10Percent = num(t.fuelPer10Percent) ?? RENTAL_TERMS.fuelPer10Percent;
+  RENTAL_TERMS.loaded = true;
+}
+
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+
+/** Short km headline: "Unlimited kilometres" or "250 km per day included" (empty until the server's rules arrive). */
+export function kmHeadline(): string {
+  if (!RENTAL_TERMS.loaded) return '';
+  return RENTAL_TERMS.kmLimitPerDay > 0 ? `${RENTAL_TERMS.kmLimitPerDay.toLocaleString('en-IN')} km per day included` : 'Unlimited kilometres';
+}
+
+/** Full km rule with the extra-km charge, e.g. "250 km per day included, then ₹12 per extra km". */
+export function kmRule(): string {
+  if (!RENTAL_TERMS.loaded) return '';
+  if (RENTAL_TERMS.kmLimitPerDay <= 0) return 'Unlimited kilometres, no mileage caps';
+  return RENTAL_TERMS.extraKmCharge > 0 ? `${kmHeadline()}, then ${inr(RENTAL_TERMS.extraKmCharge)} per extra km` : kmHeadline();
+}
+
+/** The fuel rule customers see, from the same setting the return inspection uses. */
+export function fuelRule(): string {
+  if (!RENTAL_TERMS.loaded) return '';
+  const base = 'Return the car with the same fuel level as at pickup (both are photographed).';
+  return RENTAL_TERMS.fuelPer10Percent > 0 ? `${base} If it is lower, ${inr(RENTAL_TERMS.fuelPer10Percent)} for every 10% of the tank short, confirmed by KeyGo.` : base;
 }
 
 export interface Quote {

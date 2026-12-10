@@ -8,6 +8,10 @@ export interface CompanyContact {
   address: string;
   supportHours: string;
   website: string;
+  /** 24/7 roadside helpline (Settings → Company profile, or KeyGo's temporary number). */
+  roadsidePhone?: string;
+  /** True only when Razorpay online payment is switched on. */
+  onlinePayments?: boolean;
 }
 
 let cached: CompanyContact | null = null;

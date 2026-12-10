@@ -217,6 +217,26 @@ export interface Booking {
   completedAt?: string;
   /** Written by the server when the rental is closed: charges, what came from the deposit, refund and balance due. */
   settlement?: Settlement;
+  /** Fuel shortage found at return, waiting for (or decided by) the Owner; only a decided amount is charged. */
+  fuelReview?: FuelReview;
+}
+
+export interface FuelReview {
+  status: 'pending' | 'confirmed' | 'changed' | 'waived';
+  pickupPercent: number | null;
+  returnPercent: number;
+  shortage: number;
+  ratePer10Percent: number;
+  suggested: number;
+  proposed: number;
+  proposedBy: string;
+  proposedAt: string;
+  amount?: number;
+  reason?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  pickupPhoto: boolean;
+  returnPhoto: boolean;
 }
 
 export interface Settlement {

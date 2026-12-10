@@ -138,6 +138,8 @@ interface AppContextType {
   recordInspection: (bookingId: string, type: InspectionRecord['type'], input: InspectionInput) => Promise<InspectionRecord | null>;
   updateTripOdometer: (bookingId: string, odometerKm: number) => Promise<boolean>;
   completeRental: (bookingId: string, settlement: SettlementInput, fineIds?: string[]) => Promise<boolean>;
+  /** Owner (or Fuel charge approval): confirm, change or waive the fuel shortage charge found at return. */
+  reviewFuel: (bookingId: string, input: { decision: 'confirm' | 'change' | 'waive'; amount?: number; reason?: string }) => Promise<boolean>;
   toggleKeylessUnlock: (bookingId: string) => void;
   extendRental: (bookingId: string, extraDays: number) => void;
   showBooking: (b: Partial<Booking> & { id: string }) => void;
@@ -634,6 +636,18 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
    * Closes the rental on the server (it takes the charges from the deposit first and records any balance due), then
    * books the income, the deposit refund and the tolls here.
    */
+  const reviewFuel = async (bookingId: string, input: { decision: 'confirm' | 'change' | 'waive'; amount?: number; reason?: string }): Promise<boolean> => {
+    try {
+      const res = await api<{ booking: Booking }>(`/admin/bookings/${enc(bookingId)}/fuel-review`, { method: 'POST', body: input });
+      takeServerBooking(res.booking);
+      showToast(input.decision === 'waive' ? 'Fuel charge waived' : 'Fuel charge confirmed');
+      return true;
+    } catch (e) {
+      showToast((e as Error).message);
+      return false;
+    }
+  };
+
   const completeRental = async (bookingId: string, s: SettlementInput, fineIds?: string[]): Promise<boolean> => {
     const b = bookingsRef.current.find((x) => x.id === bookingId);
     if (!b) return false;
@@ -959,6 +973,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         recordInspection,
         updateTripOdometer,
         completeRental,
+        reviewFuel,
         toggleKeylessUnlock,
         extendRental,
         showBooking,

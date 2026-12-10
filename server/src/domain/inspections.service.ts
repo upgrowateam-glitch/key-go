@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -43,8 +44,34 @@ export const CAR_ZONES = [
 ];
 const KINDS = ['Scratch', 'Dent', 'Crack', 'Paint chip'];
 const SEVERITIES = ['Minor', 'Moderate', 'Major'];
-export const PHOTO_SLOTS = ['Front', 'Rear', 'Left side', 'Right side', 'Interior', 'Odometer', 'Boot', 'Tyres'];
-export const REQUIRED_PHOTOS = ['Front', 'Rear', 'Left side', 'Right side'];
+export const PHOTO_SLOTS = ['Front', 'Rear', 'Left side', 'Right side', 'Fuel gauge', 'Interior', 'Odometer', 'Boot', 'Tyres'];
+/** The fuel gauge photo is the evidence for the pickup and return fuel levels (fuel shortage charges). */
+export const REQUIRED_PHOTOS = ['Front', 'Rear', 'Left side', 'Right side', 'Fuel gauge'];
+
+/** A fuel shortage charge found at return waits for the Owner (or whoever has "Fuel charge approval") to decide. */
+export type FuelReviewStatus = 'pending' | 'confirmed' | 'changed' | 'waived';
+export interface FuelReview {
+  status: FuelReviewStatus;
+  pickupPercent: number | null;
+  returnPercent: number;
+  /** Percentage points of the tank missing at return (0 when it came back the same or fuller). */
+  shortage: number;
+  /** The Admin setting used: charge for every 10% of the tank. */
+  ratePer10Percent: number;
+  suggested: number;
+  /** What the inspector proposed (the suggestion unless they typed another amount). */
+  proposed: number;
+  proposedBy: string;
+  proposedAt: string;
+  /** Set once decided; the charge on the booking is this amount. */
+  amount?: number;
+  reason?: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  /** False when the pickup inspection has no fuel gauge photo (rentals handed over before photos were required). */
+  pickupPhoto: boolean;
+  returnPhoto: boolean;
+}
 
 type InspectionType = 'Pickup' | 'Return';
 interface Mark {
@@ -192,6 +219,7 @@ export class InspectionsService {
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: row.vehicleId }, select: { odometerKm: true, name: true } });
 
     let extra: Json = {};
+    let fuelReview: FuelReview | undefined;
     if (type === 'Pickup') {
       if (vehicle && odometerKm < vehicle.odometerKm) {
         throw new BadRequestException(`The odometer cannot be lower than the car's last reading (${vehicle.odometerKm.toLocaleString('en-IN')} km). Check the reading, or correct the car's odometer in Fleet.`);
@@ -216,13 +244,30 @@ export class InspectionsService {
       if (typed === null && input.fuelShortfallCharge !== undefined && input.fuelShortfallCharge !== null && input.fuelShortfallCharge !== '') {
         throw new BadRequestException('Enter a valid fuel charge.');
       }
+      const proposed = typed ?? suggestedFuelCharge;
       extra = {
         pickupInspectionId: pickup?.id,
         kmDriven: start !== undefined ? odometerKm - start : undefined,
         fuelDrop,
         suggestedFuelCharge,
-        fuelShortfallCharge: typed ?? suggestedFuelCharge,
+        fuelShortfallCharge: proposed,
       };
+      // A fuel charge is never final at return: it waits for the Owner's confirmation (see reviewFuel)
+      if (proposed > 0) {
+        fuelReview = {
+          status: 'pending',
+          pickupPercent: pickupFuel !== undefined && Number.isFinite(pickupFuel) ? pickupFuel : null,
+          returnPercent: fuelPercent,
+          shortage: fuelDrop,
+          ratePer10Percent: rates.fuelPer10Percent,
+          suggested: suggestedFuelCharge,
+          proposed,
+          proposedBy: inspectorName,
+          proposedAt: new Date().toISOString(),
+          pickupPhoto: !!obj(pickup?.photoFileIds)['Fuel gauge'],
+          returnPhoto: !!photoFileIds['Fuel gauge'],
+        };
+      }
     }
 
     const newCost = marks.filter((m) => !m.existing).reduce((s, m) => s + m.estimatedCost, 0);
@@ -261,8 +306,9 @@ export class InspectionsService {
     } else {
       booking = await this.bookings.setServerDetails(
         bookingId,
-        { returnInspectionId: id, kmDriven: Number(extra.kmDriven ?? 0) },
-        { endOdometerKm: odometerKm, damageChargesPaise: newCost * 100, fuelChargesPaise: Number(extra.fuelShortfallCharge ?? 0) * 100 },
+        { returnInspectionId: id, kmDriven: Number(extra.kmDriven ?? 0), ...(fuelReview ? { fuelReview } : {}) },
+        // The fuel charge stays at 0 until it is confirmed
+        { endOdometerKm: odometerKm, damageChargesPaise: newCost * 100, fuelChargesPaise: 0 },
       );
     }
     await this.prisma.vehicle.update({ where: { id: row.vehicleId }, data: { odometerKm, fuelLevelPercent: fuelPercent } });
@@ -276,7 +322,7 @@ export class InspectionsService {
         message:
           type === 'Pickup'
             ? `Your ${b.vehicleName} is handed over. Pickup report ${id}: ${odometerKm.toLocaleString('en-IN')} km, fuel ${fuelPercent}%${marks.length ? `, ${marks.length} existing mark(s) noted` : ''}. Have a safe trip!`
-            : `Return report ${id}: ${Number(extra.kmDriven ?? 0).toLocaleString('en-IN')} km driven, fuel ${fuelPercent}%. ${newCost || Number(extra.fuelShortfallCharge) ? `Charges: damage ${inr(newCost)}, fuel ${inr(Number(extra.fuelShortfallCharge ?? 0))}.` : 'No new damage.'}`,
+            : `Return report ${id}: ${Number(extra.kmDriven ?? 0).toLocaleString('en-IN')} km driven, fuel ${fuelPercent}%. ${newCost ? `New damage: ${inr(newCost)}.` : 'No new damage.'}${fuelReview ? ` Fuel was ${fuelReview.pickupPercent ?? '?'}% at pickup and ${fuelPercent}% at return; KeyGo will confirm any fuel charge.` : ''}`,
       });
     }
     await this.store.notify({ type: 'booking', title: `${type} inspection saved`, message: `${id} · ${b.customerName} · ${b.vehicleName} · by ${inspectorName}` });
@@ -287,6 +333,64 @@ export class InspectionsService {
         .catch(() => undefined);
     }
     return { inspection: saved, booking, customerId: row.customerId ?? undefined };
+  }
+
+  // ---------------------------------------------------------------- fuel charge approval
+
+  /**
+   * The Owner (or whoever has "Fuel charge approval") decides a fuel shortage charge found at return: confirm the
+   * proposed amount, change it (reason required) or waive it (reason required). Decided once; it cannot be redone.
+   */
+  async reviewFuel(bookingId: string, inputIn: unknown, by: { name: string }) {
+    const input = obj(inputIn);
+    const decision = str(input.decision);
+    if (!['confirm', 'change', 'waive'].includes(decision)) throw new BadRequestException('Choose confirm, change or waive.');
+    const row = await this.bookings.getBooking(bookingId);
+    const b = bookingToApi(row);
+    const review = b.fuelReview && typeof b.fuelReview === 'object' ? (b.fuelReview as unknown as FuelReview) : null;
+    if (!review) throw new BadRequestException('There is no fuel charge to review on this booking.');
+    if (review.status !== 'pending') throw new BadRequestException('This fuel charge has already been decided.');
+    if (row.status !== 'ACTIVE') throw new BadRequestException('This rental is already closed.');
+
+    const reason = str(input.reason).slice(0, 300);
+    let amount = review.proposed;
+    if (decision === 'change') {
+      const typed = money(input.amount, 200_000);
+      if (typed === null) throw new BadRequestException('Enter a valid fuel charge.');
+      amount = typed;
+    } else if (decision === 'waive') {
+      amount = 0;
+    }
+    if (decision !== 'confirm' && reason.length < 3) throw new BadRequestException('Give a reason for changing or waiving the fuel charge.');
+
+    const decided: FuelReview = {
+      ...review,
+      status: decision === 'confirm' ? 'confirmed' : decision === 'change' ? 'changed' : 'waived',
+      amount,
+      ...(reason ? { reason } : {}),
+      decidedBy: by.name,
+      decidedAt: new Date().toISOString(),
+    };
+    // Only one decision: the update applies only while the review is still pending
+    const details = { ...obj(row.details), fuelReview: decided } as unknown as Prisma.InputJsonValue;
+    const done = await this.prisma.booking.updateMany({
+      where: { id: bookingId, status: 'ACTIVE', details: { path: ['fuelReview', 'status'], equals: 'pending' } },
+      data: { details, fuelChargesPaise: amount * 100 },
+    });
+    if (done.count !== 1) throw new BadRequestException('This fuel charge has already been decided.');
+
+    if (row.customerId) {
+      await this.store.notify({
+        type: 'booking',
+        customerId: row.customerId,
+        title: 'Fuel charge',
+        message: amount > 0
+          ? `Booking ${bookingId}: fuel was ${review.pickupPercent ?? '?'}% at pickup and ${review.returnPercent}% at return. Fuel shortage charge: ${inr(amount)}.`
+          : `Booking ${bookingId}: no fuel charge for this rental.`,
+      });
+    }
+    await this.store.notify({ type: 'booking', title: 'Fuel charge decided', message: `${bookingId} · ${decided.status} · ${inr(amount)} · by ${by.name}` });
+    return { booking: bookingToApi(await this.bookings.getBooking(bookingId)) };
   }
 
   // ---------------------------------------------------------------- closing the rental
@@ -303,6 +407,8 @@ export class InspectionsService {
     if (row.status === 'COMPLETED') throw new BadRequestException('This rental is already closed.');
     if (row.status !== 'ACTIVE') throw new BadRequestException('Only a rental in progress can be closed.');
     if (!b.returnInspectionId) throw new BadRequestException('Complete the return inspection before closing this rental.');
+    const review = b.fuelReview && typeof b.fuelReview === 'object' ? (b.fuelReview as unknown as FuelReview) : null;
+    if (review?.status === 'pending') throw new BadRequestException('The fuel charge must be confirmed first (Fuel charge approval).');
 
     const read = (key: string, fallback: number, label: string) => {
       if (input[key] === undefined || input[key] === null || input[key] === '') return fallback;
@@ -310,7 +416,8 @@ export class InspectionsService {
       if (v === null) throw new BadRequestException(`Enter a valid ${label} amount.`);
       return v;
     };
-    const fuel = read('fuelCharges', Number(b.fuelCharges) || 0, 'fuel');
+    // A reviewed fuel charge is final: only the confirmed amount is used, whatever the closing form sends
+    const fuel = review ? Math.round(Number(review.amount) || 0) : read('fuelCharges', Number(b.fuelCharges) || 0, 'fuel');
     const toll = read('tollCharges', Number(b.tollCharges) || 0, 'toll');
     const fine = read('fineCharges', Number(b.fineCharges) || 0, 'fine');
     const damage = read('damageCharges', Number(b.damageCharges) || 0, 'damage');
