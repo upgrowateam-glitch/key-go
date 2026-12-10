@@ -242,6 +242,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quotation can be confirmed.');
     await this.checkBookingPolicies({ customerId: b.customerId, pickupAt: b.pickupAt, purpose: b.purpose, byCustomer: false });
     if (opts.byCustomer) await this.checkCustomerDocuments(b.customerId);
+    else await this.checkVerifiedDocuments(b.customerId);
     const until = obj(b.details).quoteValidUntil;
     if (typeof until === 'string' && new Date(until) < new Date()) {
       const when = new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -311,6 +312,26 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const ok = (kind: string) => docs.some((d) => d.kind === kind && d.status !== 'REJECTED');
     const missing = [p.requireLicence && !ok('dl_front') ? 'driving licence' : '', p.requireAadhaar && !ok('id_front') ? 'ID card (Aadhaar)' : ''].filter(Boolean);
     if (missing.length) throw new BadRequestException(`Upload your ${missing.join(' and ')} before confirming (Profile → Identity Verification).`);
+  }
+
+  /**
+   * Before staff confirm: the documents Settings → Booking policies requires (licence, ID card, face check) must be
+   * verified by KeyGo, not only uploaded. A walk-in without a customer record has no documents, so it waits too.
+   */
+  private async checkVerifiedDocuments(customerId: string | null) {
+    const p = await this.bookingPolicies();
+    if (!p.requireLicence && !p.requireAadhaar && !p.requireFaceCheck) return;
+    const ask = 'Please verify all customer documents before confirming the booking.';
+    if (!customerId) throw new BadRequestException(`${ask} Add this walk-in as a customer and verify their documents first.`);
+    const docs = await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: customerId }, select: { kind: true, status: true } });
+    const verified = (kind: string) => docs.some((d) => d.kind === kind && d.status === 'VERIFIED');
+    const customer = p.requireFaceCheck ? await this.prisma.customer.findUnique({ where: { id: customerId }, select: { faceVerification: true } }) : null;
+    const missing = [
+      p.requireLicence && !verified('dl_front') ? 'driving licence' : '',
+      p.requireAadhaar && !verified('id_front') ? 'ID card' : '',
+      p.requireFaceCheck && customer?.faceVerification !== 'VERIFIED' ? 'face check' : '',
+    ].filter(Boolean);
+    if (missing.length) throw new BadRequestException(`${ask} Still to verify: ${missing.join(', ')}.`);
   }
 
   /** Bookings staff may still cancel or move: quotations and confirmed bookings whose rental has not started. */

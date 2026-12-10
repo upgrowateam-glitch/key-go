@@ -124,6 +124,9 @@ interface AppContextType {
   createQuote: (input: QuoteInput) => Promise<Booking | null>;
   /** Confirms a quotation on the server (date/time clash check, expiry). Null if refused (the reason is shown). */
   confirmBooking: (bookingId: string) => Promise<Booking | null>;
+  /** Set when Confirm was refused because the customer's documents are not verified yet (shown as a pop-up). */
+  confirmBlock: { message: string; customerId?: string } | null;
+  closeConfirmBlock: () => void;
   renewQuote: (bookingId: string) => Promise<Booking | null>;
   sendQuote: (bookingId: string) => Promise<Booking | null>;
   sendReminder: (bookingId: string) => Promise<Booking | null>;
@@ -539,8 +542,22 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     }
   };
 
+  const [confirmBlock, setConfirmBlock] = useState<{ message: string; customerId?: string } | null>(null);
+  const closeConfirmBlock = () => setConfirmBlock(null);
   const confirmBooking = async (bookingId: string) => {
-    const saved = await bookingAction(bookingId, 'confirm', (b) => `Booking ${b.id} confirmed · pickup reminder on ${b.reminderScheduledFor ?? 'its day'}`);
+    let saved: Booking | null = null;
+    try {
+      saved = await api<Booking>(`/admin/bookings/${enc(bookingId)}/confirm`, { method: 'POST' });
+      takeServerBooking(saved);
+      showToast(`Booking ${saved.id} confirmed · pickup reminder on ${saved.reminderScheduledFor ?? 'its day'}`);
+    } catch (e) {
+      const message = (e as Error).message;
+      // Documents not verified yet: a pop-up (with a way to the customer's documents) instead of a passing toast
+      if (message.startsWith('Please verify all customer documents')) {
+        setConfirmBlock({ message, customerId: bookingsRef.current.find((x) => x.id === bookingId)?.customerId });
+      } else showToast(message);
+      return null;
+    }
     if (saved) followBookings(saved.vehicleId);
     return saved;
   };
@@ -966,6 +983,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         sendQuote,
         sendReminder,
         confirmBooking,
+        confirmBlock,
+        closeConfirmBlock,
         cancelBooking,
         rescheduleBooking,
         signAgreement,

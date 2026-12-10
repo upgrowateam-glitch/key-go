@@ -150,6 +150,27 @@ function Sidebar({ session, onNavigate }: { session: StaffSession; onNavigate?: 
   );
 }
 
+/** Pop-up when staff press Confirm before the customer's documents are verified (any Confirm button). */
+function ConfirmBlockedDialog() {
+  const { confirmBlock, closeConfirmBlock } = useApp();
+  const router = useRouter();
+  const customerId = confirmBlock?.customerId;
+  return (
+    <ConfirmDialog
+      visible={confirmBlock !== null}
+      title="Documents not verified"
+      message={confirmBlock?.message}
+      confirmLabel={customerId ? 'Open customer documents' : 'Open customers'}
+      cancelLabel="Close"
+      onCancel={closeConfirmBlock}
+      onConfirm={() => {
+        closeConfirmBlock();
+        router.push((customerId ? `/customers/${encodeURIComponent(customerId)}?tab=documents` : '/customers') as any);
+      }}
+    />
+  );
+}
+
 function NavbarWithAlerts({ session, onMenu }: { session: StaffSession; onMenu?: () => void }) {
   const { notifications, showToast } = useApp();
   const unread = notifications.filter((n) => n.unread && !n.customerId).length;
@@ -284,6 +305,7 @@ function PortalFrame({ session, children }: { session: StaffSession; children: R
   return (
     <View style={styles.frame}>
       <NavbarWithAlerts session={session} onMenu={isDesktop ? undefined : () => setDrawer(true)} />
+      <ConfirmBlockedDialog />
       <View style={{ flex: 1, flexDirection: 'row', minHeight: 0 }}>
         {isDesktop ? <Sidebar session={session} /> : null}
         <View style={[styles.content, isDesktop ? styles.contentDesktop : styles.contentCompact]}>
