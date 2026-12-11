@@ -5,7 +5,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { todayIst } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
-import { BookingsService } from './bookings.service';
+import { BookingsService, DOCS_AWAITING_CUSTOMER } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
 import { FINANCE_BOOK_KEY } from './finance-book';
@@ -183,6 +183,21 @@ export class PaymentsService {
     return { amount: 0, stage: 'balance' };
   }
 
+  /** One staff notification per booking: a customer's booking request waits for their documents to be verified. */
+  private async askStaffToVerify(row: { id: string; customerName: unknown; customerId: string | null }) {
+    const id = `NTF-DOCS-${row.id}`;
+    if (await this.store.get('notifications', id)) return;
+    const time = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    await this.store.put('notifications', id, {
+      type: 'booking',
+      title: 'Booking request: verify documents',
+      message: `${String(row.customerName)} asked to book ${row.id}. Verify their documents (Customers → Documents), then confirm it in Quotations.`,
+      time,
+      unread: true,
+    });
+    this.realtime?.notifyStaff('notifications');
+  }
+
   /** Creates a Razorpay order (or test order when keys are unset) and stores its authoritative INR amount on the server. */
   async createOrder(customerId: string, bookingId: string, methodHint?: string) {
     const row = await this.bookings.getBooking(bookingId);
@@ -191,7 +206,15 @@ export class PaymentsService {
     if (amount <= 0) throw new BadRequestException('Nothing is due on this booking.');
     const live = !!(await this.publicConfig()).keyId;
     // Never take money for a booking that cannot be confirmed (car taken, quote expired, documents, policies)
-    if (row.status === 'QUOTED' || row.status === 'PENDING') await this.bookings.checkConfirmable(bookingId, { byCustomer: true });
+    if (row.status === 'QUOTED' || row.status === 'PENDING') {
+      try {
+        await this.bookings.checkConfirmable(bookingId, { byCustomer: true });
+      } catch (e) {
+        // Waiting for document checks: tell staff once per booking (pressing again does not repeat it)
+        if ((e as Error).message === DOCS_AWAITING_CUSTOMER) await this.askStaffToVerify(row);
+        throw e;
+      }
+    }
     else if (!live) throw new BadRequestException('Online payment is not switched on yet. Please pay at the KeyGo counter.');
 
     const customer = await this.prisma.customer.findUnique({ where: { id: customerId } });

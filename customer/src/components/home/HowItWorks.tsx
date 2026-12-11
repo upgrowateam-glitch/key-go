@@ -84,7 +84,7 @@ export function HowItWorks() {
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.title}>Keys in hand in 4 easy steps</Text>
-          <Text style={styles.sub}>Book in 2 minutes from your phone. We handle the rest.</Text>
+          <Text style={styles.sub}>Book from your phone, collect your car from KeyGo.</Text>
           <View style={styles.dots}>
             {STEPS.map((s, i) => (
               <React.Fragment key={s.step}>

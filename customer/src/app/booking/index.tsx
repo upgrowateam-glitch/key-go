@@ -64,6 +64,9 @@ export default function BookingFlowScreen() {
   const [termOverride, setTermOverride] = useState<RentalTerm | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
   const [done, setDone] = useState(false);
+  /** The request is saved but waits for KeyGo to verify the documents; paidOnline: money really moved (Razorpay). */
+  const [waiting, setWaiting] = useState(false);
+  const [paidOnline, setPaidOnline] = useState(false);
   const [triedNext, setTriedNext] = useState(false);
   // The customer's real documents (Profile → Identity Verification); the server checks the same before confirming
   const docOf = (kind: string) => customer?.identityDocs?.find((x) => x.kind === kind);
@@ -228,9 +231,15 @@ export default function BookingFlowScreen() {
           return;
         }
         showToast(res.mode === 'razorpay' ? 'Payment received · booking confirmed' : 'Booking confirmed · pay the deposit at pickup');
+        setPaidOnline(res.mode === 'razorpay');
         setDone(true);
       } catch (e) {
-        showToast((e as Error).message);
+        const message = (e as Error).message;
+        // Documents not verified yet: the booking stays a request and KeyGo confirms it after checking them
+        if (message.startsWith('Your booking request is saved')) {
+          setWaiting(true);
+          setDone(true);
+        } else showToast(message);
       } finally {
         setPaying(false);
       }
@@ -251,31 +260,39 @@ export default function BookingFlowScreen() {
           <View style={styles.confirmIcon}>
             <CheckCircle2 size={40} color={colors.onPrimary} />
           </View>
-          <Text style={styles.confirmTitle}>Booking confirmed</Text>
-          <Text style={styles.confirmSub}>We&apos;ll deliver {vehicle.name} to {d.pickupLocation}.</Text>
+          <Text style={styles.confirmTitle}>{waiting ? 'Request sent' : 'Booking confirmed'}</Text>
+          <Text style={styles.confirmSub}>
+            {waiting
+              ? 'KeyGo will check your documents and confirm your booking. We will let you know.'
+              : `Collect ${vehicle.name} from KeyGo (${d.pickupLocation}) at pickup time.`}
+          </Text>
 
           <Card style={{ marginTop: 20 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text style={styles.cardTitle}>{resolveBookingId(booking.id)}</Text>
-              <Badge label="Confirmed" tone="success" />
+              {waiting ? <Badge label="Waiting for KeyGo" tone="warning" /> : <Badge label="Confirmed" tone="success" />}
             </View>
             <Text style={styles.muted}>
               {formatDate(d.pickupDate)} {d.pickupTime} → {formatDate(d.returnDate)} {d.returnTime}
             </Text>
             <Divider />
-            <Line label="Paid now (deposit)" value={formatINR(quote.deposit)} />
+            <Line label={paidOnline ? 'Paid now (deposit)' : 'Deposit (pay at the KeyGo counter)'} value={formatINR(quote.deposit)} />
             <Line label="Rental total" value={formatINR(shownTotal)} strong />
-            <View style={styles.reminderChip}>
-              <Bell size={14} color={colors.warmText} />
-              <Text style={styles.reminderText}>Pickup reminder scheduled for {formatDate(addDays(d.pickupDate, -2), false)} (2 days before)</Text>
-            </View>
+            {waiting ? null : (
+              <View style={styles.reminderChip}>
+                <Bell size={14} color={colors.warmText} />
+                <Text style={styles.reminderText}>Pickup reminder scheduled for {formatDate(addDays(d.pickupDate, -2), false)} (2 days before)</Text>
+              </View>
+            )}
           </Card>
 
           <Section title="Next steps">
             <Card>
-              <Text style={styles.muted}>Sign your rental agreement now to speed up the handover.</Text>
+              <Text style={styles.muted}>
+                {waiting ? 'Once KeyGo confirms your booking, you can sign your rental agreement here in the app.' : 'Sign your rental agreement now to speed up the handover.'}
+              </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
-                <Button label="Review & sign agreement" onPress={() => router.replace(`/rental/${encodeURIComponent(resolveBookingId(booking.id))}/agreement` as any)} />
+                {waiting ? null : <Button label="Review & sign agreement" onPress={() => router.replace(`/rental/${encodeURIComponent(resolveBookingId(booking.id))}/agreement` as any)} />}
                 <Button label="Go to My Bookings" variant="outline" onPress={() => router.replace('/(tabs)/bookings' as any)} />
               </View>
             </Card>

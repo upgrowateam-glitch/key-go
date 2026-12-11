@@ -29,7 +29,7 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 export const featuredCardHeight = (width: number) => Math.round(width / 1.5);
 
 /**
- * Featured card: the yellow car on the lit showroom platform, with the starting price and the delivery promise on top.
+ * Featured card: the yellow car on the lit showroom platform, with the starting price and 24/7 roadside help on top.
  * It moves like a turntable: lights run round the platform's rim, and the view sways and zooms slowly as if the camera
  * were circling the car. With reduced motion it stays still.
  */
@@ -89,8 +89,8 @@ export function FeaturedCarousel({ width, lowestPrice, onOpenFleet }: { width: n
         <Text style={styles.tagValue}>{Number.isFinite(lowestPrice) ? `${formatINR(lowestPrice)}/day` : 'See fleet'}</Text>
       </View>
       <View style={[styles.tag, { right: 12 }]}>
-        <Text style={styles.tagLabel}>Free delivery</Text>
-        <Text style={styles.tagValue}>Under 60 min</Text>
+        <Text style={styles.tagLabel}>24/7</Text>
+        <Text style={styles.tagValue}>Roadside help</Text>
       </View>
     </View>
   );

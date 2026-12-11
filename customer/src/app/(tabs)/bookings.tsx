@@ -622,7 +622,7 @@ function PaymentSheet({ booking: b, due, paid, onClose }: { booking: Booking; du
   return (
     <FormSheet
       visible
-      title="Pay online"
+      title={liveRazorpay ? 'Pay online' : 'Payment'}
       onClose={onClose}
       onSubmit={() => void pay()}
       submitDisabled={due <= 0 || busy}
@@ -651,9 +651,14 @@ function PaymentSheet({ booking: b, due, paid, onClose }: { booking: Booking; du
         Booking {b.id} · trip total {formatINR(b.totalAmount)} + refundable deposit {formatINR(b.depositAmount)}
       </Text>
 
-      <Text style={styles.fieldLabel}>Preferred method</Text>
-      <ChipGroup options={PAY_METHODS} value={method} onChange={setMethod} />
-      <Text style={[styles.metaText, { marginTop: 14 }]}>
+      {/* the method choice only matters for online checkout; hidden until Razorpay is live */}
+      {liveRazorpay ? (
+        <>
+          <Text style={styles.fieldLabel}>Preferred method</Text>
+          <ChipGroup options={PAY_METHODS} value={method} onChange={setMethod} />
+        </>
+      ) : null}
+      <Text style={[styles.metaText, { marginTop: liveRazorpay ? 14 : 0 }]}>
         {liveRazorpay
           ? 'Opens Razorpay Checkout (UPI, Cards, NetBanking & Wallets) and saves a verified receipt.'
           : 'Online payment is not switched on yet. Please pay at the KeyGo counter (cash, UPI or card); your receipt appears here.'}

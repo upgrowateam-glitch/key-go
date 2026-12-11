@@ -56,6 +56,9 @@ const shortWhen = (date: unknown, time: unknown) => {
  * Maintenance and Sold are set by staff (Sold only through the sale, and never with open bookings).
  * Overlapping confirmed or active bookings are refused by the database (bookings_no_overlap).
  */
+/** What a customer hears when their booking waits for KeyGo to verify their documents (the app shows a "request sent" screen). */
+export const DOCS_AWAITING_CUSTOMER = 'Your booking request is saved. KeyGo will check your documents and confirm your booking. We will let you know.';
+
 @Injectable()
 export class BookingsService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Vehicles');
@@ -242,7 +245,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quotation can be confirmed.');
     await this.checkBookingPolicies({ customerId: b.customerId, pickupAt: b.pickupAt, purpose: b.purpose, byCustomer: false });
     if (opts.byCustomer) await this.checkCustomerDocuments(b.customerId);
-    else await this.checkVerifiedDocuments(b.customerId);
     const until = obj(b.details).quoteValidUntil;
     if (typeof until === 'string' && new Date(until) < new Date()) {
       const when = new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -252,6 +254,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (opts.byCustomer && (await this.findClashes(b.vehicleId, b.pickupAt, b.returnAt, id)).length) {
       throw new ConflictException('Sorry, this car is already booked for these dates. Choose other dates or another car.');
     }
+    // Last: verified documents (so an expired quote or a taken car is reported first, not "request saved")
+    await this.checkVerifiedDocuments(b.customerId, !!opts.byCustomer);
     return b;
   }
 
@@ -317,8 +321,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Before staff confirm: the documents Settings → Booking policies requires (licence, ID card, face check) must be
    * verified by KeyGo, not only uploaded. A walk-in without a customer record has no documents, so it waits too.
+   * Customers (app) get the same rule: their booking stays a request until KeyGo has checked the documents.
    */
-  private async checkVerifiedDocuments(customerId: string | null) {
+  private async checkVerifiedDocuments(customerId: string | null, byCustomer = false) {
     const p = await this.bookingPolicies();
     if (!p.requireLicence && !p.requireAadhaar && !p.requireFaceCheck) return;
     const ask = 'Please verify all customer documents before confirming the booking.';
@@ -331,7 +336,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       p.requireAadhaar && !verified('id_front') ? 'ID card' : '',
       p.requireFaceCheck && customer?.faceVerification !== 'VERIFIED' ? 'face check' : '',
     ].filter(Boolean);
-    if (missing.length) throw new BadRequestException(`${ask} Still to verify: ${missing.join(', ')}.`);
+    if (!missing.length) return;
+    if (byCustomer) throw new BadRequestException(DOCS_AWAITING_CUSTOMER);
+    throw new BadRequestException(`${ask} Still to verify: ${missing.join(', ')}.`);
   }
 
   /** Bookings staff may still cancel or move: quotations and confirmed bookings whose rental has not started. */

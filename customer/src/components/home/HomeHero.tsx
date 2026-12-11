@@ -29,7 +29,7 @@ export function HomeHero({ width, gutter }: { width: number; gutter: number }) {
         <Greeting text={greeting.text} part={greeting.part} name={name} />
         <View style={styles.badge}>
           <Sparkles size={14} color={colors.primary} />
-          <Text style={styles.badgeText}>Premium rentals, delivered</Text>
+          <Text style={styles.badgeText}>Self-drive car rentals</Text>
         </View>
         <Text style={[styles.title, { fontSize: titleSize, lineHeight: Math.round(titleSize * 1.18) }]} accessibilityRole="header">
           Drive the car{'\n'}you <Text style={styles.accent}>actually</Text> want.
