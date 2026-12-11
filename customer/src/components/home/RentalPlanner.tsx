@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { ArrowRight, CalendarCheck, CalendarRange, ChevronRight, Clock3, MapPin, Search, UserRound } from 'lucide-react-native';
-import { Button, Field, FormSheet } from '../kit';
+import { Button, FormSheet } from '../kit';
+import { BranchList, useAutoPickup } from '../booking/BranchList';
 import { boxShadow, useThemedStyles, useThemeColors, withAlpha, type ThemeColors } from '../../theme';
 import { DateField } from '../ui/DateField';
 import { addDaysYmd, textToYmd, todayYmd } from '../ui/DateCalendar';
@@ -16,7 +17,6 @@ const RENTAL_TYPES = [
 ] as const;
 type RentalType = (typeof RENTAL_TYPES)[number]['key'];
 
-const QUICK_LOCATIONS = ['Bengaluru International Airport (BLR)', 'KeyGo Hub, Indiranagar', 'Koramangala', 'MG Road'];
 const MAP = 'M10 0 C40 30 60 40 70 120 M0 55 H170 M95 0 L120 120 M60 20 C100 30 130 10 170 30 M40 95 C80 80 120 100 170 85 M140 0 L150 120';
 
 /**
@@ -29,17 +29,12 @@ export function RentalPlanner({ onSearch }: { onSearch: () => void }) {
   const { bookingDraft, setBookingDraft } = useApp();
   const [type, setType] = useState<RentalType>('Daily');
   const [locationOpen, setLocationOpen] = useState(false);
-  const [locationDraft, setLocationDraft] = useState('');
   const days = daysBetween(bookingDraft.pickupDate, bookingDraft.returnDate);
 
-  const openLocation = () => {
-    setLocationDraft(bookingDraft.pickupLocation);
-    setLocationOpen(true);
-  };
-  const saveLocation = (value: string) => {
-    setBookingDraft((prev) => ({ ...prev, pickupLocation: value.trim() }));
-    setLocationOpen(false);
-  };
+  const openLocation = () => setLocationOpen(true);
+  const setLocation = useCallback((value: string) => setBookingDraft((prev) => (prev.pickupLocation === value ? prev : { ...prev, pickupLocation: value })), [setBookingDraft]);
+  // where the car is collected: a KeyGo branch, chosen automatically when there is only one
+  useAutoPickup(bookingDraft.pickupLocation, setLocation);
 
   return (
     <View style={styles.card}>
@@ -106,7 +101,7 @@ export function RentalPlanner({ onSearch }: { onSearch: () => void }) {
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.smallCaps}>Pick-up location</Text>
               <Text style={[styles.locationText, !bookingDraft.pickupLocation && { color: colors.muted }]} numberOfLines={1}>
-                {bookingDraft.pickupLocation || 'City, airport or address'}
+                {bookingDraft.pickupLocation || 'Choose a KeyGo branch'}
               </Text>
             </View>
             <ChevronRight size={20} color={colors.muted} />
@@ -151,21 +146,16 @@ export function RentalPlanner({ onSearch }: { onSearch: () => void }) {
         visible={locationOpen}
         title="Pick-up location"
         onClose={() => setLocationOpen(false)}
-        onSubmit={() => saveLocation(locationDraft)}
-        submitDisabled={!locationDraft.trim()}
-        footer={
-          <>
-            <Button label="Cancel" variant="ghost" onPress={() => setLocationOpen(false)} />
-            <Button label="Use this location" disabled={!locationDraft.trim()} onPress={() => saveLocation(locationDraft)} />
-          </>
-        }>
-        <Field label="City, airport or address" value={locationDraft} onChangeText={setLocationDraft} left={<MapPin size={16} color={colors.primaryText} />} />
-        {QUICK_LOCATIONS.map((place) => (
-          <TouchableOpacity key={place} accessibilityRole="button" style={styles.quick} onPress={() => saveLocation(place)}>
-            <MapPin size={15} color={colors.muted} />
-            <Text style={styles.quickText}>{place}</Text>
-          </TouchableOpacity>
-        ))}
+        onSubmit={() => setLocationOpen(false)}
+        footer={<Button label="Done" onPress={() => setLocationOpen(false)} />}>
+        <Text style={[styles.sub, { marginBottom: 12 }]}>Collect your car from a KeyGo branch.</Text>
+        <BranchList
+          value={bookingDraft.pickupLocation}
+          onChange={(v) => {
+            setLocation(v);
+            setLocationOpen(false);
+          }}
+        />
       </FormSheet>
     </View>
   );
@@ -247,6 +237,4 @@ const makeStyles = (colors: ThemeColors) =>
       backgroundColor: colors.highlightSoft,
     },
     lengthText: { color: colors.txt, fontSize: 12.5, fontWeight: '700' },
-    quick: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 11, borderTopWidth: 1, borderTopColor: colors.line },
-    quickText: { color: colors.txt, fontSize: 14 },
   });

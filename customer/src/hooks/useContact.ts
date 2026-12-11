@@ -12,7 +12,26 @@ export interface CompanyContact {
   roadsidePhone?: string;
   /** True only when Razorpay online payment is switched on. */
   onlinePayments?: boolean;
+  /** Where customers collect their car: the active branches from Settings → Branches. */
+  branches?: PickupBranch[];
 }
+
+export interface PickupBranch {
+  id: string;
+  name: string;
+  city: string;
+  address: string;
+  phone: string;
+  /** Google Maps share link set in the admin portal; empty when not set. */
+  mapsUrl: string;
+}
+
+/** What a booking keeps as its pickup location: "Kannur Main, Kannur". */
+export const branchLabel = (b: PickupBranch) => (b.city && !b.name.toLowerCase().includes(b.city.toLowerCase()) ? `${b.name}, ${b.city}` : b.name);
+
+/** The branch in Google Maps: the link set by KeyGo, or a search for its name and address. */
+export const branchMapsUrl = (b: { name: string; address: string; city?: string; mapsUrl?: string }) =>
+  b.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.name, b.address, b.city].filter(Boolean).join(', '))}`;
 
 let cached: CompanyContact | null = null;
 

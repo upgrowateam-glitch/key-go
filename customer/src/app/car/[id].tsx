@@ -212,7 +212,7 @@ export default function VehicleDetailsScreen() {
     <View>
       <Section title="Price by term" style={isDesktop ? { marginTop: 0 } : undefined}>
         <Card>
-          <SegmentedControl options={TERMS} value={term} onChange={setTerm} style={{ alignSelf: 'stretch' }} />
+          <SegmentedControl options={TERMS} value={term} onChange={setTerm} style={{ alignSelf: 'stretch', flexWrap: 'nowrap' }} fill />
           <View style={{ marginTop: 14 }}>
             <Text style={styles.quoteHead}>
               {formatINR(quote.total)}

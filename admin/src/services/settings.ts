@@ -38,6 +38,8 @@ export interface Branch {
   phone: string;
   manager: string;
   active: boolean;
+  /** Google Maps share link for the exact spot (optional; without it the app searches the address). */
+  mapsUrl?: string;
 }
 
 export const branchesStore = createStore<Branch[]>('settings.branches', []);

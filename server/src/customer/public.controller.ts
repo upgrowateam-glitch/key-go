@@ -38,6 +38,15 @@ export class PublicController {
     const c = await this.store.setting<Record<string, unknown>>('settings.company', {});
     const text = (k: string) => (typeof c[k] === 'string' ? (c[k] as string) : '');
     const onlinePayments = (await this.payments.publicConfig()).mode === 'razorpay';
+    // Where customers collect their car: the active branches from Settings → Branches (name, city, address, map link)
+    const saved = await this.store.setting<unknown>('settings.branches', []);
+    const branches = (Array.isArray(saved) ? saved : [])
+      .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object' && (b as Record<string, unknown>).active !== false)
+      .map((b) => {
+        const t = (k: string) => (typeof b[k] === 'string' ? (b[k] as string).trim() : '');
+        return { id: t('id'), name: t('name'), city: t('city'), address: t('address'), phone: t('phone'), mapsUrl: /^https:\/\//i.test(t('mapsUrl')) ? t('mapsUrl') : '' };
+      })
+      .filter((b) => b.name);
     return {
       name: text('name') || 'KeyGo',
       phone: text('phone'),
@@ -47,6 +56,7 @@ export class PublicController {
       website: text('website'),
       roadsidePhone: text('roadsidePhone') || DEFAULT_ROADSIDE_PHONE,
       onlinePayments,
+      branches,
     };
   }
 

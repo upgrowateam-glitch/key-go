@@ -120,12 +120,16 @@ function Branches({ rows, setRows }: { rows: Branch[]; setRows: (rows: Branch[])
   );
 }
 
+/** Google Maps share or place links (maps.app.goo.gl, goo.gl/maps, google.<tld>/maps, maps.google.<tld>). */
+const MAPS_LINK = /^https:\/\/(maps\.app\.goo\.gl\/|goo\.gl\/maps\/|(www\.)?google\.[a-z.]+\/maps|maps\.google\.[a-z.]+\/)/i;
+
 function BranchSheet({ branch, rows, onClose, onSave }: { branch: Branch | null; rows: Branch[]; onClose: () => void; onSave: (b: Branch) => void }) {
   const [name, setName] = useState(branch?.name ?? '');
   const [city, setCity] = useState(branch?.city ?? '');
   const [address, setAddress] = useState(branch?.address ?? '');
   const [phone, setPhone] = useState(branch?.phone ?? '');
   const [manager, setManager] = useState(branch?.manager ?? '');
+  const [mapsUrl, setMapsUrl] = useState(branch?.mapsUrl ?? '');
   const [touched, setTouched] = useState(false);
 
   const nameError = !name.trim() ? 'Branch name is required' : rows.some((b) => b.id !== branch?.id && b.name.toLowerCase() === name.trim().toLowerCase()) ? 'A branch with this name already exists' : undefined;
@@ -133,11 +137,12 @@ function BranchSheet({ branch, rows, onClose, onSave }: { branch: Branch | null;
   const addressError = !address.trim() ? 'Address is required' : undefined;
   const phoneError = phoneProblem(phone, true, true);
   const managerError = !manager.trim() ? 'Manager is required' : undefined;
+  const mapsError = mapsUrl.trim() && !MAPS_LINK.test(mapsUrl.trim()) ? 'Paste a Google Maps link (Share → Copy link), or leave it empty' : undefined;
 
   const submit = () => {
     setTouched(true);
-    if (nameError || cityError || addressError || phoneError || managerError) return;
-    onSave({ id: branch?.id ?? `BR-${Date.now()}`, name: name.trim(), city: city.trim(), address: address.trim(), phone: phone.trim(), manager: manager.trim(), active: branch?.active ?? true });
+    if (nameError || cityError || addressError || phoneError || managerError || mapsError) return;
+    onSave({ id: branch?.id ?? `BR-${Date.now()}`, name: name.trim(), city: city.trim(), address: address.trim(), phone: phone.trim(), manager: manager.trim(), active: branch?.active ?? true, mapsUrl: mapsUrl.trim() || undefined });
   };
 
   return (
@@ -161,6 +166,15 @@ function BranchSheet({ branch, rows, onClose, onSave }: { branch: Branch | null;
         <PhoneField label="Phone" required value={phone} onChangeText={setPhone} error={touched ? phoneError : undefined} />
         <Field label="Manager" required value={manager} onChangeText={setManager} error={touched ? managerError : undefined} />
       </FormRow>
+      <Field
+        label="Google Maps link (optional)"
+        value={mapsUrl}
+        onChangeText={setMapsUrl}
+        keyboardType="url"
+        placeholder="https://maps.app.goo.gl/…"
+        error={touched ? mapsError : undefined}
+        hint="In Google Maps, open the branch → Share → Copy link. Customers see this as 'Open in Google Maps' when choosing where to pick up. Empty: the app searches the address."
+      />
     </FormSheet>
   );
 }

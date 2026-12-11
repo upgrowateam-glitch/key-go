@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, CheckCircle2, Clock, CreditCard, Landmark, MapPin, ShieldCheck, Smartphone, Wallet } from 'lucide-react-native';
+import { Bell, CheckCircle2, Clock, CreditCard, Landmark, ShieldCheck, Smartphone, Wallet } from 'lucide-react-native';
 import { DateField } from '../../components/ui/DateField';
+import { BranchList } from '../../components/booking/BranchList';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../lib/api';
@@ -111,7 +112,7 @@ export default function BookingFlowScreen() {
   const conflicts = days > 0 ? findConflicts(bookings, vehicle.id, d) : [];
 
   const errors = {
-    pickupLocation: d.pickupLocation.trim() ? undefined : 'Enter a pickup location',
+    pickupLocation: d.pickupLocation.trim() ? undefined : 'Choose the KeyGo branch where you collect the car',
     pickupDate: parseISODate(d.pickupDate) ? undefined : 'Use YYYY-MM-DD',
     returnDate: !parseISODate(d.returnDate) ? 'Use YYYY-MM-DD' : days < 1 ? 'Return must be after pickup' : undefined,
     term: days && days < PRICING_RULES.minDays[term] ? `${term} needs at least ${PRICING_RULES.minDays[term]} days` : undefined,
@@ -126,6 +127,16 @@ export default function BookingFlowScreen() {
     setBookingDraft((prev) => ({ ...prev, ...patch }));
     setBooking(null);
   };
+
+  // the pickup branch; when chosen automatically it must not throw away a quote that is already made
+  const setPickupLocation = useCallback(
+    (location: string) => {
+      if (location === d.pickupLocation) return;
+      setBookingDraft((prev) => ({ ...prev, pickupLocation: location }));
+      setBooking(null);
+    },
+    [d.pickupLocation, setBookingDraft],
+  );
 
   const [paying, setPaying] = useState(false);
   // A friend's or partner code for this booking (optional; KeyGo's server checks it)
@@ -367,14 +378,10 @@ export default function BookingFlowScreen() {
                   </Section>
                   <Section title="Pickup & return">
                     <Card>
-                      <Field
-                        label="Pickup location"
-                        value={d.pickupLocation}
-                        onChangeText={(t) => set({ pickupLocation: t })}
-                        required
-                        left={<MapPin size={16} color={colors.primaryText} />}
-                        error={triedNext ? errors.pickupLocation : undefined}
-                      />
+                      <Text style={[styles.muted, { fontWeight: '700', color: colors.txt, marginBottom: 8 }]}>Pickup location *</Text>
+                      <BranchList value={d.pickupLocation} onChange={setPickupLocation} />
+                      {triedNext && errors.pickupLocation ? <Text style={styles.error}>{errors.pickupLocation}</Text> : null}
+                      <View style={{ height: 14 }} />
                       <FormRow>
                         <DateField label="Pickup date" value={d.pickupDate} onChange={(t) => set({ pickupDate: t })} min={todayYmd()} error={triedNext ? errors.pickupDate : undefined} />
                         <Field label="Pickup time" value={d.pickupTime} onChangeText={(t) => set({ pickupTime: t })} placeholder="10:00 AM" left={<Clock size={16} color={colors.primaryText} />} />

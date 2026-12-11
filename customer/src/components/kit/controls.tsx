@@ -383,9 +383,11 @@ interface SegmentedProps<T extends string> {
   onChange: (v: T) => void;
   labels?: Partial<Record<T, string>>;
   style?: StyleProp<ViewStyle>;
+  /** The options share the full width equally (no empty space at the end). */
+  fill?: boolean;
 }
 
-export function SegmentedControl<T extends string>({ options, value, onChange, labels, style }: SegmentedProps<T>) {
+export function SegmentedControl<T extends string>({ options, value, onChange, labels, style, fill }: SegmentedProps<T>) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   return (
@@ -398,7 +400,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
             onPress={() => onChange(o)}
-            style={[styles.segmentItem, active && { backgroundColor: colors.primary }]}>
+            style={[styles.segmentItem, fill && { flex: 1, alignItems: 'center' }, active && { backgroundColor: colors.primary }]}>
             <Text style={[styles.segmentText, active && { color: colors.onPrimary }]}>{labels?.[o] ?? o}</Text>
           </TouchableOpacity>
         );
