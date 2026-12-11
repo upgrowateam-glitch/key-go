@@ -1,0 +1,86 @@
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
+import { customerSiteBase } from '../common/portal-url';
+import { BookingFormsService } from '../domain/booking-forms.service';
+import type { Json } from '../domain/mappers';
+
+/** Booking form links staff send to customers, and the requests that come back (Bookings → Booking Forms). */
+@ApiTags('admin')
+@ApiBearerAuth()
+@Controller('admin/booking-forms')
+export class BookingFormsController {
+  constructor(
+    private readonly forms: BookingFormsService,
+    private readonly config: ConfigService,
+  ) {}
+
+  @Get()
+  @Can('bookings', 'view')
+  @ApiOperation({ summary: 'Booking form links and the requests customers sent, newest first' })
+  list() {
+    return this.forms.list();
+  }
+
+  @Post()
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'A new 7-day booking form link for one customer (name and phone optional)' })
+  create(@Body() body: { name?: string; phone?: string; siteUrl?: string }, @CurrentUser() me: AuthPayload) {
+    const site = customerSiteBase(this.config.get('CORS_ORIGINS'), body?.siteUrl);
+    return this.forms.create(body ?? {}, me.name, site);
+  }
+
+  @Post(':id/cancel')
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'Cancel a link the customer has not used yet' })
+  cancel(@Param('id') id: string, @CurrentUser() me: AuthPayload) {
+    return this.forms.cancel(id, me.name);
+  }
+
+  @Get(':id/cars')
+  @Can('bookings', 'view')
+  @ApiOperation({ summary: 'Cars free on the dates of a request' })
+  cars(@Param('id') id: string) {
+    return this.forms.carsForRequest(id);
+  }
+
+  @Post(':id/accept')
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'Accept a request: add the customer if new and make a quotation for the chosen car' })
+  accept(@Param('id') id: string, @Body() body: { vehicleId?: string }, @CurrentUser() me: AuthPayload) {
+    return this.forms.accept(id, body ?? {}, me.name);
+  }
+
+  @Post(':id/decline')
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'Decline a request, with a reason for the customer' })
+  decline(@Param('id') id: string, @Body() body: { reason?: string }, @CurrentUser() me: AuthPayload) {
+    return this.forms.decline(id, body?.reason, me.name);
+  }
+}
+
+/** The booking form a customer opens from the link. The token in the address is the only permission. */
+@ApiTags('public')
+@Controller('public/booking-forms/:token')
+export class PublicBookingFormsController {
+  constructor(private readonly forms: BookingFormsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'What the form needs: branches, pre-filled name and phone, minimum age' })
+  describe(@Param('token') token: string) {
+    return this.forms.describe(token);
+  }
+
+  @Post('cars')
+  @ApiOperation({ summary: 'Cars free on the chosen dates, with an estimated total' })
+  cars(@Param('token') token: string, @Body() body: Json) {
+    return this.forms.carsForCustomer(token, body ?? {});
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Send the answers (once)' })
+  submit(@Param('token') token: string, @Body() body: Json) {
+    return this.forms.submit(token, body ?? {});
+  }
+}

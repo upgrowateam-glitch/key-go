@@ -29,7 +29,9 @@ function ensure(me: AuthPayload, area: Area, access: Exclude<Access, 'none'>) {
 /** Records with their own routes and audit log (driver pay). */
 const PROTECTED_COLLECTIONS = new Set(['driverPayEntries', 'driverSalaries', 'driverPayslips']);
 /** Written only by the server (Level 11): attendance days and commission payouts. Readable as usual. */
-const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts', 'pointsLedger', 'vouchers', 'followUps', 'campaignRuns', 'messageLog']);
+const SERVER_ONLY_COLLECTIONS = new Set(['staffAttendance', 'commissionPayouts', 'pointsLedger', 'vouchers', 'followUps', 'campaignRuns', 'messageLog', 'bookingForms']);
+/** Served by their own routes only (booking form links carry the link's secret). */
+const OWN_ROUTE_COLLECTIONS = new Set(['bookingForms']);
 
 const maskLicence = (n: string | null) => (n ? `${n.slice(0, 4)} ••••${n.slice(-4)}` : undefined);
 
@@ -110,7 +112,7 @@ export class AdminController {
       bookings,
       customers: customers.map((c) => customerToApi(c, docs.get(c.id))),
       // Driver pay is served by its own routes (with the audit log), not as plain records
-      records: Object.fromEntries(Object.entries(records).filter(([collection]) => see(areaOfCollection(collection)) && !PROTECTED_COLLECTIONS.has(collection))),
+      records: Object.fromEntries(Object.entries(records).filter(([collection]) => see(areaOfCollection(collection)) && !PROTECTED_COLLECTIONS.has(collection) && !OWN_ROUTE_COLLECTIONS.has(collection))),
       settings: filteredSettings,
     };
   }
@@ -230,6 +232,7 @@ export class AdminController {
   @Get('records/:collection')
   @ApiOperation({ summary: 'All records of one collection, newest first' })
   list(@Param('collection') collection: string, @CurrentUser() me: AuthPayload) {
+    if (OWN_ROUTE_COLLECTIONS.has(collection)) throw new ForbiddenException('Open Bookings → Booking Forms.');
     ensure(me, areaOfCollection(checkName('collection', collection)), 'view');
     return this.store.list(collection);
   }

@@ -99,6 +99,8 @@ interface AppContextType {
   setRole: (role: UserRole) => void;
   toast: ToastState;
   showToast: (msg: string) => void;
+  /** Loads bookings, customers and records again from the server (after a change made by a server route). */
+  refreshWorkspace: () => Promise<void>;
   hideToast: () => void;
   today: string;
   /** The signed-in customer in the customer portal (sample user). */
@@ -963,6 +965,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         setRole,
         toast,
         showToast,
+        refreshWorkspace,
         hideToast,
         today: TODAY,
         currentCustomerId: '',

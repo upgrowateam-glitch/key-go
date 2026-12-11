@@ -24,7 +24,7 @@ const t = (...labels: string[]): NavTab[] =>
 export const NAV_SECTIONS: NavSection[] = [
   { id: 'dashboard', title: 'Dashboard', href: '/dashboard', description: 'Fleet, bookings and money at a glance', area: 'dashboard', tabs: [] },
   { id: 'fleet', title: 'Fleet Management', href: '/fleet', description: 'Vehicle records, status, documents and sale', area: 'fleet', needs: 'edit', tabs: [] },
-  { id: 'bookings', title: 'Bookings & Reservations', href: '/bookings', description: 'Reservations, calendar, quotes and confirmations', area: 'bookings', tabs: t('Booking List', 'Calendar', 'Create Booking', 'Quotes') },
+  { id: 'bookings', title: 'Bookings & Reservations', href: '/bookings', description: 'Reservations, calendar, quotes and confirmations', area: 'bookings', tabs: t('Booking List', 'Calendar', 'Create Booking', 'Quotes', 'Booking Forms') },
   { id: 'documents', title: 'Vehicle Documents', href: '/documents', description: 'Insurance, PUC and papers for every vehicle', area: 'fleet', needs: 'edit', tabs: [] },
   { id: 'customers', title: 'Customers', href: '/customers', description: 'Profiles, KYC, licences and documents', area: 'customers', tabs: [] },
   { id: 'agreements', title: 'Rental Agreements', href: '/agreements', description: 'Contracts, signatures, deposits, discounts and fines', area: 'agreements', tabs: t('Agreement List', 'Agreement Details', 'Terms & Conditions', 'Deposits & Discounts', 'Fines & Penalties') },

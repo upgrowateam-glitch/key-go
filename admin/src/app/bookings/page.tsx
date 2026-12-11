@@ -8,6 +8,7 @@ import { BookingListTab } from '../../features/bookings/BookingListTab';
 import { CalendarTab } from '../../features/bookings/CalendarTab';
 import { CreateBookingTab } from '../../features/bookings/CreateBookingTab';
 import { QuotesTab } from '../../features/bookings/QuotesTab';
+import { BookingFormsTab } from '../../features/bookings/BookingFormsTab';
 
 function CreateBookingAction() {
   const router = useRouter();
@@ -19,7 +20,7 @@ export default function BookingsPage() {
     <SectionPage
       section="bookings"
       actions={<CreateBookingAction />}
-      tabs={{ 'booking-list': BookingListTab, calendar: CalendarTab, 'create-booking': CreateBookingTab, quotes: QuotesTab }}
+      tabs={{ 'booking-list': BookingListTab, calendar: CalendarTab, 'create-booking': CreateBookingTab, quotes: QuotesTab, 'booking-forms': BookingFormsTab }}
     />
   );
 }

@@ -3,7 +3,7 @@ import { Modal, Pressable, Text, View, type StyleProp, type ViewStyle } from 're
 import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 import { Calendar } from 'lucide-react-native';
 import { useThemeColors, withAlpha } from '../../theme';
-import { DateCalendar, MONTHS, textToYmd, type Ymd } from './DateCalendar';
+import { DateCalendar, MONTHS, textToYmd, todayYmd, type Ymd } from './DateCalendar';
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -23,6 +23,7 @@ export function DateField({
   required,
   style,
   tile,
+  birthday,
 }: {
   label: string;
   value: string;
@@ -35,6 +36,8 @@ export function DateField({
   error?: string;
   required?: boolean;
   style?: StyleProp<ViewStyle>;
+  /** A date of birth: the calendar starts at the years list, around an adult's birth year, with no years after max. */
+  birthday?: boolean;
   /** Compact tile (small label, big day and month, weekday) used inside the home trip planner. */
   tile?: boolean;
 }) {
@@ -140,7 +143,8 @@ export function DateField({
               min={min}
               max={max}
               rangeFrom={rangeFrom}
-              startOn={rangeFrom ?? min}
+              startOn={birthday && max ? { y: Math.min(todayYmd().y - 25, max.y), m: 0, d: 1 } : (rangeFrom ?? min)}
+              {...(birthday ? { hideLaterYears: !!max, startTab: 'year' as const, emptyText: 'Pick your birth year, then the day.' } : {})}
               onConfirm={(text) => {
                 onChange(text);
                 setOpen(false);
