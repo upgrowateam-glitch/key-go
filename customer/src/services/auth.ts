@@ -74,9 +74,10 @@ interface SessionResponse {
 }
 
 export async function signIn(email: string, password: string) {
+  // Start clean: a previous customer's sign-in on this device is dropped before signing in
+  update({ token: null, customerId: null });
   const res = await api<SessionResponse>('/auth/customer/login', { method: 'POST', body: { email: email.trim().toLowerCase(), password }, auth: false });
-  // No automatic sign-in: the customer is sent to Sign in and types their password (the token is not kept)
-  update({ onboarded: true });
+  update({ token: res.token, customerId: res.customer.id, onboarded: true });
   return res.customer;
 }
 
@@ -97,6 +98,8 @@ export async function register(input: RegistrationInput) {
     body: { ...input, email: input.email.trim().toLowerCase(), phone: input.phone.trim() },
     auth: false,
   });
-  update({ token: res.token, customerId: res.customer.id, onboarded: true });
+  // No automatic sign-in: the customer is sent to Sign in and types their password. Any earlier sign-in on this
+  // device is dropped too, so the new account never opens on someone else's session.
+  update({ token: null, customerId: null, onboarded: true });
   return res.customer;
 }
