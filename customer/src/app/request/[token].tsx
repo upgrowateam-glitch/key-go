@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
@@ -67,37 +67,55 @@ export default function BookingRequestPage() {
 }
 
 /**
- * On phones the keyboard covers the bottom of the page. The page is sized to the part of the screen that is still
- * visible, so the answer bar always sits right on top of the keyboard.
+ * Keeps the page still on phones. The page itself never scrolls (only the chat does), so iPhone Safari cannot bounce
+ * or shift it. When the keyboard is open, the page is fitted to the part of the screen still visible, so the answer
+ * bar sits right on top of the keyboard. The page element is moved directly (no re-render), so it never lags behind.
  */
-function useVisibleArea(): ViewStyle | null {
-  const [box, setBox] = useState<{ top: number; height: number } | null>(null);
+function useStillPage(ref: React.RefObject<View | null>) {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const el = ref.current as unknown as HTMLElement | null;
+    if (!el?.style) return;
+    const style = document.createElement('style');
+    style.textContent =
+      'html,body{height:100%;overflow:hidden;overscroll-behavior:none}body{position:fixed;inset:0;width:100%}' +
+      // a scrolled-to-the-end chat must not pass the swipe on to the page
+      '#root *{overscroll-behavior:contain}';
+    document.head.appendChild(style);
     const vv = window.visualViewport;
-    const update = () => setBox({ top: vv ? vv.offsetTop : 0, height: vv ? vv.height : window.innerHeight });
-    update();
-    vv?.addEventListener('resize', update);
-    vv?.addEventListener('scroll', update);
-    window.addEventListener('resize', update);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      vv?.removeEventListener('resize', update);
-      vv?.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
-      document.body.style.overflow = overflow;
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      const full = document.documentElement.clientHeight;
+      // the keyboard is open (and the page is not zoomed): fit to the visible part
+      const keyboard = !!vv && vv.scale < 1.05 && full - vv.height > 100;
+      el.style.height = keyboard ? `${vv!.height}px` : '';
+      el.style.bottom = keyboard ? 'auto' : '0px';
+      el.style.transform = keyboard && vv!.offsetTop ? `translateY(${vv!.offsetTop}px)` : '';
     };
-  }, []);
-  // react-native-web understands position "fixed"
-  return box ? { position: 'fixed' as ViewStyle['position'], left: 0, right: 0, top: box.top, height: box.height } : null;
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(fit);
+    };
+    fit();
+    vv?.addEventListener('resize', soon);
+    vv?.addEventListener('scroll', soon);
+    window.addEventListener('resize', soon);
+    return () => {
+      cancelAnimationFrame(frame);
+      vv?.removeEventListener('resize', soon);
+      vv?.removeEventListener('scroll', soon);
+      window.removeEventListener('resize', soon);
+      style.remove();
+    };
+  }, [ref]);
 }
 
 function FormPage({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
-  const area = useVisibleArea();
+  const page = useRef<View>(null);
+  useStillPage(page);
   const { token } = useLocalSearchParams<{ token: string }>();
   const [info, setInfo] = useState<FormInfo | null>(null);
   const [error, setError] = useState('');
@@ -108,7 +126,7 @@ function FormPage({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
   }, [token]);
 
   return (
-    <View style={[styles.page, area ?? { flex: 1 }]}>
+    <View ref={page} style={[styles.page, Platform.OS === 'web' ? styles.pinned : { flex: 1 }]}>
       <Head>
         <title>Book your car · KeyGo</title>
         {/* the WhatsApp link preview is written into this page when it is built: scripts/add-link-preview.mjs */}
@@ -162,6 +180,8 @@ function FormPage({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     page: { backgroundColor: colors.bg },
+    // react-native-web understands position "fixed"
+    pinned: { position: 'fixed' as ViewStyle['position'], top: 0, left: 0, right: 0, bottom: 0 },
     frame: { flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center' },
     headerBar: { backgroundColor: colors.card, paddingBottom: 10, paddingHorizontal: 14 },
     header: { flexDirection: 'row', alignItems: 'center', gap: 11, width: '100%', maxWidth: 592, alignSelf: 'center' },
