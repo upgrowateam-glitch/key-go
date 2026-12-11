@@ -10,6 +10,7 @@ import { amountDue } from '../../../lib/payments';
 import { formatDate, formatINR, formatKm } from '../../../lib/format';
 import { api } from '../../../lib/api';
 import type { RentalTracking } from '../../../types';
+import { tripSummary } from '../../../components/booking/TripChat';
 
 function Line({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   const colors = useThemeColors();
@@ -117,6 +118,7 @@ export default function BookingDetailScreen() {
           </View>
           <Line label="Pickup" value={`${formatDate(booking.pickupDate)} · ${booking.pickupTime}`} />
           <Line label="Return" value={`${formatDate(booking.returnDate)} · ${booking.returnTime}`} />
+          {booking.tripReason ? <Line label="Your trip" value={tripSummary(booking.tripReason, booking.tripDays)} /> : null}
           <Line label="Vehicle number" value={booking.vehicleNumber} />
           {trip?.startedAt ? <Line label="Picked up" value={trip.startedAt} /> : null}
           {trip?.returnedAt ? <Line label="Returned" value={`${trip.returnedAt} · ${trip.usedLabel} used`} /> : null}

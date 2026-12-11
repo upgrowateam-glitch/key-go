@@ -62,3 +62,9 @@ export function initials(name: string) {
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
 }
+
+/** The customer's trip answers from the app: "Trip to Hyderabad with family · 2 days". */
+export function tripLabel(b: { tripReason?: string; tripDays?: number }) {
+  if (!b.tripReason) return '';
+  return b.tripDays ? `${b.tripReason} · ${b.tripDays} day${b.tripDays === 1 ? '' : 's'}` : b.tripReason;
+}

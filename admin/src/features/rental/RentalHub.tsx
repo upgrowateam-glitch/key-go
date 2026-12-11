@@ -29,7 +29,7 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { findConflicts } from '../../lib/availability';
 import { downloadBookingPdf } from '../../lib/documentsPdf';
-import { formatDate, formatINR, formatKm } from '../../lib/format';
+import { formatDate, formatINR, formatKm, tripLabel } from '../../lib/format';
 import { RENTAL_STEPS, currentStepIndex, elapsedDays, isOverdue, reminderState, rentalDurationLabel, returnStatusLabel } from '../../lib/lifecycle';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { LiveMap } from '../../components/portal/LiveMap';
@@ -633,6 +633,7 @@ export default function RentalHubScreen() {
               <Line label="Pickup location" value={booking.pickupLocation} />
               <Line label="Term · days" value={`${booking.term} · ${booking.days}${booking.extraHours ? ` days + ${booking.extraHours} h` : ''}`} />
               <Line label="Purpose" value={booking.purpose} />
+              {booking.tripReason ? <Line label="Trip (from customer)" value={tripLabel(booking)} /> : null}
               <Line label="Classification" value={booking.classification} />
               <Line label="Payment" value={booking.paymentStatus} />
               <Divider />

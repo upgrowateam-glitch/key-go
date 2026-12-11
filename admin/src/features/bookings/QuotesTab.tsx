@@ -7,7 +7,7 @@ import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { findConflicts } from '../../lib/availability';
 import { downloadBookingPdf } from '../../lib/documentsPdf';
-import { formatDate, formatINR, formatINRCompact } from '../../lib/format';
+import { formatDate, formatINR, formatINRCompact, tripLabel } from '../../lib/format';
 import { useThemedStyles } from '../../theme';
 import type { Booking } from '../../types';
 import { FilterGroup, ListToolbar } from '../agreements/listTools';
@@ -40,7 +40,7 @@ export function QuotesTab() {
   const quotes = useMemo(() => bookings.filter((b) => b.status === 'Quoted' || b.status === 'Pending'), [bookings]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return quotes.filter((b) => !q || [b.id, b.customerName, b.customerPhone, b.vehicleName, b.vehicleNumber].some((s) => (s ?? '').toLowerCase().includes(q))).sort(SORTERS[sort]);
+    return quotes.filter((b) => !q || [b.id, b.customerName, b.customerPhone, b.vehicleName, b.vehicleNumber, b.tripReason].some((s) => (s ?? '').toLowerCase().includes(q))).sort(SORTERS[sort]);
   }, [quotes, query, sort]);
   const paged = usePaged(filtered);
 
@@ -63,6 +63,7 @@ export function QuotesTab() {
         <View>
           <Text style={styles.cellStrong} numberOfLines={1}>{b.customerName}</Text>
           <Text style={styles.cellSub} numberOfLines={1}>{b.customerPhone}</Text>
+          {b.tripReason ? <Text style={styles.cellSub} numberOfLines={2}>Trip: {tripLabel(b)}</Text> : null}
         </View>
       ),
     },

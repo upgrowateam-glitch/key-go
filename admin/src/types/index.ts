@@ -165,6 +165,9 @@ export interface Booking {
   days: number;
   term: RentalTerm;
   purpose: RentalPurpose;
+  /** The customer's answers in the app's booking chat: where they are going (and why), and for how many days. */
+  tripReason?: string;
+  tripDays?: number;
   classification: BookingClassification;
   baseRatePerDay: number;
   /** Rental amount after term discount and manual discount, before tax. */

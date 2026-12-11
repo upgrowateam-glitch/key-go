@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { CurrentUser, CustomerOnly, type AuthPayload } from '../auth/auth.decorators';
 import { dateTime, daysBetween, isIsoDate, todayIst } from '../common/dates';
 
@@ -38,6 +38,10 @@ class CreateBookingDto {
   @IsOptional() @IsString() @MaxLength(40) offerCode?: string;
   /** Use loyalty points on this booking (up to the limit in Settings). */
   @IsOptional() @IsBoolean() usePoints?: boolean;
+  /** The customer's answer to "Where are you going, and what's the trip for?" (asked in the app; staff see it). */
+  @IsOptional() @IsString() @MinLength(2, { message: 'Tell us where you are going.' }) @MaxLength(200, { message: 'Keep the trip details under 200 characters.' }) tripReason?: string;
+  /** The customer's answer to "How many days will you be away?" */
+  @IsOptional() @IsInt({ message: 'Enter the number of days.' }) @Min(1, { message: 'Enter at least 1 day.' }) @Max(90, { message: 'Enter 90 days or fewer.' }) tripDays?: number;
 }
 
 class ExtendDto {
@@ -207,6 +211,8 @@ export class MeController {
       referralCode: body.referralCode,
       offerCode: body.offerCode,
       usePoints: body.usePoints,
+      tripReason: body.tripReason?.trim() || undefined,
+      tripDays: body.tripDays,
       baseRatePerDay: q.ratePerDay,
       subtotal: q.subtotal,
       discount: q.manualDiscount + q.termDiscount,

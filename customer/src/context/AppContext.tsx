@@ -35,6 +35,9 @@ export interface BookingDraft {
   vehicleType: string;
   term: RentalTerm;
   purpose: RentalPurpose;
+  /** Answers to the trip chat on the booking screen (both required before the quote). */
+  tripReason: string;
+  tripDays: number;
   days: number;
 }
 
@@ -56,6 +59,8 @@ export interface QuoteInput {
   offerCode?: string;
   /** Use loyalty points on this booking (the server works out how many). */
   usePoints?: boolean;
+  tripReason?: string;
+  tripDays?: number;
 }
 
 export interface SignAgreementInput {
@@ -140,6 +145,8 @@ const defaultDraft: BookingDraft = {
   vehicleType: 'All',
   term: 'Daily',
   purpose: 'Personal',
+  tripReason: '',
+  tripDays: 0,
   days: 3,
 };
 
@@ -252,6 +259,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       days,
       term: input.term,
       purpose: input.purpose,
+      tripReason: input.tripReason || undefined,
+      tripDays: input.tripDays || undefined,
       classification: input.classification,
       baseRatePerDay: q.ratePerDay,
       subtotal: q.subtotal,
@@ -282,6 +291,8 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
           referralCode: input.referralCode || undefined,
           offerCode: input.offerCode || undefined,
           usePoints: input.usePoints || undefined,
+          tripReason: input.tripReason || undefined,
+          tripDays: input.tripDays || undefined,
         },
       })
     )

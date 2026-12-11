@@ -9,6 +9,7 @@ import { branchLabel, branchMapsUrl, useContact } from '../../hooks/useContact';
  * with "Open in Google Maps" for directions. With a single branch it is chosen straight away; with none, the KeyGo
  * office address is used. `value` is the text a booking keeps as its pickup location.
  */
+
 /** Chooses the pickup for the customer when there is only one place to collect from (one branch, or the office). */
 export function useAutoPickup(value: string, onChange: (location: string) => void) {
   const { contact, loading } = useContact();

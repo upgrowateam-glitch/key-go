@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, CheckCircle2, Clock, CreditCard, Landmark, ShieldCheck, Smartphone, Wallet } from 'lucide-react-native';
 import { DateField } from '../../components/ui/DateField';
 import { BranchList } from '../../components/booking/BranchList';
+import { TripChat, tripSummary } from '../../components/booking/TripChat';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../lib/api';
@@ -117,6 +118,7 @@ export default function BookingFlowScreen() {
     returnDate: !parseISODate(d.returnDate) ? 'Use YYYY-MM-DD' : days < 1 ? 'Return must be after pickup' : undefined,
     term: days && days < PRICING_RULES.minDays[term] ? `${term} needs at least ${PRICING_RULES.minDays[term]} days` : undefined,
     vehicle: vehicle.status !== 'Available' ? 'Vehicle unavailable' : conflicts.length ? 'Already booked for these dates' : undefined,
+    trip: !d.tripReason?.trim() ? 'Please answer: where are you going?' : !d.tripDays ? 'Please answer: how many days will you be away?' : undefined,
   };
   const tripValid = !Object.values(errors).some(Boolean);
   const usable = (st: VerificationStatus) => st !== 'Not uploaded' && st !== 'Rejected';
@@ -222,6 +224,8 @@ export default function BookingFlowScreen() {
         // A code the server refused is not sent (the customer sees why above)
         offerCode: code && !priced?.error ? code : undefined,
         usePoints: usePoints || undefined,
+        tripReason: (d.tripReason ?? '').trim(),
+        tripDays: d.tripDays,
       }, () => {
         // The server refused the quote (car taken, too little notice, age…): back to the quote step
         setBooking(null);
@@ -454,6 +458,15 @@ export default function BookingFlowScreen() {
                       ) : null}
                     </Card>
                   </Section>
+                  <Section title="Your trip" subtitle="Two quick questions. KeyGo sees your answers with the booking.">
+                    <TripChat
+                      reason={d.tripReason ?? ''}
+                      days={d.tripDays ?? 0}
+                      bookedDays={days}
+                      onChange={(a) => set(a)}
+                      error={triedNext ? errors.trip : undefined}
+                    />
+                  </Section>
                   <Section title="Purpose of rental">
                     <ChipGroup options={PURPOSES} value={d.purpose} onChange={(p) => set({ purpose: p })} />
                   </Section>
@@ -467,6 +480,7 @@ export default function BookingFlowScreen() {
                     <Line label="Pickup" value={`${formatDate(d.pickupDate)} · ${d.pickupTime}`} />
                     <Line label="Return" value={`${formatDate(d.returnDate)} · ${d.returnTime}`} />
                     <Line label="Plan · purpose" value={`${term} · ${d.purpose}`} />
+                    {d.tripReason ? <Line label="Your trip" value={tripSummary(d.tripReason, d.tripDays)} /> : null}
                     <Divider />
                     <Line label={`Base (${formatINR(quote.ratePerDay)} × ${quote.days} days)`} value={formatINR(quote.base)} />
                     <Line label={`${term} plan discount`} value={quote.termDiscount ? `− ${formatINR(quote.termDiscount)}` : '—'} />
