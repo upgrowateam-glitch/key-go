@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ChevronDown, Search, X } from 'lucide-react-native';
+import { SvgXml } from 'react-native-svg';
+import * as FLAGS from 'country-flag-icons/string/3x2';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { COUNTRIES, joinPhone, splitPhone, type Country } from '../../lib/phone';
 import { Field } from './controls';
@@ -28,7 +30,19 @@ export function usePhoneValue(value: string, onChangeText: (v: string) => void) 
   };
 }
 
-/** "+91 ▾" inside a phone field; opens the searchable list of every country. */
+/** A country's flag (country-flag-icons, MIT), 3:2; nothing when the set has no flag for it. */
+export function CountryFlag({ iso, height = 14 }: { iso: string; height?: number }) {
+  const xml = (FLAGS as Record<string, string>)[iso];
+  if (!xml) return null;
+  const width = Math.round(height * 1.5);
+  return (
+    <View style={{ width, height, borderRadius: 2, overflow: 'hidden' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <SvgXml xml={xml} width={width} height={height} />
+    </View>
+  );
+}
+
+/** "🇮🇳 +91 ▾" inside a phone field; opens the searchable list of every country. */
 export function CountryCodeButton({ country, onChange, color, disabled }: { country: Country; onChange: (c: Country) => void; color?: string; disabled?: boolean }) {
   const colors = useThemeColors();
   const [open, setOpen] = useState(false);
@@ -41,7 +55,8 @@ export function CountryCodeButton({ country, onChange, color, disabled }: { coun
         disabled={disabled}
         onPress={() => setOpen(true)}
         hitSlop={6}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 2, paddingRight: 8, marginRight: 2, borderRightWidth: 1, borderRightColor: colors.line }}>
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 8, marginRight: 2, borderRightWidth: 1, borderRightColor: colors.line }}>
+        <CountryFlag iso={country.iso} />
         <Text style={{ color: tint, fontSize: 14, fontWeight: '700' }}>+{country.dial}</Text>
         {disabled ? null : <ChevronDown size={14} color={tint} />}
       </Pressable>
@@ -96,6 +111,9 @@ function CountryPicker({ current, onPick, onClose }: { current: Country; onPick:
               const on = item.iso === current.iso;
               return (
                 <Pressable key={item.iso} accessibilityRole="button" accessibilityLabel={`${item.name} +${item.dial}`} onPress={() => onPick(item)} style={[styles.row, on && { backgroundColor: colors.line }]}>
+                  <View style={{ marginRight: 10 }}>
+                    <CountryFlag iso={item.iso} height={16} />
+                  </View>
                   <Text style={[styles.name, on && { fontWeight: '800' }]} numberOfLines={1}>
                     {item.name}
                   </Text>
