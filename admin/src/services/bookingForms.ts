@@ -18,6 +18,8 @@ export interface FormAnswers {
   returnDate: string;
   returnTime: string;
   branch: string;
+  /** Shared by the customer with "Share my location" on the form. */
+  pickupLocation?: { lat: number; lng: number; accuracy?: number };
   vehicleId?: string;
   vehicleName?: string;
   withDriver: boolean;

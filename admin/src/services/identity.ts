@@ -89,6 +89,8 @@ export interface IdentityLinkInfo {
   firstName: string;
   via: 'staff-phone' | 'customer-link' | 'booking-form';
   expiresAt: string;
+  /** A line to show on the page (e.g. go back to the booking form). */
+  hint?: string;
   slots: { kind: string; label: string; photoOnly: boolean; camera: 'user' | 'environment'; status: string; rejectReason?: string }[];
 }
 

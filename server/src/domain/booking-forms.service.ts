@@ -42,6 +42,8 @@ export interface FormAnswers {
   returnDate: string;
   returnTime: string;
   branch: string;
+  /** Where the customer wants the car, shared from their phone on the map (when they chose "Share my location"). */
+  pickupLocation?: { lat: number; lng: number; accuracy?: number };
   /** The car the customer chose; empty when they asked KeyGo to suggest one. */
   vehicleId?: string;
   vehicleName?: string;
@@ -270,7 +272,7 @@ export class BookingFormsService {
       tripDays: days,
       withDriver: a.withDriver || undefined,
       formRequestId: f.id,
-      customerNotes: a.notes || undefined,
+      customerNotes: [a.notes, a.pickupLocation ? `Pickup location: https://www.google.com/maps?q=${a.pickupLocation.lat},${a.pickupLocation.lng}` : ''].filter(Boolean).join('\n') || undefined,
       baseRatePerDay: q.ratePerDay,
       subtotal: q.subtotal,
       discount: q.manualDiscount + q.termDiscount,
@@ -333,9 +335,37 @@ export class BookingFormsService {
     return cars.map((c) => ({ ...c, estimate: withDriver ? c.estimate + c.driverPerDay * when.days : c.estimate }));
   }
 
-  async submit(token: string, body: Json) {
-    const f = await this.openForm(token);
+  /**
+   * "Upload documents" in the chat: saves the answers, adds the customer (or matches them by phone) and opens KeyGo's
+   * upload page for them. The request goes to staff when the customer then taps Send request.
+   */
+  async documentsLink(token: string, body: Json, corsOrigins: string | undefined) {
+    const f = await this.openForm(token, ['Open', 'Documents']);
+    this.brake(f.id as string);
     const a = await this.checkAnswers(body);
+    const customer = await this.findOrAddCustomer(a, typeof f.customerId === 'string' ? f.customerId : undefined);
+    const saved = await this.store.patch(FORMS, f.id as string, {
+      status: 'Documents',
+      answeredAt: new Date().toISOString(),
+      answers: a as unknown as Json,
+      customerId: customer.id,
+      customerAdded: f.customerAdded ?? customer.added,
+    });
+    return { ...(await this.makeUploadLink(saved!, corsOrigins, true)), documents: await this.docSlots(saved!) };
+  }
+
+  /** The documents checklist in the chat (refreshed when the customer comes back from the upload page). */
+  async documentStatus(token: string) {
+    const f = await this.openForm(token, ['Open', 'Documents']);
+    return { documents: f.status === 'Documents' ? await this.docSlots(f) : [] };
+  }
+
+  async submit(token: string, body: Json) {
+    const f = await this.openForm(token, ['Open', 'Documents']);
+    const a = await this.checkAnswers(body);
+    if (f.status !== 'Documents' || typeof f.customerId !== 'string') throw new BadRequestException('Tap Upload documents and add your documents first.');
+    const missing = (await this.docSlots({ ...f, answers: a as unknown as Json })).filter((d) => d.required && !d.added);
+    if (missing.length) throw new BadRequestException(`Please upload: ${missing.map((d) => d.label).join(', ')}.`);
     if (a.vehicleId) {
       const free = await this.freeCars(a.pickupDate, a.pickupTime, a.returnDate, a.returnTime);
       const car = free.find((c) => c.id === a.vehicleId);
@@ -349,7 +379,7 @@ export class BookingFormsService {
     if (aadhaar) a.aadhaarLast4 = aadhaar.slice(-4);
 
     // the customer is added now, and the photos are stored with them (encrypted, as from the app)
-    const customer = await this.findOrAddCustomer(a, undefined, aadhaar || undefined);
+    const customer = await this.findOrAddCustomer(a, f.customerId, aadhaar || undefined);
     const actor = { name: `${a.name} (booking form)` };
     const kept: string[] = [];
     for (const [kind, fileId] of Object.entries(pending)) {
@@ -370,13 +400,13 @@ export class BookingFormsService {
       submittedAt: now,
       answers: a as unknown as Json,
       customerId: customer.id,
-      customerAdded: customer.added,
+      customerAdded: f.customerAdded ?? customer.added,
       pendingDocs: {},
     });
     await this.store.notify({
       type: 'booking',
       title: 'New booking form request',
-      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}. They were asked to upload their documents. Open Bookings → Booking Forms to accept or decline.`,
+      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}, and uploaded their documents. Open Bookings → Booking Forms to accept or decline.`,
     });
     return { status: saved?.status, ref: f.id };
   }
@@ -386,11 +416,16 @@ export class BookingFormsService {
    * and selfie. Opening it again gives a fresh page while the form link is valid and the request was not declined.
    */
   async uploadLink(token: string, corsOrigins: string | undefined) {
-    const f = await this.openForm(token, ['Open', 'Submitted', 'Accepted']);
-    if (f.status === 'Open') throw new BadRequestException('Send your booking request first, then upload your documents.');
+    const f = await this.openForm(token, ['Open', 'Documents', 'Submitted', 'Accepted']);
+    if (f.status === 'Open') throw new BadRequestException('Answer the questions first, then upload your documents.');
     if (typeof f.customerId !== 'string') throw new GoneException('This request has no customer yet. KeyGo will contact you on WhatsApp.');
+    return this.makeUploadLink(f, corsOrigins, false);
+  }
+
+  private async makeUploadLink(f: Json, corsOrigins: string | undefined, beforeSending: boolean) {
     const first = text((f.answers as Json | undefined)?.name, 80) || 'Customer';
-    const link = await this.links.create('customer', f.customerId, 'booking-form', { name: `${first} (booking form)` });
+    const hint = beforeSending ? 'When you are done, go back to your booking form and tap Send request.' : undefined;
+    const link = await this.links.create('customer', String(f.customerId), 'booking-form', { name: `${first} (booking form)` }, hint);
     return { url: `${portalBase(corsOrigins, typeof f.portal === 'string' ? f.portal : undefined)}/verify?token=${encodeURIComponent(link.token)}`, expiresAt: link.expiresAt };
   }
 
@@ -527,7 +562,7 @@ export class BookingFormsService {
     const ageError = adultProblem(dob);
     if (ageError) throw new BadRequestException(ageError);
     const when = this.checkDates(body.pickupDate, body.pickupTime, body.returnDate, body.returnTime);
-    const branch = text(body.branch, 160);
+    const branch = text(body.branch, 300);
     if (!branch) throw new BadRequestException('Choose the pickup branch.');
     const purpose = text(body.purpose, 80);
     if (!purpose) throw new BadRequestException('Tell us the purpose of the rental.');
@@ -551,15 +586,16 @@ export class BookingFormsService {
     const presentAddress = text(body.presentAddress, 300) || 'Same as address';
     const pinCode = text(body.pinCode, 12).toUpperCase();
     if (category === 'Regional' ? !/^\d{6}$/.test(pinCode) : !/^[A-Z0-9 -]{3,10}$/.test(pinCode)) throw new BadRequestException(category === 'Regional' ? 'Enter the 6-digit PIN code.' : 'Enter your postal code.');
-    let dlNumber = '';
-    let dlExpiry = '';
-    if (hasLicence === 'Yes') {
-      dlNumber = text(body.dlNumber, 30).toUpperCase();
-      if (!/^[A-Z0-9][A-Z0-9 /-]{4,29}$/.test(dlNumber)) throw new BadRequestException('Enter your driving licence number.');
-      dlExpiry = text(body.dlExpiry, 10);
-      if (!isIsoDate(dlExpiry)) throw new BadRequestException('Enter the licence expiry date.');
-      if (dlExpiry < when.returnDate && body.withDriver !== true) throw new BadRequestException('Your licence expires before the return date. Renew it, or choose a KeyGo driver.');
-    }
+    // the licence number and expiry are read by staff from the uploaded licence (older versions of the form sent them)
+    const dlNumber = hasLicence === 'Yes' ? text(body.dlNumber, 30).toUpperCase() : '';
+    const dlExpiry = hasLicence === 'Yes' && isIsoDate(text(body.dlExpiry, 10)) ? text(body.dlExpiry, 10) : '';
+    const loc = body.pickupLocation as Json | undefined;
+    const lat = Number(loc?.lat);
+    const lng = Number(loc?.lng);
+    const pickupLocation =
+      loc && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+        ? { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, ...(Number.isFinite(Number(loc.accuracy)) ? { accuracy: Math.round(Number(loc.accuracy)) } : {}) }
+        : undefined;
     const careOfName = text(body.careOfName, 80);
     const careOfRelation = text(body.careOfRelation, 40);
     const careRaw = text(body.careOfPhone, 24);
@@ -577,6 +613,7 @@ export class BookingFormsService {
       returnDate: when.returnDate,
       returnTime: when.returnTime,
       branch,
+      pickupLocation,
       vehicleId: text(body.vehicleId, 40) || undefined,
       withDriver: body.withDriver === true,
       purpose,

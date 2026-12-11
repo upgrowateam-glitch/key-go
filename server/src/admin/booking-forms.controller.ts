@@ -103,6 +103,18 @@ export class PublicBookingFormsController {
     return this.forms.submit(token, body ?? {});
   }
 
+  @Post('documents-link')
+  @ApiOperation({ summary: 'Save the answers, add the customer and open a 30-minute KeyGo page for uploading their documents' })
+  documentsLink(@Param('token') token: string, @Body() body: Json) {
+    return this.forms.documentsLink(token, body ?? {}, this.config.get('CORS_ORIGINS'));
+  }
+
+  @Get('documents')
+  @ApiOperation({ summary: 'Which documents the customer has uploaded (the checklist in the chat)' })
+  documents(@Param('token') token: string) {
+    return this.forms.documentStatus(token);
+  }
+
   @Post('upload-link')
   @ApiOperation({ summary: 'After sending: a 30-minute KeyGo page for uploading the ID, licence and selfie' })
   uploadLink(@Param('token') token: string) {

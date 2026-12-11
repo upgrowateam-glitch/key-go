@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { Ban, CalendarCheck, Car, CheckCircle2, Copy, Download, FileText, Link2, MessageCircle, Plus, QrCode, RefreshCw, Share2, X } from 'lucide-react-native';
+import { Ban, CalendarCheck, Car, CheckCircle2, Copy, Download, FileText, Link2, MapPin, MessageCircle, Plus, QrCode, RefreshCw, Share2, X } from 'lucide-react-native';
 import QRCode from 'qrcode';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -229,7 +229,7 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
         ...opt('Present address', a.presentAddress && (a.presentAddress === 'Same as address' ? 'Same as address' : a.presentAddress)),
         ['Pickup', `${formatDate(a.pickupDate)}, ${a.pickupTime}`],
         ['Return', `${formatDate(a.returnDate)}, ${a.returnTime}`],
-        ['Branch', a.branch],
+        ['Pickup place', a.pickupLocation ? `Customer's location on the map${a.pickupLocation.accuracy ? ` (about ${a.pickupLocation.accuracy} m)` : ''}` : a.branch],
         ['Car', a.vehicleName || 'Any car (KeyGo to choose)'],
         ['Driver', a.withDriver ? 'With a KeyGo driver' : 'Self-drive'],
         ['Purpose', a.purpose],
@@ -281,10 +281,13 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
           <Text style={[styles.docsText, { color: docs.color }]}>{docs.text}</Text>
         </View>
       ) : null}
-      {f.status === 'Documents' ? <Text style={styles.note}>The customer sent their answers and is adding their live photo and documents. You can already accept or decline.</Text> : null}
+      {f.status === 'Documents' ? <Text style={styles.note}>The customer answered the questions and is uploading their documents, but has not tapped Send request yet. You can already accept or decline.</Text> : null}
       {f.status === 'Declined' ? <Text style={styles.note}>Declined{f.decidedBy ? ` by ${f.decidedBy}` : ''}: {f.declineReason}</Text> : null}
 
       <View style={styles.actions}>
+        {a?.pickupLocation ? (
+          <Button label="Open in Google Maps" variant="outline" icon={(c) => <MapPin size={15} color={c} />} onPress={() => Linking.openURL(`https://www.google.com/maps?q=${a.pickupLocation!.lat},${a.pickupLocation!.lng}`)} />
+        ) : null}
         {f.status === 'Open' ? (
           <>
             <Button label="Send link" icon={(c) => <Link2 size={15} color={c} />} onPress={onShare} />

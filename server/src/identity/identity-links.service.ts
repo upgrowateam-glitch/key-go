@@ -18,6 +18,8 @@ interface Link {
   kinds: string[];
   expiresAt: number;
   uploads: number;
+  /** A line shown on the page (e.g. to go back to the booking form). */
+  hint?: string;
 }
 
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
@@ -41,14 +43,14 @@ export class IdentityLinksService {
     for (const [k, l] of this.links) if (l.expiresAt <= now) this.links.delete(k);
   }
 
-  async create(ownerType: OwnerType, ownerId: string, via: Link['via'], actor: Actor) {
+  async create(ownerType: OwnerType, ownerId: string, via: Link['via'], actor: Actor, hint?: string) {
     await this.identity.ownerName(ownerType, ownerId);
     this.sweep();
     for (const [k, l] of this.links) if (l.ownerType === ownerType && l.ownerId === ownerId && l.via === via) this.links.delete(k);
     const token = randomBytes(32).toString('base64url');
     const kinds = via === 'staff-phone' ? OWNER_KINDS[ownerType] : CUSTOMER_LINK_KINDS;
     const expiresAt = Date.now() + LINK_MINUTES * 60_000;
-    this.links.set(hash(token), { ownerType, ownerId, via, actor, kinds, expiresAt, uploads: 0 });
+    this.links.set(hash(token), { ownerType, ownerId, via, actor, kinds, expiresAt, uploads: 0, ...(hint ? { hint } : {}) });
     return { token, expiresAt: new Date(expiresAt).toISOString() };
   }
 
@@ -72,6 +74,7 @@ export class IdentityLinksService {
       ownerType: l.ownerType,
       firstName: name.split(' ')[0],
       via: l.via,
+      hint: l.hint,
       expiresAt: new Date(l.expiresAt).toISOString(),
       slots: l.kinds.map((kind) => {
         const d = docs.find((x) => x.kind === kind);

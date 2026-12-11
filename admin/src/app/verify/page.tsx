@@ -114,6 +114,12 @@ function VerifyPage() {
         <ShieldCheck size={18} color={colors.success} />
         <Text style={{ color: colors.txt, fontSize: 12.5, flex: 1 }}>Documents are encrypted. Only KeyGo managers can open them, and every opening is recorded.</Text>
       </View>
+      {info.hint ? (
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: colors.highlightSoft, borderColor: colors.highlight, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
+          <CheckCircle2 size={18} color={colors.txt} />
+          <Text style={{ color: colors.txt, fontSize: 13.5, fontWeight: '700', flex: 1 }}>{info.hint}</Text>
+        </View>
+      ) : null}
       {note ? (
         <View style={{ backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
           <Text style={{ color: colors.txt, fontSize: 14 }}>{note}</Text>

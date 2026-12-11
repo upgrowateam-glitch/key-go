@@ -10,9 +10,9 @@ import { addDaysYmd, textToYmd, todayYmd, ymdToText } from '../ui/DateCalendar';
 import { DateField } from '../ui/DateField';
 import { CountryCodeButton, usePhoneValue } from '../kit';
 import { AnswerBox, Bot, ChatBackdrop, Chips, InDock, Me, Typing } from './chatParts';
-import { DocumentsStep, type DocSlot } from './DocumentsStep';
+import { DocsCard, docsReady, FinishDocs, openUploadPage, useDocSlots, type DocSlot } from './DocsChecklist';
 import { RequestSent } from './RequestSent';
-import { aadhaarValid } from '../../lib/aadhaar';
+import { LocationAsk } from './LocationAsk';
 import { FLEET_PHOTOS } from '../../data/fleetPhotos';
 
 /** The uploaded photo, else the stock picture of the model (as the app shows it). */
@@ -66,6 +66,8 @@ interface Answers {
   returnDate?: string;
   returnTime?: string;
   branch?: string;
+  /** Shared from the phone with "Share my location" (the branch then reads "My location"). */
+  pickupLocation?: { lat: number; lng: number; accuracy?: number };
   withDriver?: boolean;
   /** id '' = any car, KeyGo to suggest */
   car?: { id: string; name: string; estimate?: number };
@@ -83,15 +85,11 @@ interface Answers {
   address?: string;
   presentAddress?: string;
   pinCode?: string;
-  dlNumber?: string;
-  dlExpiry?: string;
   /** '' = skipped (then no relation or phone is asked) */
   careOfName?: string;
   careOfRelation?: string;
   /** '' = skipped */
   careOfPhone?: string;
-  /** '' = skipped */
-  aadhaarNo?: string;
 }
 
 const STEPS = [
@@ -99,7 +97,6 @@ const STEPS = [
   'phone',
   'altPhone',
   'email',
-  'aadhaarNo',
   'dob',
   'fatherName',
   'bloodGroup',
@@ -117,8 +114,6 @@ const STEPS = [
   'purpose',
   'trip',
   'licence',
-  'dlNumber',
-  'dlExpiry',
   'careOfName',
   'careOfRelation',
   'careOfPhone',
@@ -131,7 +126,6 @@ const SAME_ADDRESS = 'Same as address';
 
 /** Questions that are only asked after some answers (licence details, care-of relation and phone). */
 const applies = (a: Answers, s: Step) => {
-  if (s === 'dlNumber' || s === 'dlExpiry') return a.licence === 'Yes';
   if (s === 'careOfRelation' || s === 'careOfPhone') return !!a.careOfName;
   return true;
 };
@@ -181,9 +175,16 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const input = useRef<TextInput>(null);
   const phoneValue = usePhoneValue(phone, setPhone);
 
+  // opened again after tapping Upload documents (answers saved): only the documents and Send request are left
   const [docs] = useState<DocSlot[] | null>(info.status === 'Documents' ? (info.documents ?? []) : null);
+  const [docsBusy, setDocsBusy] = useState(false);
+  const [docsProblem, setDocsProblem] = useState('');
+  const [docsUrl, setDocsUrl] = useState('');
   const steps = STEPS.filter((s) => applies(a, s));
   const current: Step | 'review' = editing ?? steps.find((s) => !answered(a, s)) ?? 'review';
+  // the documents checklist at the end (refreshed when the customer comes back from the upload page)
+  const docSlots = useDocSlots(token, null, current === 'review');
+  const canSend = docsReady(docSlots.slots);
   const typing = shown !== current;
   const first = (a.name ?? '').split(/\s+/)[0];
   const days = dayCount(a);
@@ -226,10 +227,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       const datesChanged = ['pickupDate', 'pickupTime', 'returnDate', 'returnTime', 'withDriver'].some((k) => k in patch && (patch as Record<string, unknown>)[k] !== (prev as Record<string, unknown>)[k]);
       if (datesChanged && !('car' in patch)) delete next.car;
       // answers that no longer apply are dropped
-      if (next.licence !== 'Yes') {
-        delete next.dlNumber;
-        delete next.dlExpiry;
-      }
       if (!next.careOfName) {
         delete next.careOfRelation;
         delete next.careOfPhone;
@@ -284,11 +281,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         if (a.category === 'Abroad' ? !/^[A-Z0-9 -]{3,10}$/.test(pin) : !/^\d{6}$/.test(pin)) return setProblem(a.category === 'Abroad' ? 'Type your postal code.' : 'Type the 6-digit PIN code.');
         return answer({ pinCode: pin });
       }
-      case 'dlNumber': {
-        const dl = v.toUpperCase();
-        if (!/^[A-Z0-9][A-Z0-9 /-]{4,29}$/.test(dl)) return setProblem('Type the licence number as printed on your licence.');
-        return answer({ dlNumber: dl });
-      }
       case 'careOfName':
         if (v.length < 2) return setProblem('Type their name, or tap Skip.');
         return answer({ careOfName: v.slice(0, 80) });
@@ -296,12 +288,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return answer({ careOfRelation: v.slice(0, 40) });
       case 'branch':
         if (v.length < 3) return setProblem('Type the place where you want to collect the car.');
-        return answer({ branch: v.slice(0, 160) });
-      case 'aadhaarNo': {
-        const digits = v.replace(/\D/g, '');
-        if (!aadhaarValid(digits)) return setProblem('That is not a valid 12-digit Aadhaar number. Check it, or tap Skip.');
-        return answer({ aadhaarNo: `${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8)}` });
-      }
+        return answer({ branch: v.slice(0, 300), pickupLocation: undefined });
     }
   };
 
@@ -311,44 +298,58 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
     answer({ phone: storedPhone(phone) ?? phone });
   };
 
+  const formBody = () => ({
+    name: a.name,
+    phone: a.phone,
+    email: a.email || undefined,
+    dob: a.dob,
+    pickupDate: a.pickupDate,
+    pickupTime: a.pickupTime,
+    returnDate: a.returnDate,
+    returnTime: a.returnTime,
+    branch: a.branch,
+    vehicleId: a.car?.id || undefined,
+    withDriver: !!a.withDriver,
+    purpose: a.purpose,
+    tripReason: a.trip,
+    hasLicence: a.licence,
+    notes: a.notes || undefined,
+    altPhone: a.altPhone || undefined,
+    fatherName: a.fatherName || undefined,
+    bloodGroup: a.bloodGroup,
+    category: a.category,
+    address: a.address,
+    presentAddress: a.presentAddress,
+    pinCode: a.pinCode,
+    careOfName: a.careOfName || undefined,
+    careOfRelation: a.careOfRelation,
+    careOfPhone: a.careOfPhone || undefined,
+    pickupLocation: a.pickupLocation,
+  });
+
+  // "Upload documents": saves the answers, then KeyGo's upload page opens in a new tab
+  const uploadDocs = async () => {
+    setDocsBusy(true);
+    setDocsProblem('');
+    try {
+      const r = await openUploadPage(async () => {
+        const res = await api<{ url: string; documents: DocSlot[] }>(`/public/booking-forms/${encodeURIComponent(token)}/documents-link`, { method: 'POST', auth: false, body: formBody() });
+        docSlots.setSlots(res.documents);
+        return res;
+      });
+      setDocsUrl(r.opened ? '' : r.url);
+    } catch (e) {
+      setDocsProblem((e as Error).message);
+    } finally {
+      setDocsBusy(false);
+    }
+  };
+
   const submit = async () => {
     setSending(true);
     setSendError('');
     try {
-      await api(`/public/booking-forms/${encodeURIComponent(token)}`, {
-        method: 'POST',
-        auth: false,
-        body: {
-          name: a.name,
-          phone: a.phone,
-          email: a.email || undefined,
-          dob: a.dob,
-          pickupDate: a.pickupDate,
-          pickupTime: a.pickupTime,
-          returnDate: a.returnDate,
-          returnTime: a.returnTime,
-          branch: a.branch,
-          vehicleId: a.car?.id || undefined,
-          withDriver: !!a.withDriver,
-          purpose: a.purpose,
-          tripReason: a.trip,
-          hasLicence: a.licence,
-          notes: a.notes || undefined,
-          altPhone: a.altPhone || undefined,
-          fatherName: a.fatherName || undefined,
-          bloodGroup: a.bloodGroup,
-          category: a.category,
-          address: a.address,
-          presentAddress: a.presentAddress,
-          pinCode: a.pinCode,
-          dlNumber: a.dlNumber,
-          dlExpiry: a.dlExpiry,
-          careOfName: a.careOfName || undefined,
-          careOfRelation: a.careOfRelation,
-          careOfPhone: a.careOfPhone || undefined,
-          aadhaarNo: a.aadhaarNo || undefined,
-        },
-      });
+      await api(`/public/booking-forms/${encodeURIComponent(token)}`, { method: 'POST', auth: false, body: formBody() });
       setSent(true);
     } catch (e) {
       setSendError((e as Error).message);
@@ -382,9 +383,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'returnTime':
         return 'And the return time?';
       case 'branch':
-        return 'Where will you collect the car? Tap a KeyGo branch, or type another place.';
-      case 'aadhaarNo':
-        return 'Your Aadhaar number? It is kept encrypted. (tap Skip if you do not have one)';
+        return 'Where will you collect the car? Tap a KeyGo branch, share your location on the map, or type a place (a Google Maps link works too).';
       case 'driver':
         return 'Will you drive yourself, or do you want a KeyGo driver?';
       case 'car':
@@ -411,10 +410,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return 'Where are you staying now?';
       case 'pinCode':
         return a.category === 'Abroad' ? 'The postal code of your address?' : 'The PIN code of your address?';
-      case 'dlNumber':
-        return 'Your driving licence number?';
-      case 'dlExpiry':
-        return 'When does your licence expire? (the "Valid till" date)';
       case 'careOfName':
         return 'Someone we can contact in an emergency (care of)? Type their name, or tap Skip.';
       case 'careOfRelation':
@@ -442,7 +437,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'returnTime':
         return a.returnTime!;
       case 'branch':
-        return a.branch!;
+        return a.pickupLocation ? '📍 My location (on the map)' : a.branch!;
       case 'driver':
         return a.withDriver ? 'With a driver' : 'Self-drive';
       case 'car':
@@ -469,18 +464,12 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return a.presentAddress === SAME_ADDRESS ? 'Same as above' : a.presentAddress!;
       case 'pinCode':
         return a.pinCode!;
-      case 'dlNumber':
-        return a.dlNumber!;
-      case 'dlExpiry':
-        return formatDate(a.dlExpiry!);
       case 'careOfName':
         return a.careOfName || 'Skip';
       case 'careOfRelation':
         return a.careOfRelation!;
       case 'careOfPhone':
         return a.careOfPhone ? showPhone(a.careOfPhone) : 'Skip';
-      case 'aadhaarNo':
-        return a.aadhaarNo ? `XXXX XXXX ${a.aadhaarNo.slice(-4)}` : 'Skip';
     }
   };
 
@@ -574,15 +563,9 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'branch':
         return (
           <>
-            <Chips options={branchOptions} onPick={(v) => answer({ branch: v })} />
-            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Or type a place, e.g. Kannur railway station" label="Pickup place" />
-          </>
-        );
-      case 'aadhaarNo':
-        return (
-          <>
-            <Chips options={[{ label: 'Skip', value: '' }]} onPick={(v) => answer({ aadhaarNo: v })} />
-            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="12-digit Aadhaar number" label="Aadhaar number" keyboardType="number-pad" />
+            <LocationAsk branches={branchOptions} onBranch={(v) => answer({ branch: v, pickupLocation: undefined })} onLocation={(l) => answer({ branch: 'My location (shared on the map)', pickupLocation: l })}>
+              <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Or type a place, or paste a Google Maps link" label="Pickup place" />
+            </LocationAsk>
           </>
         );
       case 'driver':
@@ -654,20 +637,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
             keyboardType={a.category === 'Abroad' ? 'default' : 'number-pad'}
           />
         );
-      case 'dlNumber':
-        return (
-          <>
-            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="e.g. KL13 20190012345" label="Licence number" autoCapitalize="characters" />
-          </>
-        );
-      case 'dlExpiry':
-        return (
-          <>
-          <View>
-            <DateField label="Licence valid till" value={a.dlExpiry ?? ''} onChange={(v) => answer({ dlExpiry: v })} min={todayYmd()} placeholder="Choose the expiry date" />
-          </View>
-          </>
-        );
       case 'careOfName':
         return (
           <>
@@ -692,18 +661,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const inChat = current === 'car';
   const showUntil = STEPS.indexOf(current as Step);
 
-  if (docs && !sent) {
-    return (
-      <View style={{ flex: 1 }}>
-        <View style={styles.progressTrack} accessibilityLabel="Last step: documents">
-          <View style={[styles.progressFill, { width: '92%' }]} />
-        </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.chat} keyboardShouldPersistTaps="handled">
-          <DocumentsStep token={token} name={a.name ?? info.name ?? ''} slots={docs} onDone={() => setSent(true)} />
-        </ScrollView>
-      </View>
-    );
-  }
+  if (docs && !sent) return <FinishDocs token={token} name={info.name ?? ''} initial={docs} onSent={() => setSent(true)} />;
 
   if (sent) {
     return (
@@ -759,13 +717,13 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
               <Typing />
             ) : (
               <>
-                <Bot>Here is your request. Tap any answer above to change it, then send it to KeyGo.</Bot>
+                <Bot>Here is your request. Tap any answer above to change it.</Bot>
                 <View style={[styles.summary, styles.indent]}>
                   <Line label="Name" value={a.name!} />
                   <Line label="WhatsApp" value={showPhone(a.phone!)} />
                   <Line label="Address" value={`${a.address}, ${a.pinCode} · ${a.category}`} />
-                  {a.licence === 'Yes' ? <Line label="Licence" value={`${a.dlNumber} · valid till ${formatDate(a.dlExpiry!)}`} /> : null}
-                  <Line label="Pickup" value={`${when(a.pickupDate, a.pickupTime)} · ${a.branch}`} />
+                  <Line label="Licence" value={a.licence === 'Yes' ? 'Has a driving licence' : 'No licence (KeyGo driver)'} />
+                  <Line label="Pickup" value={`${when(a.pickupDate, a.pickupTime)} · ${a.pickupLocation ? 'my location (on the map)' : a.branch}`} />
                   <Line label="Return" value={when(a.returnDate, a.returnTime)} />
                   <Line label="Car" value={`${shownAnswer('car')}${a.withDriver ? ' · with driver' : ''}`} />
                   <Line label="Trip" value={`${a.trip} · ${a.purpose}`} />
@@ -776,6 +734,10 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
                       <Text style={styles.estimateNote}>KeyGo confirms the final price. A refundable deposit is collected at pickup.</Text>
                     </View>
                   ) : null}
+                </View>
+                <Bot>Last step: upload your documents on KeyGo&apos;s secure page, then come back here and tap Send request.</Bot>
+                <View style={styles.indent}>
+                  <DocsCard slots={docSlots.slots} busy={docsBusy} problem={docsProblem} url={docsUrl} onUpload={() => void uploadDocs()} />
                 </View>
               </>
             )}
@@ -792,8 +754,9 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
           ) : current === 'review' ? (
             <>
               {sendError ? <Text style={styles.problem}>{sendError}</Text> : null}
-              <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={sending} style={({ pressed }) => [styles.submit, (sending || pressed) && { opacity: 0.75 }]}>
-                {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={styles.submitText}>Send request</Text>}
+              {!canSend ? <Text style={styles.dockHint}>Upload your documents first, then tap Send request.</Text> : null}
+              <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={sending || !canSend} style={({ pressed }) => [styles.submit, !canSend && styles.submitOff, (sending || pressed) && { opacity: 0.75 }]}>
+                {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={[styles.submitText, !canSend && { color: colors.muted }]}>Send request</Text>}
               </Pressable>
             </>
           ) : (
@@ -1001,4 +964,5 @@ const makeStyles = (colors: ThemeColors) =>
     estimateNote: { color: colors.muted, fontSize: 12, marginTop: 4 },
     submit: { height: 52, borderRadius: 26, backgroundColor: colors.highlight, alignItems: 'center', justifyContent: 'center' },
     submitText: { color: colors.onHighlight, fontSize: 16, fontWeight: '800' },
+    submitOff: { backgroundColor: colors.bg2 },
   });
