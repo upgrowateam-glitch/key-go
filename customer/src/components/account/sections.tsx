@@ -35,7 +35,8 @@ import { ratesFor } from '../../data/pricing';
 import { changePassword, signOut, signOutEverywhere } from '../../services/auth';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import type { Booking, Customer, InspectionRecord, VerificationStatus } from '../../types';
-import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormScope, FormSheet, KeyValueGrid, ProgressBar, StatusBadge, ToggleRow, type Tone } from '../kit';
+import { Badge, Button, Card, ConfirmDialog, Divider, EmptyState, Field, FormRow, FormScope, FormSheet, KeyValueGrid, PhoneField, ProgressBar, StatusBadge, ToggleRow, type Tone } from '../kit';
+import { phoneProblem } from '../../lib/phone';
 import { additionalCharges, depositState, dueOn, myBookings, paidOn } from './money';
 
 export interface AccountSection {
@@ -472,18 +473,20 @@ function DetailsSheet({ customer, onClose, onSave }: { customer: Customer; onClo
   const nameError = !form.firstName.trim() ? 'First name is required' : undefined;
   const nickError = form.nickname.trim().length > 30 ? 'At most 30 characters' : undefined;
   const emailError = form.email && !/^\S+@\S+\.\S+$/.test(form.email) ? 'Enter a valid email' : undefined;
-  const dobError = form.dob && !/^\d{4}-\d{2}-\d{2}$/.test(form.dob) ? 'Use YYYY-MM-DD' : undefined;
+  const dobError = form.dob && !/^\d{4}-\d{2}-\d{2}$/.test(form.dob) ? 'Use YYYY-MM-DD' : form.dob && !isAdult(form.dob) ? 'You must be 18 or older.' : undefined;
+  const phoneError = phoneProblem(form.phone, true);
+  const blocked = !!nameError || !!nickError || !!emailError || !!dobError || !!phoneError;
   return (
     <FormSheet
       visible
       title="Edit my details"
       onClose={onClose}
       onSubmit={() => onSave(form)}
-      submitDisabled={!!nameError || !!nickError || !!emailError || !!dobError}
+      submitDisabled={blocked}
       footer={
         <>
           <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label="Save" disabled={!!nameError || !!nickError || !!emailError || !!dobError} onPress={() => onSave(form)} />
+          <Button label="Save" disabled={blocked} onPress={() => onSave(form)} />
         </>
       }>
       <FormRow>
@@ -500,7 +503,7 @@ function DetailsSheet({ customer, onClose, onSave }: { customer: Customer; onClo
       />
       <FormRow>
         <Field label="Date of birth" value={form.dob} onChangeText={set('dob')} placeholder="YYYY-MM-DD" error={dobError} />
-        <Field label="Phone" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />
+        <PhoneField label="Phone" value={form.phone} onChangeText={set('phone')} required error={phoneError} />
       </FormRow>
       <Field label="Email" value={form.email} onChangeText={set('email')} keyboardType="email-address" error={emailError} />
       <FormRow>
@@ -638,8 +641,10 @@ function EmergencyBody() {
   const { me, updateCustomer, showToast } = useMe();
   const [form, setForm] = useState({ careOfName: me.careOfName, careOfRelation: me.careOfRelation, careOfPhone: me.careOfPhone });
   const changed = form.careOfName !== me.careOfName || form.careOfRelation !== me.careOfRelation || form.careOfPhone !== me.careOfPhone;
+  const careOfError = phoneProblem(form.careOfPhone);
   const styles = useThemedStyles(makeStyles);
   const saveEmergency = () => {
+    if (careOfError) return;
     updateCustomer(me.id, form);
     showToast('Emergency contact saved');
   };
@@ -650,11 +655,11 @@ function EmergencyBody() {
       <Field label="Name" value={form.careOfName} onChangeText={(v) => setForm((p) => ({ ...p, careOfName: v }))} />
       <FormRow>
         <Field label="Relation" value={form.careOfRelation} onChangeText={(v) => setForm((p) => ({ ...p, careOfRelation: v }))} placeholder="e.g. Father, Spouse" />
-        <Field label="Phone" value={form.careOfPhone} onChangeText={(v) => setForm((p) => ({ ...p, careOfPhone: v }))} keyboardType="phone-pad" />
+        <PhoneField label="Phone" value={form.careOfPhone} onChangeText={(v) => setForm((p) => ({ ...p, careOfPhone: v }))} error={careOfError} />
       </FormRow>
       <Button
         label="Save contact"
-        disabled={!changed}
+        disabled={!changed || !!careOfError}
         onPress={saveEmergency}
       />
     </Card>
@@ -1353,3 +1358,11 @@ const makeStyles = (colors: ThemeColors) =>
     offerIcon: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   });
 
+
+/** 18 or older today (KeyGo's minimum for customers; the server checks it too). */
+function isAdult(dob: string) {
+  const now = new Date();
+  const eighteenth = `${Number(dob.slice(0, 4)) + 18}${dob.slice(4, 10)}`;
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return eighteenth <= today;
+}

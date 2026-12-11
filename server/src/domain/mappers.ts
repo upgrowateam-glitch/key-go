@@ -16,6 +16,7 @@ import {
 } from '../common/enums';
 import { customRatesOf, DEFAULT_PRICING, effectiveRates, type PricingRules } from './catalog';
 import { ratesFromDaily, type Rates } from './pricing';
+import { phoneProblem, storedPhone } from './phone';
 
 /** A JSON object sent by one of the apps. */
 export type Json = Record<string, unknown>;
@@ -362,7 +363,17 @@ export function customerToApi(c: Customer, docs: IdentityDocWithFile[] = [], opt
 }
 
 export const normaliseEmail = (v: unknown) => optStr(v)?.toLowerCase() ?? null;
-export const normalisePhone = (v: unknown) => optStr(v)?.replace(/[\s-]/g, '') ?? null;
+/** Phone numbers are saved with their country code: "+919847527321" (old numbers without one are read as +91). */
+export const normalisePhone = (v: unknown) => storedPhone(optStr(v));
+
+/** KeyGo customers must be at least 18: undefined when the date of birth is fine (or not given). */
+export const MIN_CUSTOMER_AGE = 18;
+export function adultProblem(dob: unknown): string | undefined {
+  if (!isIsoDate(dob)) return undefined;
+  const d = String(dob);
+  const eighteenth = `${Number(d.slice(0, 4)) + MIN_CUSTOMER_AGE}${d.slice(4, 10)}`;
+  return eighteenth > todayIst() ? `Customers must be ${MIN_CUSTOMER_AGE} or older.` : undefined;
+}
 
 /** Fields a customer may change on their own profile in the app. */
 export const CUSTOMER_SELF_EDITABLE = ['firstName', 'lastName', 'nickname', 'marketingOptIn', 'dob', 'phone', 'address', 'city', 'dlNumber', 'dlState', 'dlExpiry', 'careOfName', 'careOfRelation', 'careOfPhone', 'aadhaarNo'] as const;
@@ -373,6 +384,12 @@ export function customerFromApi(body: Json): Omit<Prisma.CustomerUncheckedCreate
     let lastName = str(body.lastName);
     if (!firstName && str(body.name)) [firstName, lastName] = [str(body.name).split(' ')[0], str(body.name).split(' ').slice(1).join(' ')];
     if (!firstName) throw new BadRequestException('First name is required.');
+    const phoneError = phoneProblem(str(body.phone));
+    if (phoneError) throw new BadRequestException(phoneError);
+    const careOfError = phoneProblem(str(body.careOfPhone));
+    if (careOfError) throw new BadRequestException(`C/O phone: ${careOfError}`);
+    const ageError = adultProblem(body.dob);
+    if (ageError) throw new BadRequestException(ageError);
     const data: Omit<Prisma.CustomerUncheckedCreateInput, 'id'> = {
       firstName,
       lastName,
@@ -386,7 +403,7 @@ export function customerFromApi(body: Json): Omit<Prisma.CustomerUncheckedCreate
       dlExpiry: dateOnly(body.dlExpiry),
       careOfName: optStr(body.careOfName),
       careOfRelation: optStr(body.careOfRelation),
-      careOfPhone: optStr(body.careOfPhone),
+      careOfPhone: normalisePhone(body.careOfPhone),
       customerCode: optStr(body.customerCode),
       idCardStatus: verificationEnum.toDbOr(body.idCardStatus, 'NOT_UPLOADED'),
       faceVerification: verificationEnum.toDbOr(body.faceVerification, 'NOT_UPLOADED'),

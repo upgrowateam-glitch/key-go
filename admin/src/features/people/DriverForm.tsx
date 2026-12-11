@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Button, Field, FormRow, FormSheet } from '../../components/kit';
+import { Button, Field, PhoneField, FormRow, FormSheet } from '../../components/kit';
+import { phoneProblem } from '../../lib/phone';
 import { useApp } from '../../context/AppContext';
 import { checkLicence } from '../../lib/licence';
 import type { Driver } from '../../types';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const PHONE = /^\+?[0-9\s-]{10,16}$/;
 
 /** Add a driver, or edit one's details. Mount only while open. */
 export function DriverForm({ driver, onClose, onSaved }: { driver?: Driver; onClose: () => void; onSaved?: (d: Driver) => void }) {
@@ -29,7 +29,7 @@ export function DriverForm({ driver, onClose, onSaved }: { driver?: Driver; onCl
   const licence = checkLicence(f.licenseNo);
   const errors = {
     name: !f.name.trim() ? 'Enter the driver’s name' : undefined,
-    phone: !PHONE.test(f.phone.trim()) ? 'Enter a valid phone number' : undefined,
+    phone: phoneProblem(f.phone, true),
     licenseNo: !f.licenseNo.trim()
       ? 'Enter the licence number'
       : drivers.some((d) => d.id !== driver?.id && lic(d.licenseNo) === lic(f.licenseNo))
@@ -96,7 +96,7 @@ export function DriverForm({ driver, onClose, onSaved }: { driver?: Driver; onCl
       }>
       <FormRow>
         <Field label="Full name" required value={f.name} onChangeText={set('name')} error={err('name')} />
-        <Field label="Phone" required value={f.phone} onChangeText={set('phone')} keyboardType="phone-pad" placeholder="+91 98765 43210" error={err('phone')} />
+        <PhoneField label="Phone" required value={f.phone} onChangeText={set('phone')} error={err('phone')} />
       </FormRow>
       <FormRow>
         <Field label="Driving licence number" required value={f.licenseNo} onChangeText={(v) => {

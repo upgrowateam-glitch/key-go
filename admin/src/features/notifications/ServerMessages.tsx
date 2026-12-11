@@ -1,7 +1,7 @@
 import { CheckCircle2, MessageCircle, MessageSquare, Play, Send, XCircle } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Badge, Button, Card, ChipGroup, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, Section, StatTile, ToggleRow, type Column } from '../../components/kit';
+import { Badge, Button, Card, ChipGroup, DataTable, EmptyState, Field, PhoneField, FormRow, FormSheet, Grid, Section, StatTile, ToggleRow, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { api } from '../../lib/api';
@@ -217,7 +217,7 @@ function EditMessageSheet({
         />
       ) : null}
       <FormRow>
-        <Field label="Send a test to" value={testPhone} onChangeText={setTestPhone} keyboardType="phone-pad" placeholder="Mobile number" />
+        <PhoneField label="Send a test to" value={testPhone} onChangeText={setTestPhone} />
         <View style={{ justifyContent: 'flex-end', paddingBottom: 14 }}>
           <Button label="Save and send test" variant="outline" disabled={busy || testPhone.replace(/\D/g, '').length < 10} icon={(c) => <Send size={13} color={c} />} onPress={() => void test()} />
         </View>

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Linking, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { Link, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { Lock, Mail } from 'lucide-react-native';
 import { Button, FormScope } from '../components/kit';
 import { GLASS, GlassField } from '../components/ui/GlassField';
@@ -10,7 +10,10 @@ import { phoneDigits, useContact } from '../hooks/useContact';
 
 export default function LoginScreen() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
+  // after signup: the email is filled in and a note says the account was created
+  const params = useLocalSearchParams<{ email?: string; created?: string }>();
+  const justCreated = params.created === '1';
+  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [password, setPassword] = useState('');
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,6 +48,11 @@ export default function LoginScreen() {
       subtitle="Sign in to book a car, sign your agreement and follow your trip.">
       <FormScope onSubmit={submit} disabled={busy} allowEnterAnywhere>
       <View>
+        {justCreated ? (
+          <Text accessibilityRole="alert" style={{ color: GLASS.text, fontSize: 13.5, fontWeight: '700', marginBottom: 12 }}>
+            Account created. Please sign in.
+          </Text>
+        ) : null}
         <GlassField
           label="Email"
           value={email}

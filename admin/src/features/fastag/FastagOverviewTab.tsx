@@ -2,7 +2,8 @@ import { useRouter } from '@/shims/expo-router';
 import { AlertTriangle, CreditCard, Pencil, Plus, Receipt, Wallet } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Badge, Button, Card, ChipGroup, EmptyState, Field, FormRow, FormSheet, Grid, Section, SegmentedControl, StatTile } from '../../components/kit';
+import { Badge, Button, Card, ChipGroup, EmptyState, Field, PhoneField, FormRow, FormSheet, Grid, Section, SegmentedControl, StatTile } from '../../components/kit';
+import { phoneProblem } from '../../lib/phone';
 import { ResourceState } from '../../components/portal/ResourceState';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -241,7 +242,7 @@ export default function FastagOverviewTab() {
               <Field label="Wallet / customer account ID" value={accountForm.fastagWalletId} onChangeText={(fastagWalletId) => setAccountForm({ ...accountForm, fastagWalletId })} placeholder="Linked bank wallet ref" />
               <Field label="Low-balance alert (₹)" keyboardType="number-pad" value={accountForm.fastagLowThreshold} onChangeText={(fastagLowThreshold) => setAccountForm({ ...accountForm, fastagLowThreshold })} placeholder="500" />
             </FormRow>
-            <Field label="Mobile linked to the tag" keyboardType="phone-pad" value={accountForm.fastagMobile} onChangeText={(fastagMobile) => setAccountForm({ ...accountForm, fastagMobile })} placeholder="The number the bank sends toll SMS to" />
+            <PhoneField label="Mobile linked to the tag" value={accountForm.fastagMobile} onChangeText={(fastagMobile) => setAccountForm({ ...accountForm, fastagMobile })} hint="The number the bank sends toll SMS to" error={phoneProblem(accountForm.fastagMobile)} />
             <Text style={styles.balanceLabel}>Tag status</Text>
             <View style={{ marginTop: 6 }}>
               <ChipGroup options={FASTAG_STATUSES} value={accountForm.fastagStatus} onChange={(fastagStatus) => setAccountForm({ ...accountForm, fastagStatus })} />

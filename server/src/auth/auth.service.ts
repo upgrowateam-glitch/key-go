@@ -3,7 +3,8 @@ import { JwtService } from '@nestjs/jwt';
 import { compare, hash } from 'bcryptjs';
 import { dateOnly } from '../common/dates';
 import { roleEnum } from '../common/enums';
-import { customerToApi, normaliseEmail, normalisePhone } from '../domain/mappers';
+import { adultProblem, customerToApi, MIN_CUSTOMER_AGE, normaliseEmail, normalisePhone } from '../domain/mappers';
+import { phoneProblem, splitPhone } from '../domain/phone';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthPayload } from './auth.decorators';
 import type { RegisterCustomerDto } from './auth.dto';
@@ -138,11 +139,17 @@ export class AuthService {
 
   async registerCustomer(input: RegisterCustomerDto) {
     const email = normaliseEmail(input.email)!;
+    const phoneError = phoneProblem(input.phone, true);
+    if (phoneError) throw new BadRequestException(phoneError);
+    if (adultProblem(input.dob)) throw new BadRequestException(`You must be ${MIN_CUSTOMER_AGE} or older to create a KeyGo account.`);
     const phone = normalisePhone(input.phone)!;
     if (await this.prisma.customer.count({ where: { email } })) {
       throw new ConflictException('An account with this email already exists. Sign in instead, or contact KeyGo support.');
     }
-    if (await this.prisma.customer.count({ where: { phone } })) {
+    // also catches numbers saved before country codes were added ("9847527321")
+    const { country, national } = splitPhone(phone);
+    const sameNumber = country.iso === 'IN' ? [phone, national] : [phone];
+    if (await this.prisma.customer.count({ where: { phone: { in: sameNumber } } })) {
       throw new ConflictException('An account with this phone number already exists. Sign in instead, or contact KeyGo support.');
     }
     const firstName = input.firstName.trim();

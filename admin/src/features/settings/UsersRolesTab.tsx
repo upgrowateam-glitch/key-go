@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Car, Crown, KeyRound, Link2, ShieldCheck, Trash2, UserCog, UserPlus, Users } from 'lucide-react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, FormRow, FormSheet, Grid, StatTile, ToggleRow, type Column, type Tone } from '../../components/kit';
+import { Avatar, Badge, Button, Card, ChipGroup, ConfirmDialog, DataTable, EmptyState, Field, PhoneField, FormRow, FormSheet, Grid, StatTile, ToggleRow, type Column, type Tone } from '../../components/kit';
+import { phoneProblem, storedPhone } from '../../lib/phone';
 import { fetchWhatsApp } from '../../services/whatsapp';
 import { FilterBar, FilterOptions, type ActiveFilter } from '../fleet/FilterBar';
 import { ResourceState } from '../../components/portal/ResourceState';
@@ -449,12 +450,11 @@ function AddUserSheet({
   const [touched, setTouched] = useState(false);
 
   const nameError = !name.trim() ? 'Name is required' : undefined;
-  const digits = phone.replace(/\D/g, '');
-  const phoneKey = digits.length === 10 ? `91${digits}` : digits;
+  const phoneKey = (storedPhone(phone) ?? '').replace(/\D/g, '');
   const phoneError = !phone.trim()
     ? undefined
-    : digits.length < 10 || digits.length > 13
-      ? 'Enter a valid WhatsApp number'
+    : phoneProblem(phone)
+      ? phoneProblem(phone)
       : rows.some((u) => u.phone.replace(/\D/g, '') === phoneKey)
         ? 'This number already has a user'
         : undefined;
@@ -500,7 +500,7 @@ function AddUserSheet({
       }>
       <Field label="Full name" required value={name} onChangeText={setName} error={touched ? nameError : undefined} />
       <FormRow>
-        <Field label="WhatsApp number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+91 98765 43210" error={touched ? phoneError : undefined} hint="They can sign in with this number." />
+        <PhoneField label="WhatsApp number" value={phone} onChangeText={setPhone} error={touched ? phoneError : undefined} hint="They can sign in with this number." />
         <Field label="Email (optional)" value={email} onChangeText={setEmail} keyboardType="email-address" placeholder="name@example.com" error={touched ? emailError : undefined} />
       </FormRow>
       <Text style={styles.label}>How will they get in?</Text>

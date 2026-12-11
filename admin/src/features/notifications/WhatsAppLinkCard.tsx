@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import { Link2, MessageCircle, RefreshCw, Send, Unlink } from 'lucide-react-native';
-import { Badge, Button, Card, ConfirmDialog, Field, Section } from '../../components/kit';
+import { Badge, Button, Card, ConfirmDialog, PhoneField, Section } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import { connectWhatsApp, disconnectWhatsApp, fetchWhatsApp, sendWhatsAppTest, type WhatsAppState } from '../../services/whatsapp';
@@ -87,12 +87,10 @@ export function WhatsAppLinkCard() {
           <View style={{ marginTop: 14 }}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
               <View style={{ flex: 1, minWidth: 220 }}>
-                <Field
+                <PhoneField
                   label="Send a test message to"
                   value={testTo}
                   onChangeText={setTestTo}
-                  keyboardType="phone-pad"
-                  placeholder="+91 98765 43210"
                   returnKeyType="send"
                   onSubmitEditing={async () => {
                     if (busy || testTo.replace(/\D/g, '').length < 10) return;

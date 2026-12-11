@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Calendar, ChevronDown } from 'lucide-react-native';
 import { GLASS } from './GlassField';
-import { DateCalendar, longDate, textToYmd, todayYmd } from './DateCalendar';
+import { DateCalendar, longDate, textToYmd, todayYmd, type Ymd } from './DateCalendar';
 
 /**
  * A date field for the glass sign-up card. Tapping it opens the KeyGo calendar (glass look) right under it, starting
@@ -17,6 +17,7 @@ export function GlassDateField({
   placeholder = 'YYYY-MM-DD',
   error,
   required,
+  max,
 }: {
   label: string;
   value: string;
@@ -24,10 +25,13 @@ export function GlassDateField({
   placeholder?: string;
   error?: string;
   required?: boolean;
+  /** The latest date that can be picked (default today); later years are not shown. */
+  max?: Ymd;
 }) {
   const [open, setOpen] = useState(false);
   const selected = textToYmd(value);
   const today = todayYmd();
+  const latest = max ?? today;
 
   return (
     <View style={{ marginBottom: 14 }}>
@@ -65,9 +69,10 @@ export function GlassDateField({
             look="glass"
             active={open}
             value={value}
-            max={today}
+            max={latest}
+            hideLaterYears={!!max}
             // with no date yet, start at the years list around an adult's birth year
-            startOn={{ y: today.y - 25, m: 0, d: 1 }}
+            startOn={{ y: Math.min(today.y - 25, latest.y), m: 0, d: 1 }}
             startTab="year"
             emptyText="Pick your birth year, then the day."
             onConfirm={(text) => {

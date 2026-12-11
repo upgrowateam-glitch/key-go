@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { Button, ChipGroup, Field, FormRow, FormSheet } from '../../components/kit';
+import { Button, ChipGroup, Field, PhoneField, FormRow, FormSheet } from '../../components/kit';
+import { phoneProblem } from '../../lib/phone';
 import { useApp } from '../../context/AppContext';
 import { formatDate } from '../../lib/format';
 import { ActivityInput, logCustomerActivity } from '../../services/customers';
@@ -84,9 +85,10 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Custom
   const errors: Record<string, string | undefined> = {
     firstName: !draft.firstName.trim() ? 'First name is required' : undefined,
     lastName: !draft.lastName.trim() ? 'Last name is required' : undefined,
-    phone: draft.phone.replace(/\D/g, '').length < 10 ? 'Enter a valid phone number (10+ digits)' : undefined,
+    phone: phoneProblem(draft.phone, true),
+    careOfPhone: phoneProblem(draft.careOfPhone),
     dlNumber: !draft.dlNumber.trim() ? 'Driving licence number is required' : licenceUnchanged ? undefined : 'error' in licence ? licence.error : undefined,
-    dob: draft.dob && !DATE_RE.test(draft.dob) ? 'Use YYYY-MM-DD' : draft.dob > today ? 'Date of birth is in the future' : undefined,
+    dob: draft.dob && !DATE_RE.test(draft.dob) ? 'Use YYYY-MM-DD' : draft.dob > today ? 'Date of birth is in the future' : draft.dob && `${Number(draft.dob.slice(0, 4)) + 18}${draft.dob.slice(4)}` > today ? 'Customers must be 18 or older' : undefined,
     dlExpiry: draft.dlExpiry && !DATE_RE.test(draft.dlExpiry) ? 'Use YYYY-MM-DD' : undefined,
     email: draft.email && !/^\S+@\S+\.\S+$/.test(draft.email) ? 'Enter a valid email' : undefined,
     aadhaarNo: aadhaarOk ? undefined : 'Enter the 12-digit number',
@@ -167,7 +169,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Custom
       </FormRow>
       <FormRow>
         <Field label="Date of birth" value={draft.dob} onChangeText={(v) => set('dob', v)} placeholder="YYYY-MM-DD" error={err('dob')} />
-        <Field label="Phone" required value={draft.phone} onChangeText={(v) => set('phone', v)} keyboardType="phone-pad" placeholder="+91 98xxx xxxxx" error={err('phone')} />
+        <PhoneField label="Phone" required value={draft.phone} onChangeText={(v) => set('phone', v)} error={err('phone')} />
       </FormRow>
       <Field label="Email" value={draft.email} onChangeText={(v) => set('email', v)} keyboardType="email-address" placeholder="name@example.com" error={err('email')} />
       <FormRow>
@@ -215,7 +217,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Custom
       <FormRow cols={3}>
         <Field label="C/O name" value={draft.careOfName} onChangeText={(v) => set('careOfName', v)} placeholder="Full name" />
         <Field label="Relation" value={draft.careOfRelation} onChangeText={(v) => set('careOfRelation', v)} placeholder="Father, spouse…" />
-        <Field label="C/O phone" value={draft.careOfPhone} onChangeText={(v) => set('careOfPhone', v)} keyboardType="phone-pad" />
+        <PhoneField label="C/O phone" value={draft.careOfPhone} onChangeText={(v) => set('careOfPhone', v)} error={err('careOfPhone')} />
       </FormRow>
 
       <Text style={styles.fieldLabel}>Customer code & loyalty</Text>

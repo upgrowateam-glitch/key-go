@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Button, ChipGroup, Field, FormRow, FormSheet, SegmentedControl, SimulatedNote, ToggleRow } from '../../components/kit';
+import { Button, ChipGroup, Field, PhoneField, FormRow, FormSheet, SegmentedControl, SimulatedNote, ToggleRow } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { saveVehicleCategory, VehicleCategory } from '../../services/fleet';
 import { activeNames, masterLists } from '../../lib/catalog';
@@ -283,7 +283,7 @@ export function VehicleForm({
         <Field label="GPS company" value={form.gpsProvider} onChangeText={(t) => set('gpsProvider', t)} placeholder="e.g. Traccar (test phone)" />
       </FormRow>
       <FormRow>
-        <Field label="GPS SIM number" value={form.gpsSim} onChangeText={(t) => set('gpsSim', t)} keyboardType="phone-pad" placeholder="Optional" />
+        <PhoneField label="GPS SIM number" value={form.gpsSim} onChangeText={(t) => set('gpsSim', t)} placeholder="Optional" />
         <Field label="FASTag ID" value={form.fastagId} onChangeText={(t) => set('fastagId', t)} placeholder="Tag number on the windscreen" />
       </FormRow>
       <FormRow>

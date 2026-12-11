@@ -31,16 +31,18 @@ export class RegisterCustomerDto {
   @MaxLength(60)
   lastName: string;
 
+  /** With the country code ("+91 9847527321"); checked in the service (India: 10-digit mobile). */
   @IsString()
-  @Matches(/^\+?[0-9\s-]{8,16}$/, { message: 'Enter a valid phone number.' })
+  @MinLength(1, { message: 'Enter your phone number.' })
+  @MaxLength(24)
   phone: string;
 
   @IsEmail({}, { message: 'Enter a valid email address.' })
   email: string;
 
-  @IsOptional()
-  @IsString()
-  dob?: string;
+  /** Required: customers must be 18 or older. */
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Enter your date of birth.' })
+  dob: string;
 
   @IsString()
   @MinLength(6, { message: 'Use at least 6 characters for the password.' })

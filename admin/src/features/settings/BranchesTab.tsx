@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Building2, MapPin, Pencil, Plus, Trash2, Users } from 'lucide-react-native';
-import { Badge, Button, Card, ChipGroup, ConfirmDialog, EmptyState, Field, FormRow, FormSheet, Grid, StatTile } from '../../components/kit';
+import { Badge, Button, Card, ChipGroup, ConfirmDialog, EmptyState, Field, PhoneField, FormRow, FormSheet, Grid, StatTile } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { useThemedStyles } from '../../theme';
 import { branchesStore, type Branch } from '../../services/settings';
 import { ListToolbar, Pager, useListControls, WithStore } from '../notifications/listControls';
-import { isPhone, makeSettingsStyles } from './formParts';
+import { makeSettingsStyles } from './formParts';
+import { phoneProblem } from '../../lib/phone';
 
 export default function BranchesTab() {
   return <WithStore store={branchesStore}>{(rows, setRows) => <Branches rows={rows} setRows={setRows} />}</WithStore>;
@@ -130,7 +131,7 @@ function BranchSheet({ branch, rows, onClose, onSave }: { branch: Branch | null;
   const nameError = !name.trim() ? 'Branch name is required' : rows.some((b) => b.id !== branch?.id && b.name.toLowerCase() === name.trim().toLowerCase()) ? 'A branch with this name already exists' : undefined;
   const cityError = !city.trim() ? 'City is required' : undefined;
   const addressError = !address.trim() ? 'Address is required' : undefined;
-  const phoneError = !isPhone(phone) ? 'Enter a valid phone number' : undefined;
+  const phoneError = phoneProblem(phone, true, true);
   const managerError = !manager.trim() ? 'Manager is required' : undefined;
 
   const submit = () => {
@@ -157,7 +158,7 @@ function BranchSheet({ branch, rows, onClose, onSave }: { branch: Branch | null;
       </FormRow>
       <Field label="Address" required multiline value={address} onChangeText={setAddress} error={touched ? addressError : undefined} />
       <FormRow>
-        <Field label="Phone" required value={phone} onChangeText={setPhone} keyboardType="phone-pad" error={touched ? phoneError : undefined} />
+        <PhoneField label="Phone" required value={phone} onChangeText={setPhone} error={touched ? phoneError : undefined} />
         <Field label="Manager" required value={manager} onChangeText={setManager} error={touched ? managerError : undefined} />
       </FormRow>
     </FormSheet>

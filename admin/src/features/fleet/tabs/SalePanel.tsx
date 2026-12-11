@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { CalendarDays, IndianRupee, Phone, ReceiptText, Tag, TrendingDown, TrendingUp, TriangleAlert, User, Wallet } from 'lucide-react-native';
-import { Badge, Button, Card, ConfirmDialog, Field, FormRow, FormSheet, KeyValueGrid, StatusBadge } from '../../../components/kit';
+import { CalendarDays, IndianRupee, ReceiptText, Tag, TrendingDown, TrendingUp, TriangleAlert, User, Wallet } from 'lucide-react-native';
+import { Badge, Button, Card, ConfirmDialog, Field, PhoneField, FormRow, FormSheet, KeyValueGrid, StatusBadge } from '../../../components/kit';
+import { phoneProblem } from '../../../lib/phone';
 import { useApp } from '../../../context/AppContext';
 import { formatDate, formatINR } from '../../../lib/format';
 import { useThemeColors, useThemedStyles } from '../../../theme';
@@ -149,7 +150,7 @@ export function SalePanel({ v }: { v: Vehicle }) {
         <Text style={styles.formHeading}>Buyer</Text>
         <FormRow>
           <Field label="Buyer name" required value={buyer} onChangeText={(t) => { setBuyer(t); setErrors((e) => ({ ...e, buyer: undefined })); }} placeholder="Full name" error={errors.buyer} left={<User size={16} color={colors.muted} />} />
-          <Field label="Buyer phone" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="Optional" left={<Phone size={16} color={colors.muted} />} />
+          <PhoneField label="Buyer phone" value={phone} onChangeText={setPhone} placeholder="Optional" error={phoneProblem(phone)} />
         </FormRow>
         <Field label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Handover details, documents transferred…" />
 

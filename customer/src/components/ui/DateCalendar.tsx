@@ -128,6 +128,7 @@ export function DateCalendar({
   value,
   min,
   max,
+  hideLaterYears,
   rangeFrom,
   startOn,
   startTab = 'month',
@@ -141,6 +142,8 @@ export function DateCalendar({
   value: string;
   min?: Ymd;
   max?: Ymd;
+  /** Years after `max` are left out of the year list (date of birth: no years under the minimum age). */
+  hideLaterYears?: boolean;
   rangeFrom?: Ymd | null;
   /** Month shown first when nothing is picked yet. */
   startOn?: Ymd;
@@ -187,7 +190,8 @@ export function DateCalendar({
   while (cells.length % 7) cells.push({ label: cells.length - lead - daysIn(shown.y, shown.m) + 1 });
 
   const firstYear = yearPage - (yearPage % YEARS_PER_PAGE);
-  const years = Array.from({ length: YEARS_PER_PAGE }, (_, i) => firstYear + i);
+  const allYears = Array.from({ length: YEARS_PER_PAGE }, (_, i) => firstYear + i);
+  const years = hideLaterYears && max ? allYears.filter((y) => y <= max.y) : allYears;
   const yearOk = (y: number) => (!min || y >= min.y) && (!max || y <= max.y);
 
   const inRange = (a: Ymd) => !!rangeFrom && !!picked && key(a) > key(rangeFrom) && key(a) < key(picked);

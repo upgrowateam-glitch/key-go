@@ -1,14 +1,19 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
-import { Lock, Mail, Phone, User } from 'lucide-react-native';
-import { Button, FormRow, FormScope } from '../components/kit';
+import { Lock, Mail, User } from 'lucide-react-native';
+import { Button, CountryCodeButton, FormRow, FormScope, usePhoneValue } from '../components/kit';
 import { GLASS, GlassField } from '../components/ui/GlassField';
 import { GlassDateField } from '../components/ui/GlassDateField';
+import { todayYmd, ymdToText } from '../components/ui/DateCalendar';
+import { phoneProblem } from '../lib/phone';
 import { AuthBackdrop } from '../components/ui/AuthBackdrop';
 import { useApp } from '../context/AppContext';
 import { parseISODate } from '../lib/format';
 import { register } from '../services/auth';
+
+/** KeyGo accounts are for people aged 18 or older (the server checks this too). */
+const MIN_AGE = 18;
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -18,13 +23,23 @@ export default function RegisterScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (key: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [key]: value }));
+  const phone = usePhoneValue(form.phone, set('phone'));
+  // the latest date of birth allowed: 18 years ago today (the calendar shows no later years)
+  const today = todayYmd();
+  const latestDob = { y: today.y - MIN_AGE, m: today.m, d: Math.min(today.d, new Date(today.y - MIN_AGE, today.m + 1, 0).getDate()) };
 
   const errors = {
     firstName: form.firstName.trim() ? undefined : 'Enter your first name',
     lastName: form.lastName.trim() ? undefined : 'Enter your last name',
-    phone: /^\+?[0-9 ]{10,15}$/.test(form.phone.trim()) ? undefined : 'Enter a valid phone number',
+    phone: phoneProblem(form.phone, true),
     email: /^\S+@\S+\.\S+$/.test(form.email.trim()) ? undefined : 'Enter a valid email',
-    dob: parseISODate(form.dob) ? undefined : 'Use YYYY-MM-DD',
+    dob: !form.dob
+      ? 'Pick your date of birth'
+      : !parseISODate(form.dob)
+        ? 'Use YYYY-MM-DD'
+        : form.dob > ymdToText(latestDob)
+          ? `You must be ${MIN_AGE} or older to create a KeyGo account.`
+          : undefined,
     password: form.password.length >= 8 ? undefined : 'Use at least 8 characters',
   };
 
@@ -35,8 +50,9 @@ export default function RegisterScreen() {
     setBusy(true);
     try {
       await register({ ...form, referralCode: form.referralCode.trim().toUpperCase() || undefined });
-      showToast('Account created. Upload your documents from Profile before pickup.');
-      router.replace('/(tabs)' as any);
+      showToast('Account created. Please sign in.');
+      // Not signed in automatically: the customer signs in with their email and password
+      router.replace({ pathname: '/login', params: { email: form.email.trim().toLowerCase(), created: '1' } } as any);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -77,12 +93,12 @@ export default function RegisterScreen() {
         </FormRow>
         <GlassField
           label="Phone"
-          value={form.phone}
-          onChangeText={set('phone')}
+          value={phone.national}
+          onChangeText={phone.setNational}
           keyboardType="phone-pad"
           autoComplete="tel"
-          placeholder="98765 43210"
-          icon={<Phone size={18} color={GLASS.soft} />}
+          placeholder={phone.country.iso === 'IN' ? '98765 43210' : 'Phone number'}
+          icon={<CountryCodeButton country={phone.country} onChange={phone.setCountry} color={GLASS.text} />}
           required
           error={tried ? errors.phone : undefined}
         />
@@ -102,6 +118,7 @@ export default function RegisterScreen() {
           value={form.dob}
           onChange={set('dob')}
           placeholder="Pick your date of birth"
+          max={latestDob}
           required
           error={tried ? errors.dob : undefined}
         />

@@ -2,7 +2,8 @@ import { useRouter } from '@/shims/expo-router';
 import { Bell, CalendarCheck, CarFront, CheckCircle2, Clock3, FileText, Hash, Plus, Search, TriangleAlert } from 'lucide-react-native';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { Avatar, Badge, Button, Card, ChipGroup, EmptyState, Field, FormRow, FormScope, SegmentedControl, SplitView, StatusBadge } from '../../components/kit';
+import { Avatar, Badge, Button, Card, ChipGroup, EmptyState, Field, PhoneField, FormRow, FormScope, SegmentedControl, SplitView, StatusBadge } from '../../components/kit';
+import { phoneProblem } from '../../lib/phone';
 import { SelectField } from '../../components/portal/SelectField';
 import { DateField } from '../../components/ui/DateField';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
@@ -112,7 +113,7 @@ export function CreateBookingTab() {
   const errors: Record<string, string | undefined> = {
     customer: mode === 'Existing' && !customerId ? 'Select a customer or switch to walk-in' : undefined,
     walkInName: mode === 'Walk-in' && !walkInName.trim() ? 'Customer name is required' : undefined,
-    walkInPhone: mode === 'Walk-in' && walkInPhone.replace(/\D/g, '').length < 10 ? 'Enter a valid phone number (10+ digits)' : undefined,
+    walkInPhone: mode === 'Walk-in' ? phoneProblem(walkInPhone, true) : undefined,
     vehicle: !vehicle ? 'Select a vehicle' : conflicts.length || serverNow?.state === 'busy' ? 'This vehicle is already booked for these dates and times' : undefined,
     pickupLocation: !pickupLocation.trim() ? 'Pickup location is required' : undefined,
     pickupDate: !validDate(pickupDate) ? 'Pick a date' : daysBetween(today, pickupDate) < 0 ? 'Pickup date is in the past' : undefined,
@@ -236,7 +237,7 @@ export function CreateBookingTab() {
   const form = (
     <View style={{ gap: 12 }}>
       {/* 1 */}
-      <Step n={1} title="Select customer" done={mode === 'Existing' ? !!customerId : !!walkInName.trim() && walkInPhone.replace(/\D/g, '').length >= 10}>
+      <Step n={1} title="Select customer" done={mode === 'Existing' ? !!customerId : !!walkInName.trim() && !phoneProblem(walkInPhone, true)}>
         <SegmentedControl options={['Existing', 'Walk-in'] as const} value={mode} onChange={setMode} style={{ marginBottom: 12 }} />
         {mode === 'Existing' ? (
           <View>
@@ -276,7 +277,7 @@ export function CreateBookingTab() {
         ) : (
           <FormRow>
             <Field label="Customer name" required value={walkInName} onChangeText={setWalkInName} placeholder="Full name" error={err('walkInName')} />
-            <Field label="Phone" required value={walkInPhone} onChangeText={setWalkInPhone} placeholder="+91 98xxx xxxxx" keyboardType="phone-pad" error={err('walkInPhone')} />
+            <PhoneField label="Phone" required value={walkInPhone} onChangeText={setWalkInPhone} error={err('walkInPhone')} />
           </FormRow>
         )}
       </Step>

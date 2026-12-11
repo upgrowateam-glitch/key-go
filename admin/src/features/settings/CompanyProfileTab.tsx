@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import { Card, Field, FormRow, FormScope, Section } from '../../components/kit';
+import { Card, Field, FormRow, FormScope, PhoneField, Section } from '../../components/kit';
+import { phoneProblem } from '../../lib/phone';
 import { useApp } from '../../context/AppContext';
 import { companyStore, type CompanyProfile } from '../../services/settings';
 import { WithStore } from '../notifications/listControls';
-import { FormActions, isEmail, isPhone } from './formParts';
+import { FormActions, isEmail } from './formParts';
 
 export default function CompanyProfileTab() {
   return <WithStore store={companyStore}>{(profile, save) => <ProfileForm profile={profile} save={save} />}</WithStore>;
@@ -21,11 +22,11 @@ function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: Com
     legalName: !form.legalName.trim() ? 'Legal name is required' : undefined,
     gstin: !/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(form.gstin.trim()) ? 'Enter a 15-character GSTIN, e.g. 29AAKCK1234F1Z5' : undefined,
     pan: !/^[A-Z]{5}\d{4}[A-Z]$/.test(form.pan.trim()) ? 'Enter a 10-character PAN, e.g. AAKCK1234F' : undefined,
-    phone: !isPhone(form.phone) ? 'Enter a valid phone number' : undefined,
+    phone: phoneProblem(form.phone, true, true),
     email: !isEmail(form.email) ? 'Enter a valid email address' : undefined,
     website: !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(form.website.trim()) ? 'Enter a full https:// URL' : undefined,
     address: !form.address.trim() ? 'Address is required' : undefined,
-    roadsidePhone: form.roadsidePhone?.trim() && !isPhone(form.roadsidePhone) ? 'Enter a valid phone number' : undefined,
+    roadsidePhone: phoneProblem(form.roadsidePhone, false, true),
   };
   const err = (key: keyof CompanyProfile) => (touched ? errors[key] : undefined);
   const dirty = JSON.stringify(form) !== JSON.stringify(profile);
@@ -56,18 +57,17 @@ function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: Com
       <Section title="Contact" subtitle="How customers reach you">
         <Card>
           <FormRow>
-            <Field label="Phone" required value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" error={err('phone')} />
+            <PhoneField label="Phone" required value={form.phone} onChangeText={set('phone')} error={err('phone')} />
             <Field label="Email" required value={form.email} onChangeText={set('email')} keyboardType="email-address" error={err('email')} />
           </FormRow>
           <FormRow>
             <Field label="Website" required value={form.website} onChangeText={set('website')} keyboardType="url" error={err('website')} />
             <Field label="Support hours" value={form.supportHours} onChangeText={set('supportHours')} />
           </FormRow>
-          <Field
+          <PhoneField
             label="24/7 roadside helpline"
             value={form.roadsidePhone ?? ''}
             onChangeText={set('roadsidePhone')}
-            keyboardType="phone-pad"
             error={err('roadsidePhone')}
             hint="Customers call this from their active trip (Roadside help). Leave empty to use +91 98475 27321."
           />

@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Text } from 'react-native';
-import { Button, ChipGroup, Field, FormRow, FormSheet } from '../../components/kit';
+import { Button, ChipGroup, Field, PhoneField, FormRow, FormSheet } from '../../components/kit';
+import { phoneProblem } from '../../lib/phone';
 import { useApp } from '../../context/AppContext';
 import { saveStaffProfile, shiftProblem, shortStaffCode, type StaffProfile } from '../../services/people';
 import { useThemeColors } from '../../theme';
 import type { StaffPunch } from '../../types';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const PHONE = /^\+?[0-9\s-]{10,16}$/;
 const EMPLOYMENT: StaffProfile['employment'][] = ['Full time', 'Part time', 'Contract'];
 
 /**
@@ -41,7 +41,7 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
   const errors = {
     name: !f.name.trim() ? 'Enter the name' : undefined,
     role: !f.role.trim() ? 'Enter the job, e.g. Mechanic' : undefined,
-    phone: f.phone.trim() && !PHONE.test(f.phone.trim()) ? 'Enter a valid phone number' : undefined,
+    phone: phoneProblem(f.phone),
     baseSalary: f.baseSalary.trim() && !/^\d{1,7}$/.test(f.baseSalary.trim()) ? 'Whole rupees' : undefined,
     tripAllowance: f.tripAllowance.trim() && !/^\d{1,7}$/.test(f.tripAllowance.trim()) ? 'Whole rupees' : undefined,
     deductions: f.deductions.trim() && !/^\d{1,7}$/.test(f.deductions.trim()) ? 'Whole rupees' : undefined,
@@ -134,7 +134,7 @@ export function StaffForm({ staff, profile, onClose, onSaved }: { staff?: StaffP
         <Field label="Job / role" required value={f.role} onChangeText={set('role')} editable={!linked} placeholder="e.g. Mechanic" error={err('role')} />
       </FormRow>
       <FormRow>
-        <Field label="Phone" value={f.phone} onChangeText={set('phone')} editable={!linked} keyboardType="phone-pad" error={err('phone')} />
+        <PhoneField label="Phone" value={f.phone} onChangeText={set('phone')} editable={!linked} error={err('phone')} />
         <Field label="Email" value={f.email} onChangeText={set('email')} keyboardType="email-address" error={err('email')} />
       </FormRow>
       <FormRow>
