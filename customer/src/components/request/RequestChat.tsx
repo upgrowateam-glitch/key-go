@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { CarFront, CheckCircle2, Fuel, Settings2, Sparkles, Users } from 'lucide-react-native';
+import { CarFront, Fuel, Settings2, Sparkles, Users } from 'lucide-react-native';
 import { api, API_URL } from '../../lib/api';
 import { formatDate, formatINR } from '../../lib/format';
 import { joinPhone, phoneProblem, splitPhone, storedPhone } from '../../lib/phone';
@@ -11,7 +11,7 @@ import { DateField } from '../ui/DateField';
 import { CountryCodeButton, usePhoneValue } from '../kit';
 import { AnswerBox, Bot, ChatBackdrop, Chips, InDock, Me, Typing } from './chatParts';
 import { DocumentsStep, type DocSlot } from './DocumentsStep';
-import { MorePapers, PhotoAsk, type ReadDetails } from './PhotoAsk';
+import { RequestSent } from './RequestSent';
 import { aadhaarValid } from '../../lib/aadhaar';
 import { FLEET_PHOTOS } from '../../data/fleetPhotos';
 
@@ -33,8 +33,9 @@ export interface FormInfo {
   branches: { name: string; city: string; address: string; label: string }[];
   minDriverAge: number;
   today: string;
-  /** Set when the answers were already sent and the customer is adding documents. */
+  /** Set when the answers were already sent: the first name (and the phone when status is 'Sent'). */
   name?: string;
+  phone?: string;
   documents?: DocSlot[];
 }
 
@@ -89,14 +90,8 @@ interface Answers {
   careOfRelation?: string;
   /** '' = skipped */
   careOfPhone?: string;
-  /** 'added' once the photo is sent */
-  idPhoto?: string;
-  /** '' = skipped (another ID was used) */
+  /** '' = skipped */
   aadhaarNo?: string;
-  dlPhoto?: string;
-  selfie?: string;
-  /** Optional papers added at the end (kinds); [] = none */
-  morePapers?: string[];
 }
 
 const STEPS = [
@@ -104,7 +99,6 @@ const STEPS = [
   'phone',
   'altPhone',
   'email',
-  'idPhoto',
   'aadhaarNo',
   'dob',
   'fatherName',
@@ -123,15 +117,12 @@ const STEPS = [
   'purpose',
   'trip',
   'licence',
-  'dlPhoto',
   'dlNumber',
   'dlExpiry',
   'careOfName',
   'careOfRelation',
   'careOfPhone',
   'notes',
-  'selfie',
-  'morePapers',
 ] as const;
 type Step = (typeof STEPS)[number];
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', "I don't know"];
@@ -140,7 +131,7 @@ const SAME_ADDRESS = 'Same as address';
 
 /** Questions that are only asked after some answers (licence details, care-of relation and phone). */
 const applies = (a: Answers, s: Step) => {
-  if (s === 'dlPhoto' || s === 'dlNumber' || s === 'dlExpiry') return a.licence === 'Yes';
+  if (s === 'dlNumber' || s === 'dlExpiry') return a.licence === 'Yes';
   if (s === 'careOfRelation' || s === 'careOfPhone') return !!a.careOfName;
   return true;
 };
@@ -190,7 +181,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const input = useRef<TextInput>(null);
   const phoneValue = usePhoneValue(phone, setPhone);
 
-  const [read, setRead] = useState<ReadDetails>({});
   const [docs] = useState<DocSlot[] | null>(info.status === 'Documents' ? (info.documents ?? []) : null);
   const steps = STEPS.filter((s) => applies(a, s));
   const current: Step | 'review' = editing ?? steps.find((s) => !answered(a, s)) ?? 'review';
@@ -237,7 +227,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       if (datesChanged && !('car' in patch)) delete next.car;
       // answers that no longer apply are dropped
       if (next.licence !== 'Yes') {
-        delete next.dlPhoto;
         delete next.dlNumber;
         delete next.dlExpiry;
       }
@@ -383,7 +372,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'email':
         return 'Your email address? (optional)';
       case 'dob':
-        return read.dob && read.dob <= latestDob ? `Your date of birth? I read ${formatDate(read.dob)} from your ID: tap it if it is correct.` : `Your date of birth? You must be 18 or older to book${info.minDriverAge > 18 ? ` (${info.minDriverAge}+ to drive yourself)` : ''}.`;
+        return `Your date of birth? You must be 18 or older to book${info.minDriverAge > 18 ? ` (${info.minDriverAge}+ to drive yourself)` : ''}.`;
       case 'pickupDate':
         return 'When do you want to pick up the car?';
       case 'pickupTime':
@@ -394,16 +383,8 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return 'And the return time?';
       case 'branch':
         return 'Where will you collect the car? Tap a KeyGo branch, or type another place.';
-      case 'idPhoto':
-        return 'Please take a photo of the front of your Aadhaar card (or another government ID). I will read the details from it.';
       case 'aadhaarNo':
-        return read.aadhaarNo ? 'I read this Aadhaar number from your photo. Tap it if it is correct, or type the right number.' : 'Your Aadhaar number? (tap Skip if you sent another ID)';
-      case 'dlPhoto':
-        return 'Please take a photo of the front of your driving licence. I will read the number and expiry date from it.';
-      case 'selfie':
-        return 'Last thing: take a selfie, so KeyGo can match you with your ID. Face the camera in good light, no cap or sunglasses.';
-      case 'morePapers':
-        return 'Do you want to add the back of your ID or licence, or an address proof? (optional)';
+        return 'Your Aadhaar number? It is kept encrypted. (tap Skip if you do not have one)';
       case 'driver':
         return 'Will you drive yourself, or do you want a KeyGo driver?';
       case 'car':
@@ -431,9 +412,9 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'pinCode':
         return a.category === 'Abroad' ? 'The postal code of your address?' : 'The PIN code of your address?';
       case 'dlNumber':
-        return read.dlNumber ? 'I read this licence number from your photo. Tap it if it is correct, or type the right number.' : 'Your driving licence number?';
+        return 'Your driving licence number?';
       case 'dlExpiry':
-        return read.dlExpiry ? `Your licence is valid till ${formatDate(read.dlExpiry)}? Tap it if correct, or choose the right date.` : 'When does your licence expire? (the "Valid till" date)';
+        return 'When does your licence expire? (the "Valid till" date)';
       case 'careOfName':
         return 'Someone we can contact in an emergency (care of)? Type their name, or tap Skip.';
       case 'careOfRelation':
@@ -498,16 +479,8 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return a.careOfRelation!;
       case 'careOfPhone':
         return a.careOfPhone ? showPhone(a.careOfPhone) : 'Skip';
-      case 'idPhoto':
-        return 'ID photo sent';
       case 'aadhaarNo':
         return a.aadhaarNo ? `XXXX XXXX ${a.aadhaarNo.slice(-4)}` : 'Skip';
-      case 'dlPhoto':
-        return 'Licence photo sent';
-      case 'selfie':
-        return 'Selfie sent';
-      case 'morePapers':
-        return a.morePapers?.length ? `${a.morePapers.length} more paper${a.morePapers.length === 1 ? '' : 's'} sent` : 'No, that is all';
     }
   };
 
@@ -555,7 +528,6 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'dob':
         return (
           <>
-            {read.dob && read.dob <= latestDob ? <Chips options={[{ label: formatDate(read.dob), value: read.dob }]} onPick={(v) => answer({ dob: v })} /> : null}
           <View>
             <DateField birthday label="Date of birth" value={a.dob ?? ''} onChange={(v) => answer({ dob: v })} max={textToYmd(latestDob)!} placeholder="Choose your date of birth" />
           </View>
@@ -606,21 +578,13 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
             <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Or type a place, e.g. Kannur railway station" label="Pickup place" />
           </>
         );
-      case 'idPhoto':
-        return <PhotoAsk token={token} kind="id_front" reading onDone={(r) => { setRead((p) => ({ ...p, ...r })); answer({ idPhoto: 'added' }); }} />;
       case 'aadhaarNo':
         return (
           <>
-            <Chips options={[...(read.aadhaarNo ? [{ label: read.aadhaarNo }] : []), { label: 'Skip', value: '' }]} onPick={(v) => answer({ aadhaarNo: v })} />
+            <Chips options={[{ label: 'Skip', value: '' }]} onPick={(v) => answer({ aadhaarNo: v })} />
             <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="12-digit Aadhaar number" label="Aadhaar number" keyboardType="number-pad" />
           </>
         );
-      case 'dlPhoto':
-        return <PhotoAsk token={token} kind="dl_front" reading onDone={(r) => { setRead((p) => ({ ...p, ...r })); answer({ dlPhoto: 'added' }); }} />;
-      case 'selfie':
-        return <PhotoAsk token={token} kind="selfie" selfie onDone={() => answer({ selfie: 'added' })} />;
-      case 'morePapers':
-        return <MorePapers token={token} kinds={[...(a.licence === 'Yes' ? ['dl_back'] : []), 'id_back', 'address_proof']} onDone={(kinds) => answer({ morePapers: kinds })} />;
       case 'driver':
         return (
           <Chips
@@ -693,14 +657,12 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       case 'dlNumber':
         return (
           <>
-            {read.dlNumber ? <Chips options={[{ label: read.dlNumber }]} onPick={(v) => answer({ dlNumber: v })} /> : null}
             <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="e.g. KL13 20190012345" label="Licence number" autoCapitalize="characters" />
           </>
         );
       case 'dlExpiry':
         return (
           <>
-            {read.dlExpiry && read.dlExpiry >= ymdToText(todayYmd()) ? <Chips options={[{ label: formatDate(read.dlExpiry), value: read.dlExpiry }]} onPick={(v) => answer({ dlExpiry: v })} /> : null}
           <View>
             <DateField label="Licence valid till" value={a.dlExpiry ?? ''} onChange={(v) => answer({ dlExpiry: v })} min={todayYmd()} placeholder="Choose the expiry date" />
           </View>
@@ -726,8 +688,8 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   };
 
   const done = steps.filter((s) => answered(a, s)).length;
-  // the car list and the extra papers are too big for the answer bar, so they show in the chat
-  const inChat = current === 'car' || current === 'morePapers';
+  // the car list is too big for the answer bar, so it shows in the chat
+  const inChat = current === 'car';
   const showUntil = STEPS.indexOf(current as Step);
 
   if (docs && !sent) {
@@ -745,13 +707,9 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
 
   if (sent) {
     return (
-      <View style={styles.sent}>
-        <CheckCircle2 size={44} color={colors.success} />
-        <Text style={styles.sentTitle}>Request sent</Text>
-        <Text style={styles.sentText}>
-          Thank you{first ? `, ${first}` : ''}! KeyGo will check your request and documents and contact you on WhatsApp{a.phone ? ` (${showPhone(a.phone)})` : ''}. Your booking is confirmed only after KeyGo confirms it.
-        </Text>
-      </View>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+        <RequestSent token={token} name={a.name} phone={a.phone ? showPhone(a.phone) : undefined} />
+      </ScrollView>
     );
   }
 
@@ -845,7 +803,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
                   <Text style={styles.link}>Cancel – don&apos;t change</Text>
                 </Pressable>
               ) : null}
-              {inChat ? <Text style={styles.dockHint}>{current === 'car' ? 'Tap a car above to choose it.' : 'Add a paper above, or tap “No, that is all”.'}</Text> : widget(current)}
+              {inChat ? <Text style={styles.dockHint}>Tap a car above to choose it.</Text> : widget(current)}
               {problem ? <Text style={styles.problem}>{problem}</Text> : null}
             </>
           )}
@@ -1043,7 +1001,4 @@ const makeStyles = (colors: ThemeColors) =>
     estimateNote: { color: colors.muted, fontSize: 12, marginTop: 4 },
     submit: { height: 52, borderRadius: 26, backgroundColor: colors.highlight, alignItems: 'center', justifyContent: 'center' },
     submitText: { color: colors.onHighlight, fontSize: 16, fontWeight: '800' },
-    sent: { alignItems: 'center', gap: 10, padding: 28 },
-    sentTitle: { color: colors.txt, fontSize: 22, fontWeight: '800' },
-    sentText: { color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center' },
   });

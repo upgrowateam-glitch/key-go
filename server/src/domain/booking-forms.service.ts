@@ -10,6 +10,8 @@ import { phoneProblem, storedPhone } from './phone';
 import { computeQuote, type Rates, type Term } from './pricing';
 import { wallNow } from './booking-rules';
 import { IdentityService } from '../identity/identity.service';
+import { IdentityLinksService } from '../identity/identity-links.service';
+import { portalBase } from '../common/portal-url';
 import { kindLabel } from '../identity/identity-kinds';
 import { aadhaarValid, readAadhaar, readLicence, readText } from '../identity/ocr';
 import { encrypt } from '../common/crypto';
@@ -92,6 +94,7 @@ export class BookingFormsService {
     private readonly bookings: BookingsService,
     private readonly identity: IdentityService,
     private readonly whatsapp: WhatsAppService,
+    private readonly links: IdentityLinksService,
   ) {}
 
   /** The WhatsApp message with the link (also used by the admin app when it opens WhatsApp itself). */
@@ -127,7 +130,7 @@ export class BookingFormsService {
 
   // ---------------------------------------------------------------- staff
 
-  async create(input: { name?: unknown; phone?: unknown }, by: string, site: string) {
+  async create(input: { name?: unknown; phone?: unknown }, by: string, site: string, portal?: string) {
     const name = text(input.name, 80);
     const phoneRaw = text(input.phone, 24);
     if (phoneRaw) {
@@ -140,6 +143,8 @@ export class BookingFormsService {
     return this.store.put(FORMS, id, {
       token,
       url: `${site}/request/${token}`,
+      // the admin site whose upload page (/verify) the customer is sent to for their documents
+      ...(portal ? { portal } : {}),
       status: 'Open',
       createdAt: now.toISOString(),
       createdBy: by,
@@ -158,7 +163,15 @@ export class BookingFormsService {
         f.pendingDocs = {};
       }
     }
-    return all.map(({ pendingDocs: _p, ...rest }) => rest);
+    // how far each customer is with their documents (uploaded on KeyGo's upload page after sending the form)
+    const ids = [...new Set(all.map((f) => f.customerId).filter((x): x is string => typeof x === 'string'))];
+    const docs = ids.length ? await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: { in: ids } }, select: { ownerId: true, kind: true, status: true } }) : [];
+    return all.map(({ pendingDocs: _p, portal: _s, ...rest }) => {
+      if (typeof rest.customerId !== 'string') return rest;
+      const needed = ['selfie', 'id_front', ...((rest.answers as Json | undefined)?.hasLicence === 'Yes' ? ['dl_front'] : [])];
+      const mine = docs.filter((d) => d.ownerId === rest.customerId && needed.includes(d.kind));
+      return { ...rest, docs: { needed: needed.length, uploaded: mine.length, verified: mine.filter((d) => d.status === 'VERIFIED').length, rejected: mine.filter((d) => d.status === 'REJECTED').length } };
+    });
   }
 
   private async releasePhotos(f: Json) {
@@ -281,7 +294,11 @@ export class BookingFormsService {
   // ---------------------------------------------------------------- customer (the link is the only permission)
 
   async describe(token: string) {
-    const f = await this.openForm(token, ['Open', 'Documents']);
+    const f = await this.openForm(token, ['Open', 'Documents', 'Submitted', 'Accepted']);
+    // already sent: the page shows "Request sent" with the button to upload documents
+    if (f.status === 'Submitted' || f.status === 'Accepted') {
+      return { status: 'Sent', expiresAt: f.expiresAt, name: text((f.answers as Json | undefined)?.name, 80).split(/\s+/)[0], phone: (f.answers as Json | undefined)?.phone };
+    }
     const [company, branches, policies] = await Promise.all([
       this.store.setting<Json>('settings.company', {}),
       this.store.setting<unknown>('settings.branches', []),
@@ -325,9 +342,8 @@ export class BookingFormsService {
       if (!car) throw new ConflictException('Sorry, that car was just booked for these dates. Choose another car, or let KeyGo suggest one.');
       a.vehicleName = car.name;
     }
+    // documents are uploaded afterwards on KeyGo's upload page (photos sent by an older version of the form are kept)
     const pending = (f.pendingDocs ?? {}) as Record<string, string>;
-    const missing = REQUIRED_DOCS.filter((k) => this.formDocs(a).includes(k) && !pending[k]);
-    if (missing.length) throw new BadRequestException(`Please add: ${missing.map((k) => this.docLabel(k)).join(', ')}.`);
     const aadhaar = text(body.aadhaarNo, 20).replace(/\D/g, '');
     if (aadhaar && !aadhaarValid(aadhaar)) throw new BadRequestException('That Aadhaar number is not valid. Check it, or skip it.');
     if (aadhaar) a.aadhaarLast4 = aadhaar.slice(-4);
@@ -360,9 +376,22 @@ export class BookingFormsService {
     await this.store.notify({
       type: 'booking',
       title: 'New booking form request',
-      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}, with ${kept.length} document photo${kept.length === 1 ? '' : 's'}. Open Bookings → Booking Forms to accept or decline.`,
+      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}. They were asked to upload their documents. Open Bookings → Booking Forms to accept or decline.`,
     });
     return { status: saved?.status, ref: f.id };
+  }
+
+  /**
+   * A 30-minute upload page (KeyGo's /verify page) for the customer of a sent form, so they can add their ID, licence
+   * and selfie. Opening it again gives a fresh page while the form link is valid and the request was not declined.
+   */
+  async uploadLink(token: string, corsOrigins: string | undefined) {
+    const f = await this.openForm(token, ['Open', 'Submitted', 'Accepted']);
+    if (f.status === 'Open') throw new BadRequestException('Send your booking request first, then upload your documents.');
+    if (typeof f.customerId !== 'string') throw new GoneException('This request has no customer yet. KeyGo will contact you on WhatsApp.');
+    const first = text((f.answers as Json | undefined)?.name, 80) || 'Customer';
+    const link = await this.links.create('customer', f.customerId, 'booking-form', { name: `${first} (booking form)` });
+    return { url: `${portalBase(corsOrigins, typeof f.portal === 'string' ? f.portal : undefined)}/verify?token=${encodeURIComponent(link.token)}`, expiresAt: link.expiresAt };
   }
 
   private docLabel(kind: string) {
@@ -442,7 +471,9 @@ export class BookingFormsService {
     const f = this.withStatus({ ...(row.data as Json), id: row.id });
     if (f.status === 'Expired') throw new GoneException('This link has expired. Ask KeyGo to send you a new one.');
     if (f.status === 'Cancelled') throw new GoneException('This link was cancelled. Ask KeyGo to send you a new one.');
-    if (f.status === 'Documents' && Date.parse(String(f.expiresAt)) < Date.now()) throw new GoneException('This link has expired. KeyGo will contact you on WhatsApp.');
+    if ((f.status === 'Documents' || ((f.status === 'Submitted' || f.status === 'Accepted') && allowed.includes(String(f.status)))) && Date.parse(String(f.expiresAt)) < Date.now()) {
+      throw new GoneException('This link has expired. KeyGo will contact you on WhatsApp.');
+    }
     if (f.status === 'Documents' && !allowed.includes('Documents')) throw new GoneException('Your answers are already saved. Add your documents to finish.');
     if (!allowed.includes(String(f.status))) throw new GoneException('This form has already been sent. KeyGo will contact you on WhatsApp.');
     return f;

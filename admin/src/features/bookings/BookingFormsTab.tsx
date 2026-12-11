@@ -211,8 +211,10 @@ export function BookingFormsTab() {
 
 function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: BookingForm; onShare: () => void; onCancel: () => void; onAccept: () => void; onDecline: () => void }) {
   const styles = useThemedStyles(makeStyles);
+  const colors = useThemeColors();
   const router = useRouter();
   const a = f.answers;
+  const docs = f.docs && f.status !== 'Cancelled' && f.status !== 'Declined' ? docsLine(f.docs, colors) : null;
   const opt = (label: string, v?: string): [string, string][] => (v ? [[label, v]] : []);
   const rows: [string, string][] = a
     ? [
@@ -272,6 +274,12 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
           {f.customerAdded ? ' · new customer added' : ''}
           {f.decidedBy ? ` · by ${f.decidedBy}` : ''}. Verify their documents, then confirm it in Quotes.
         </Text>
+      ) : null}
+      {docs ? (
+        <View style={[styles.docs, { backgroundColor: docs.bg, borderColor: docs.border }]}>
+          <FileText size={15} color={docs.color} />
+          <Text style={[styles.docsText, { color: docs.color }]}>{docs.text}</Text>
+        </View>
       ) : null}
       {f.status === 'Documents' ? <Text style={styles.note}>The customer sent their answers and is adding their live photo and documents. You can already accept or decline.</Text> : null}
       {f.status === 'Declined' ? <Text style={styles.note}>Declined{f.decidedBy ? ` by ${f.decidedBy}` : ''}: {f.declineReason}</Text> : null}
@@ -563,12 +571,24 @@ function DeclineSheet({ form, onClose, onDone }: { form: BookingForm; onClose: (
   );
 }
 
+/** How far the customer is with their documents (they upload them on KeyGo's upload page after sending the form). */
+function docsLine(d: NonNullable<BookingForm['docs']>, colors: ThemeColors) {
+  const tone = (c: string, bg: string) => ({ color: c, bg, border: c });
+  if (d.rejected) return { text: `${d.rejected} document${d.rejected === 1 ? '' : 's'} rejected · the customer must send ${d.rejected === 1 ? 'it' : 'them'} again`, ...tone(colors.danger, colors.dangerGlow) };
+  if (d.verified >= d.needed) return { text: `Documents verified (${d.verified} of ${d.needed})`, ...tone(colors.success, colors.successGlow) };
+  if (d.uploaded >= d.needed) return { text: `Documents uploaded (${d.uploaded} of ${d.needed}) · open Customer & documents to verify them`, ...tone(colors.info, colors.infoGlow) };
+  if (d.uploaded) return { text: `Documents: ${d.uploaded} of ${d.needed} uploaded · waiting for the rest`, ...tone(colors.warning, colors.warningGlow) };
+  return { text: `Documents: none uploaded yet (${d.needed} needed)`, ...tone(colors.warning, colors.warningGlow) };
+}
+
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     lead: { color: colors.muted, fontSize: 13, lineHeight: 19 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
     error: { color: colors.danger, fontSize: 13 },
     note: { color: colors.txt, fontSize: 13, lineHeight: 19, marginTop: 10 },
+    docs: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
+    docsText: { flex: 1, fontSize: 13, fontWeight: '700' },
     cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 4 },
     name: { color: colors.txt, fontSize: 16, fontWeight: '700' },
     sub: { color: colors.muted, fontSize: 12, marginTop: 2 },

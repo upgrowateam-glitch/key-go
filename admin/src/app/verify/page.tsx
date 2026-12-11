@@ -92,7 +92,8 @@ function VerifyPage() {
     );
   }
 
-  const self = info.via === 'customer-link';
+  // the customer's own page: from the app, or after sending a booking form
+  const self = info.via === 'customer-link' || info.via === 'booking-form';
 
   return (
     <Page>

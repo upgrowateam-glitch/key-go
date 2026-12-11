@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import Head from 'expo-router/head';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CircleAlert, Moon, Sun } from 'lucide-react-native';
 import { KeyGoMark } from '../../components/ui/KeyGoLogo';
 import { RequestChat, type FormInfo } from '../../components/request/RequestChat';
+import { RequestSent } from '../../components/request/RequestSent';
+import { joinPhone, splitPhone } from '../../lib/phone';
 import { api } from '../../lib/api';
 import { buildDarkTheme, ColorsOverride, useThemeColors, useThemedStyles, useThemeSettings, type ThemeColors } from '../../theme';
 
@@ -144,6 +146,11 @@ function FormPage({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
           </View>
         ) : !info ? (
           <ActivityIndicator color={colors.primaryText} style={{ marginTop: 60 }} />
+        ) : info.status === 'Sent' ? (
+          // opened again after sending: the button to upload documents
+          <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+            <RequestSent token={token!} name={info.name} phone={info.phone ? joinPhone(splitPhone(info.phone).country, splitPhone(info.phone).national) || info.phone : undefined} />
+          </ScrollView>
         ) : (
           <RequestChat token={token!} info={info} />
         )}

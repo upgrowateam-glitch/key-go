@@ -56,6 +56,8 @@ export interface BookingForm {
   declineReason?: string;
   bookingId?: string;
   customerId?: string;
+  /** The customer's ID, licence and selfie: how many are needed, uploaded, verified and rejected. */
+  docs?: { needed: number; uploaded: number; verified: number; rejected: number };
   customerAdded?: boolean;
   assignedVehicleName?: string;
 }
@@ -80,7 +82,7 @@ export interface FreeCar {
 const SITE = process.env.NEXT_PUBLIC_CUSTOMER_URL || undefined;
 
 export const listForms = () => api<BookingForm[]>('/admin/booking-forms');
-export const createForm = (body: { name?: string; phone?: string }) => api<BookingForm>('/admin/booking-forms', { method: 'POST', body: { ...body, siteUrl: SITE } });
+export const createForm = (body: { name?: string; phone?: string }) => api<BookingForm>('/admin/booking-forms', { method: 'POST', body: { ...body, siteUrl: SITE, adminUrl: typeof window !== 'undefined' ? window.location.origin : undefined } });
 /** Sends the link from KeyGo's WhatsApp number (System → WhatsApp & SMS); the phone is saved on the link. */
 export const sendFormOnWhatsApp = (id: string, phone?: string) =>
   api<{ to: string; form: BookingForm }>(`/admin/booking-forms/${encodeURIComponent(id)}/whatsapp`, { method: 'POST', body: { phone } });

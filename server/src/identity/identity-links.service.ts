@@ -12,8 +12,8 @@ const MAX_UPLOADS = 40;
 interface Link {
   ownerType: OwnerType;
   ownerId: string;
-  /** staff-phone (QR code shown by staff) or customer-link (the customer's own, from the app) */
-  via: 'staff-phone' | 'customer-link';
+  /** staff-phone (QR code shown by staff), customer-link (the customer's own, from the app) or booking-form (after a booking form) */
+  via: 'staff-phone' | 'customer-link' | 'booking-form';
   actor: Actor;
   kinds: string[];
   expiresAt: number;
@@ -46,7 +46,7 @@ export class IdentityLinksService {
     this.sweep();
     for (const [k, l] of this.links) if (l.ownerType === ownerType && l.ownerId === ownerId && l.via === via) this.links.delete(k);
     const token = randomBytes(32).toString('base64url');
-    const kinds = via === 'customer-link' ? CUSTOMER_LINK_KINDS : OWNER_KINDS[ownerType];
+    const kinds = via === 'staff-phone' ? OWNER_KINDS[ownerType] : CUSTOMER_LINK_KINDS;
     const expiresAt = Date.now() + LINK_MINUTES * 60_000;
     this.links.set(hash(token), { ownerType, ownerId, via, actor, kinds, expiresAt, uploads: 0 });
     return { token, expiresAt: new Date(expiresAt).toISOString() };
@@ -92,6 +92,11 @@ export class IdentityLinksService {
     const l = this.link(token);
     if (!l.kinds.includes(kind)) throw new BadRequestException('This document cannot be added with this link.');
     if (l.uploads >= MAX_UPLOADS) throw new BadRequestException('This link has been used many times. Ask for a new one.');
+    // a booking form only knows a phone number, so its page can add documents but never replace one KeyGo has checked
+    if (l.via === 'booking-form') {
+      const current = await this.prisma.identityDocument.findUnique({ where: { ownerType_ownerId_kind: { ownerType: l.ownerType, ownerId: l.ownerId, kind } }, select: { status: true } });
+      if (current?.status === 'VERIFIED') throw new BadRequestException(`KeyGo has already checked your ${kindLabel(l.ownerType, kind).toLowerCase()}. There is no need to send it again.`);
+    }
     l.uploads++;
     const saved = await this.identity.upload(l.ownerType, l.ownerId, kind, file, l.actor, l.via);
     return { kind: saved.kind, label: saved.label, status: saved.status };

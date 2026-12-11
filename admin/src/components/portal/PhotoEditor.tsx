@@ -91,12 +91,18 @@ export function PhotoEditor({
 
   useEffect(() => {
     const url = URL.createObjectURL(file);
+    let live = true;
     setSrc(url);
+    setError('');
+    // a load cut short by the clean-up below (a new photo, or the page re-running this) is ignored
     loadImage(url).then(
-      (img) => setNatural({ w: img.naturalWidth, h: img.naturalHeight }),
-      (e: Error) => setError(e.message)
+      (img) => live && setNatural({ w: img.naturalWidth, h: img.naturalHeight }),
+      (e: Error) => live && setError(e.message)
     );
-    return () => URL.revokeObjectURL(url);
+    return () => {
+      live = false;
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
 
   // "Original" keeps the photo's own shape (turned on its side when rotated a quarter turn)

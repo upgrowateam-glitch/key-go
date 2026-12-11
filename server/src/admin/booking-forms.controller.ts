@@ -4,7 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { MAX_IDENTITY_BYTES } from '../identity/identity.service';
 import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
-import { customerSiteBase } from '../common/portal-url';
+import { customerSiteBase, portalBase } from '../common/portal-url';
 import { BookingFormsService } from '../domain/booking-forms.service';
 import type { Json } from '../domain/mappers';
 
@@ -28,9 +28,16 @@ export class BookingFormsController {
   @Post()
   @Can('bookings', 'edit')
   @ApiOperation({ summary: 'A new 7-day booking form link for one customer (name and phone optional)' })
-  create(@Body() body: { name?: string; phone?: string; siteUrl?: string }, @CurrentUser() me: AuthPayload) {
+  create(@Body() body: { name?: string; phone?: string; siteUrl?: string; adminUrl?: string }, @CurrentUser() me: AuthPayload) {
     const site = customerSiteBase(this.config.get('CORS_ORIGINS'), body?.siteUrl);
-    return this.forms.create(body ?? {}, me.name, site);
+    // the admin site the customer's document upload page opens on (an allowed site only)
+    let portal: string | undefined;
+    try {
+      portal = body?.adminUrl ? portalBase(this.config.get('CORS_ORIGINS'), body.adminUrl) : undefined;
+    } catch {
+      portal = undefined;
+    }
+    return this.forms.create({ name: body?.name, phone: body?.phone }, me.name, site, portal);
   }
 
   @Post(':id/whatsapp')
@@ -73,7 +80,10 @@ export class BookingFormsController {
 @ApiTags('public')
 @Controller('public/booking-forms/:token')
 export class PublicBookingFormsController {
-  constructor(private readonly forms: BookingFormsService) {}
+  constructor(
+    private readonly forms: BookingFormsService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'What the form needs: branches, pre-filled name and phone, minimum age' })
@@ -91,6 +101,12 @@ export class PublicBookingFormsController {
   @ApiOperation({ summary: 'Send the answers (once); the customer then adds their documents' })
   submit(@Param('token') token: string, @Body() body: Json) {
     return this.forms.submit(token, body ?? {});
+  }
+
+  @Post('upload-link')
+  @ApiOperation({ summary: 'After sending: a 30-minute KeyGo page for uploading the ID, licence and selfie' })
+  uploadLink(@Param('token') token: string) {
+    return this.forms.uploadLink(token, this.config.get('CORS_ORIGINS'));
   }
 
   @Post('photos/:kind')

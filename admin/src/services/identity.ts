@@ -87,7 +87,7 @@ export const saveAadhaar = (customerId: string, aadhaarNo: string) => api<{ aadh
 export interface IdentityLinkInfo {
   ownerType: OwnerType;
   firstName: string;
-  via: 'staff-phone' | 'customer-link';
+  via: 'staff-phone' | 'customer-link' | 'booking-form';
   expiresAt: string;
   slots: { kind: string; label: string; photoOnly: boolean; camera: 'user' | 'environment'; status: string; rejectReason?: string }[];
 }
