@@ -1,5 +1,5 @@
 import React, { ReactNode } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { BarChart3 } from 'lucide-react-native';
 import { toneColors, type Tone } from '../../components/kit';
@@ -37,15 +37,17 @@ export function DashTile({
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const c = toneColors(colors, tone);
+  // small phones: the icon sits above the label so long words (Maintenance) are not pushed out of the tile
+  const narrow = useWindowDimensions().width < 360;
   const Body = (onPress ? TouchableOpacity : View) as React.ComponentType<React.ComponentProps<typeof TouchableOpacity>>;
   return (
     <Body accessibilityRole={onPress ? 'button' : undefined} onPress={onPress} style={styles.tile}>
       <Wave color={c.text} opacity={0.12} />
-      <View style={styles.tileTop}>
-        <Text style={[styles.tileLabel, accentLabel && { color: c.text }]} numberOfLines={1}>
+      <View style={[styles.tileTop, narrow && { flexDirection: 'column-reverse', alignItems: 'flex-start' }]}>
+        <Text style={[styles.tileLabel, accentLabel && { color: c.text }]} numberOfLines={2}>
           {label}
         </Text>
-        <View style={[styles.tileIcon, { backgroundColor: c.bg }]}>{icon(c.text)}</View>
+        <View style={[styles.tileIcon, narrow && { width: 34, height: 34, borderRadius: 17 }, { backgroundColor: c.bg }]}>{icon(c.text)}</View>
       </View>
       <Text style={styles.tileValue} numberOfLines={1}>
         {value}
@@ -169,7 +171,7 @@ const makeStyles = (colors: ThemeColors) =>
     } as never,
     ringTile: { backgroundColor: colors.primary, borderColor: colors.primary, minHeight: 156 },
     tileTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-    tileLabel: { color: colors.txt, fontSize: 14, fontWeight: '600', flexShrink: 1, marginTop: 4 },
+    tileLabel: { color: colors.txt, fontSize: 14, fontWeight: '600', flexShrink: 1, marginTop: 4, marginRight: 6 },
     tileIcon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
     tileIconSmall: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
     tileValue: { color: colors.txt, fontSize: 30, fontWeight: '800', letterSpacing: -0.5, marginTop: 6 },

@@ -5,6 +5,7 @@ import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 import { initials } from '../../lib/format';
 import { Tone, toneColors } from './controls';
+import { TabScroller } from './TabScroller';
 
 // ---------------------------------------------------------------- KPI tile
 
@@ -29,7 +30,7 @@ export function StatTile({ label, value, hint, tone = 'primary', icon, emphasis,
   const body = (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={[styles.statLabel, { color: sub }]} numberOfLines={1}>
+        <Text style={[styles.statLabel, { color: sub }]} numberOfLines={2}>
           {label}
         </Text>
         {icon ? (
@@ -278,7 +279,7 @@ export function PageTabs<T extends string>({
   const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.tabsWrap}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsBar}>
+      <TabScroller activeIndex={tabs.indexOf(value)} fadeColor={colors.bg} contentContainerStyle={styles.tabsBar}>
         {tabs.map((t) => {
           const active = t === value;
           return (
@@ -292,7 +293,7 @@ export function PageTabs<T extends string>({
             </TouchableOpacity>
           );
         })}
-      </ScrollView>
+      </TabScroller>
     </View>
   );
 }
@@ -343,6 +344,7 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: 12,
       fontWeight: '600',
       flex: 1,
+      marginRight: 6,
     },
     statIcon: {
       width: 30,

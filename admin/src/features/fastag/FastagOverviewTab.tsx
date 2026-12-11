@@ -175,7 +175,7 @@ export default function FastagOverviewTab() {
                       <Text style={styles.balanceLabel}>Balance · alert &lt; {formatINR(lowThresholdOf(v))}</Text>
                       <Text style={[styles.balance, low && { color: colors.danger }]}>{formatINR(v.fastagBalance)}</Text>
                     </View>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, flexShrink: 1 }}>
                       <Button label="Account" size="sm" variant="ghost" icon={(c) => <Pencil size={13} color={c} />} onPress={() => openEditAccount(v)} />
                       <Button label="Set balance" size="sm" variant="ghost" onPress={() => openBalance(v)} />
                       <Button label="Record recharge" size="sm" variant={low ? 'primary' : 'outline'} icon={(c) => <Plus size={14} color={c} />} onPress={() => openRecharge(v)} />
@@ -259,7 +259,7 @@ const makeStyles = (colors: ThemeColors) =>
     cellTitle: { color: colors.txt, fontSize: 14, fontWeight: '700' },
     cellSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
     iconBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
-    balanceRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 14, gap: 8 },
+    balanceRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 14, gap: 8 },
     balanceLabel: { color: colors.muted, fontSize: 11, fontWeight: '600' },
     balance: { color: colors.txt, fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
   });

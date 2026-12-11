@@ -8,7 +8,15 @@ import { WithStore } from '../notifications/listControls';
 import { FormActions, isEmail } from './formParts';
 
 export default function CompanyProfileTab() {
-  return <WithStore store={companyStore}>{(profile, save) => <ProfileForm profile={profile} save={save} />}</WithStore>;
+  return <WithStore store={companyStore}>{(profile, save) => <ProfileForm profile={withBlanks(profile)} save={save} />}</WithStore>;
+}
+
+/** A detail that was never saved counts as empty, so the form always opens (and asks for it). */
+const FIELDS = ['name', 'legalName', 'gstin', 'pan', 'phone', 'email', 'website', 'address', 'supportHours', 'roadsidePhone'] as const;
+function withBlanks(profile: Partial<CompanyProfile> | null | undefined): CompanyProfile {
+  const p = { ...(profile ?? {}) } as CompanyProfile;
+  for (const k of FIELDS) if (typeof p[k] !== 'string') p[k] = '';
+  return p;
 }
 
 function ProfileForm({ profile, save }: { profile: CompanyProfile; save: (p: CompanyProfile) => void }) {

@@ -134,11 +134,14 @@ export default function OpsDashboardScreen() {
           <Text style={styles.dateText}>Today · {formatDate(today)}</Text>
         </View>
       </View>
-      <View style={styles.headerActions}>
-          <Button label="New booking" icon={(c) => <Plus size={16} color={c} />} onPress={() => open('/bookings?tab=create-booking')} />
-          <Button label="Add vehicle" variant="outline" icon={(c) => <Car size={16} color={c} />} onPress={() => open('/fleet')} />
-          <Button label="Staff punch" variant="outline" icon={(c) => <Clock size={16} color={c} />} onPress={() => open('/people?tab=attendance')} />
-          <Button label="Inspect car" variant="outline" icon={(c) => <ClipboardList size={16} color={c} />} onPress={() => open('/inspections')} />
+      {/* phones: a 2 × 2 grid across the full width */}
+      <View style={[styles.headerActions, isPhone && { width: '100%' }]}>
+        {[
+          <Button key="b" label="New booking" fullWidth={isPhone} icon={(c) => <Plus size={16} color={c} />} onPress={() => open('/bookings?tab=create-booking')} />,
+          <Button key="v" label="Add vehicle" fullWidth={isPhone} variant="outline" icon={(c) => <Car size={16} color={c} />} onPress={() => open('/fleet')} />,
+          <Button key="p" label="Staff punch" fullWidth={isPhone} variant="outline" icon={(c) => <Clock size={16} color={c} />} onPress={() => open('/people?tab=attendance')} />,
+          <Button key="i" label="Inspect car" fullWidth={isPhone} variant="outline" icon={(c) => <ClipboardList size={16} color={c} />} onPress={() => open('/inspections')} />,
+        ].map((b) => (isPhone ? <View key={b.key} style={{ flexBasis: '45%', flexGrow: 1 }}>{b}</View> : b))}
       </View>
     </View>
   );

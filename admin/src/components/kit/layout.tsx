@@ -123,14 +123,16 @@ interface SectionProps {
 /** A titled group of content within a page. */
 export function Section({ title, subtitle, action, children, style }: SectionProps) {
   const styles = useThemedStyles(makeStyles);
+  const { isPhone } = useResponsive();
   return (
     <View style={[{ marginTop: 24 }, style]}>
-      <View style={styles.sectionHead}>
-        <View style={{ flex: 1 }}>
+      {/* on phones the buttons go under the title (full width, wrapping) instead of squeezing it */}
+      <View style={[styles.sectionHead, isPhone && action ? { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch' } : null]}>
+        <View style={isPhone ? (action ? null : { flex: 1 }) : { flex: 1, minWidth: 180 }}>
           <Text style={styles.sectionTitle}>{title}</Text>
           {subtitle ? <Text style={styles.sectionSub}>{subtitle}</Text> : null}
         </View>
-        {action}
+        {action ? <View style={isPhone ? null : { flexShrink: 1, maxWidth: '100%' }}>{action}</View> : null}
       </View>
       {children}
     </View>
@@ -268,6 +270,7 @@ const makeStyles = (colors: ThemeColors) =>
     },
     sectionHead: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'flex-end',
       gap: 12,
       marginBottom: 12,

@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { LucideIcon } from 'lucide-react-native';
 import { daysBetween, formatDate } from '../../lib/format';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
+import { TabScroller } from '../../components/kit/TabScroller';
 
 /** Look-only building blocks for the vehicle pages (no behaviour of their own). */
 
@@ -41,7 +42,7 @@ export function VehicleTabs<T extends string>({
   const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.tabsBar}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, padding: 4 }}>
+      <TabScroller activeIndex={tabs.findIndex((t) => t.label === value)} fadeColor={colors.card} contentContainerStyle={{ gap: 6, padding: 4 }}>
         {tabs.map(({ label, icon: Icon }) => {
           const active = label === value;
           return (
@@ -59,7 +60,7 @@ export function VehicleTabs<T extends string>({
             </Pressable>
           );
         })}
-      </ScrollView>
+      </TabScroller>
     </View>
   );
 }
