@@ -11,6 +11,9 @@ import { computeQuote, type Rates, type Term } from './pricing';
 import { wallNow } from './booking-rules';
 import { IdentityService } from '../identity/identity.service';
 import { kindLabel } from '../identity/identity-kinds';
+import { aadhaarValid, readAadhaar, readLicence, readText } from '../identity/ocr';
+import { encrypt } from '../common/crypto';
+import { WhatsAppService } from '../whatsapp/whatsapp.service';
 
 /** Collection of booking form links and the requests customers send through them. */
 const FORMS = 'bookingForms';
@@ -58,6 +61,10 @@ export interface FormAnswers {
   careOfName?: string;
   careOfRelation?: string;
   careOfPhone?: string;
+  /** Only the last 4 digits are kept with the request; the full number is saved encrypted on the customer. */
+  aadhaarLast4?: string;
+  /** Document photos sent with the answers. */
+  documents?: string[];
 }
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -84,7 +91,39 @@ export class BookingFormsService {
     private readonly store: StoreService,
     private readonly bookings: BookingsService,
     private readonly identity: IdentityService,
+    private readonly whatsapp: WhatsAppService,
   ) {}
+
+  /** The WhatsApp message with the link (also used by the admin app when it opens WhatsApp itself). */
+  private inviteText(f: Json) {
+    const name = text((f.prefill as Json | undefined)?.name, 80).split(/\s+/)[0] || 'there';
+    return [
+      `Hi ${name} 👋`,
+      '',
+      '*Book your KeyGo car* 🚗',
+      'Answer a few quick questions, choose a car that is free on your dates and add your documents. We confirm on WhatsApp.',
+      '',
+      `👉 ${f.url}`,
+      '',
+      '_The link is only for you and works for 7 days._',
+      '— Team KeyGo',
+    ].join('\n');
+  }
+
+  /** Sends the link from KeyGo's own WhatsApp number (linked in System → WhatsApp & SMS). */
+  async sendOnWhatsApp(id: string, input: { phone?: unknown }, by: string) {
+    const f = await this.mustGet(id);
+    if (f.status !== 'Open') throw new BadRequestException('This link can no longer be used. Make a new one.');
+    const raw = text(input.phone, 24) || text((f.prefill as Json | undefined)?.phone, 24);
+    if (!raw) throw new BadRequestException('Enter the customer’s WhatsApp number.');
+    const problem = phoneProblem(raw, true);
+    if (problem) throw new BadRequestException(problem);
+    const phone = storedPhone(raw)!;
+    const sent = await this.whatsapp.sendText(phone, this.inviteText(f));
+    const prefill = { ...((f.prefill ?? {}) as Json), phone };
+    const saved = await this.store.patch(FORMS, id, { prefill, sentTo: phone, sentAt: new Date().toISOString(), sentBy: by });
+    return { to: sent.to, form: this.withStatus(saved!) };
+  }
 
   // ---------------------------------------------------------------- staff
 
@@ -110,13 +149,53 @@ export class BookingFormsService {
   }
 
   async list() {
-    return (await this.store.list(FORMS)).map((f) => this.withStatus(f));
+    const all = (await this.store.list(FORMS)).map((f) => this.withStatus(f));
+    // photos of links that expired unanswered are let go (the storage clean-up removes them a week later)
+    for (const f of all) {
+      if (f.status === 'Expired' && f.pendingDocs && Object.keys(f.pendingDocs as Json).length) {
+        await this.releasePhotos(f);
+        await this.store.patch(FORMS, f.id as string, { pendingDocs: {} });
+        f.pendingDocs = {};
+      }
+    }
+    return all.map(({ pendingDocs: _p, ...rest }) => rest);
+  }
+
+  private async releasePhotos(f: Json) {
+    for (const fileId of Object.values((f.pendingDocs ?? {}) as Record<string, string>)) await this.identity.dropSealed(fileId).catch(() => undefined);
+  }
+
+  /**
+   * A document photo sent during the chat (before the answers): stored encrypted and kept with the form until the
+   * customer sends it. The front of a licence or Aadhaar card is read to fill in the details for the customer to check.
+   */
+  async addPhoto(token: string, kind: string, file: Express.Multer.File | undefined) {
+    const f = await this.openForm(token);
+    if (!FORM_DOCS.includes(kind)) throw new BadRequestException('This document cannot be added here.');
+    const count = this.uploads.get(f.id as string) ?? 0;
+    if (count >= MAX_FORM_UPLOADS) throw new BadRequestException('Too many uploads on this link. Please call KeyGo.');
+    this.uploads.set(f.id as string, count + 1);
+    const sealed = await this.identity.seal(kind, file, 'Customer (booking form)');
+    // read before saving the record, so a slow read does not hold the link
+    let read: Json = {};
+    if (sealed.type.startsWith('image/') && (kind === 'dl_front' || kind === 'id_front')) {
+      const text = await readText(file!.buffer);
+      read = kind === 'dl_front' ? readLicence(text) : readAadhaar(text);
+    }
+    const latest = (await this.store.get(FORMS, f.id as string)) ?? f;
+    const pending = { ...((latest.pendingDocs ?? {}) as Record<string, string>) };
+    const old = pending[kind];
+    pending[kind] = sealed.id;
+    await this.store.patch(FORMS, f.id as string, { pendingDocs: pending });
+    if (old) await this.identity.dropSealed(old).catch(() => undefined);
+    return { kind, added: Object.keys(pending), read: Object.fromEntries(Object.entries(read).filter(([, v]) => v)) };
   }
 
   async cancel(id: string, by: string) {
     const f = await this.mustGet(id);
     if (f.status !== 'Open') throw new BadRequestException('Only a link that is still waiting for the customer can be cancelled.');
-    return this.withStatus((await this.store.patch(FORMS, id, { status: 'Cancelled', decidedAt: new Date().toISOString(), decidedBy: by }))!);
+    await this.releasePhotos(f);
+    return this.withStatus((await this.store.patch(FORMS, id, { status: 'Cancelled', decidedAt: new Date().toISOString(), decidedBy: by, pendingDocs: {} }))!);
   }
 
   async decline(id: string, reason: unknown, by: string) {
@@ -246,16 +325,48 @@ export class BookingFormsService {
       if (!car) throw new ConflictException('Sorry, that car was just booked for these dates. Choose another car, or let KeyGo suggest one.');
       a.vehicleName = car.name;
     }
-    // the customer is added now, so their documents are stored with them (encrypted, as from the app)
-    const customer = await this.findOrAddCustomer(a);
+    const pending = (f.pendingDocs ?? {}) as Record<string, string>;
+    const missing = REQUIRED_DOCS.filter((k) => this.formDocs(a).includes(k) && !pending[k]);
+    if (missing.length) throw new BadRequestException(`Please add: ${missing.map((k) => this.docLabel(k)).join(', ')}.`);
+    const aadhaar = text(body.aadhaarNo, 20).replace(/\D/g, '');
+    if (aadhaar && !aadhaarValid(aadhaar)) throw new BadRequestException('That Aadhaar number is not valid. Check it, or skip it.');
+    if (aadhaar) a.aadhaarLast4 = aadhaar.slice(-4);
+
+    // the customer is added now, and the photos are stored with them (encrypted, as from the app)
+    const customer = await this.findOrAddCustomer(a, undefined, aadhaar || undefined);
+    const actor = { name: `${a.name} (booking form)` };
+    const kept: string[] = [];
+    for (const [kind, fileId] of Object.entries(pending)) {
+      const current = await this.prisma.identityDocument.findUnique({ where: { ownerType_ownerId_kind: { ownerType: 'customer', ownerId: customer.id, kind } } });
+      // a document KeyGo already checked is kept: a link never replaces it
+      if (current?.status === 'VERIFIED') {
+        await this.identity.dropSealed(fileId).catch(() => undefined);
+        continue;
+      }
+      await this.identity.attach('customer', customer.id, kind, fileId, actor, 'booking-form');
+      kept.push(kind);
+    }
+    a.documents = Object.keys(pending);
+    const now = new Date().toISOString();
     const saved = await this.store.patch(FORMS, f.id as string, {
-      status: 'Documents',
-      answeredAt: new Date().toISOString(),
+      status: 'Submitted',
+      answeredAt: now,
+      submittedAt: now,
       answers: a as unknown as Json,
       customerId: customer.id,
       customerAdded: customer.added,
+      pendingDocs: {},
     });
-    return { status: saved?.status, ref: f.id, documents: await this.docSlots(saved!) };
+    await this.store.notify({
+      type: 'booking',
+      title: 'New booking form request',
+      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}, with ${kept.length} document photo${kept.length === 1 ? '' : 's'}. Open Bookings → Booking Forms to accept or decline.`,
+    });
+    return { status: saved?.status, ref: f.id };
+  }
+
+  private docLabel(kind: string) {
+    return kind === 'selfie' ? 'Selfie' : kind === 'id_front' ? 'Aadhaar / ID card (front)' : kind === 'id_back' ? 'Aadhaar / ID card (back)' : kindLabel('customer', kind);
   }
 
   /** Adds one document (photo or PDF) for the customer of a form in the documents step. */
@@ -301,7 +412,7 @@ export class BookingFormsService {
       const d = docs.find((x) => x.kind === kind);
       return {
         kind,
-        label: kind === 'selfie' ? 'Live photo' : kind === 'id_front' ? 'Aadhaar / ID card (front)' : kind === 'id_back' ? 'Aadhaar / ID card (back)' : kindLabel('customer', kind),
+        label: this.docLabel(kind),
         required: REQUIRED_DOCS.includes(kind),
         added: !!d && d.status !== 'REJECTED',
         checked: d?.status === 'VERIFIED',
@@ -496,7 +607,7 @@ export class BookingFormsService {
   }
 
   /** The customer with this phone number, or a new customer record from the form (no app sign-in). */
-  private async findOrAddCustomer(a: FormAnswers, knownId?: string) {
+  private async findOrAddCustomer(a: FormAnswers, knownId?: string, aadhaarNo?: string) {
     if (knownId) {
       const known = await this.prisma.customer.findUnique({ where: { id: knownId } });
       if (known) return { ...known, added: false };
@@ -521,6 +632,10 @@ export class BookingFormsService {
       if (!existing.careOfName && profile.careOfName) blanks.careOfName = profile.careOfName;
       if (!existing.careOfRelation && profile.careOfRelation) blanks.careOfRelation = profile.careOfRelation;
       if (!existing.careOfPhone && profile.careOfPhone) blanks.careOfPhone = profile.careOfPhone;
+      if (!existing.aadhaarNoEnc && aadhaarNo) {
+        blanks.aadhaarNoEnc = encrypt(aadhaarNo);
+        blanks.aadhaarLast4 = aadhaarNo.slice(-4);
+      }
       const details = (existing.details && typeof existing.details === 'object' ? existing.details : {}) as Json;
       const newDetails = Object.fromEntries(Object.entries(extra).filter(([k, v]) => v && !details[k]));
       if (Object.keys(newDetails).length) blanks.details = { ...details, ...newDetails } as Prisma.InputJsonValue;
@@ -536,6 +651,7 @@ export class BookingFormsService {
       dob: a.dob,
       ...profile,
       ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v)),
+      ...(aadhaarNo ? { aadhaarNo } : {}),
       addedFrom: 'Booking form',
     });
     if (a.email && (await this.prisma.customer.count({ where: { email: data.email } }))) data.email = null;

@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { Ban, CalendarCheck, Car, CheckCircle2, Copy, FileText, Link2, MessageCircle, Plus, QrCode, RefreshCw, X } from 'lucide-react-native';
+import { Ban, CalendarCheck, Car, CheckCircle2, Copy, Download, FileText, Link2, MessageCircle, Plus, QrCode, RefreshCw, Share2, X } from 'lucide-react-native';
 import QRCode from 'qrcode';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,7 +8,8 @@ import { useApp } from '../../context/AppContext';
 import { API_URL } from '../../lib/api';
 import { formatDate, formatINR } from '../../lib/format';
 import { joinPhone, splitPhone } from '../../lib/phone';
-import { acceptForm, cancelForm, carsForForm, createForm, declineForm, listForms, type BookingForm, type FormStatus, type FreeCar } from '../../services/bookingForms';
+import { qrCardPng, shareOrDownload } from './qrCard';
+import { acceptForm, sendFormOnWhatsApp, cancelForm, carsForForm, createForm, declineForm, listForms, type BookingForm, type FormStatus, type FreeCar } from '../../services/bookingForms';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 
 const FILTERS = ['Waiting for you', 'Sent links', 'Done', 'All'] as const;
@@ -57,7 +58,17 @@ function useOpenAfterMount() {
 }
 
 const inviteText = (f: BookingForm) =>
-  `Hi ${first(formName(f) === 'Customer not named yet' ? '' : formName(f))}, book your KeyGo car here: ${f.url}\n\nAnswer a few quick questions and choose a car that is free on your dates. The link works for 7 days.`;
+  [
+    `Hi ${first(formName(f) === 'Customer not named yet' ? '' : formName(f))} 👋`,
+    '',
+    '*Book your KeyGo car* 🚗',
+    'Answer a few quick questions, choose a car that is free on your dates and add your documents. We confirm on WhatsApp.',
+    '',
+    `👉 ${f.url}`,
+    '',
+    '_The link is only for you and works for 7 days._',
+    '— Team KeyGo',
+  ].join('\n');
 
 /**
  * Booking form links: staff make a link for one customer and send it; the customer answers a short chat (no app or
@@ -328,15 +339,22 @@ function NewLinkSheet({ onClose, onCreated }: { onClose: () => void; onCreated: 
   );
 }
 
-function ShareSheet({ form, onClose }: { form: BookingForm; onClose: () => void }) {
+function ShareSheet({ form: initial, onClose }: { form: BookingForm; onClose: () => void }) {
   const colors = useThemeColors();
   const shown = useOpenAfterMount();
+  const { showToast } = useApp();
+  const [form, setForm] = useState(initial);
   const [copied, setCopied] = useState(false);
   const [qr, setQr] = useState('');
   const [showQr, setShowQr] = useState(false);
+  const [phone, setPhone] = useState(initial.prefill?.phone ?? '');
+  const [sending, setSending] = useState(false);
+  const [sentTo, setSentTo] = useState('');
+  const [waError, setWaError] = useState('');
+  const [cardBusy, setCardBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    QRCode.toDataURL(form.url, { margin: 1, width: 480, errorCorrectionLevel: 'M' })
+    QRCode.toDataURL(form.url, { margin: 1, width: 480, errorCorrectionLevel: 'M', color: { dark: '#0C3B2E', light: '#FFFFFF' } })
       .then((d) => live && setQr(d))
       .catch(() => undefined);
     return () => {
@@ -351,21 +369,65 @@ function ShareSheet({ form, onClose }: { form: BookingForm; onClose: () => void 
       setCopied(false);
     }
   };
+  /** Sent by KeyGo's own WhatsApp number from the server: nothing opens on this computer. */
+  const sendWhatsApp = async () => {
+    if (sending) return;
+    setSending(true);
+    setWaError('');
+    try {
+      const res = await sendFormOnWhatsApp(form.id, phone.replace(/^\+\d+\s*$/, '').trim() || undefined);
+      setForm(res.form);
+      setSentTo(res.to);
+      showToast(`Link sent on WhatsApp to ${res.to}.`);
+    } catch (e) {
+      setWaError(e instanceof Error ? e.message : 'Could not send on WhatsApp.');
+    }
+    setSending(false);
+  };
+  const card = async (share: boolean) => {
+    setCardBusy(true);
+    try {
+      const until = new Date(form.expiresAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
+      const blob = await qrCardPng(form.url, form.prefill?.name || undefined, until);
+      const how = await shareOrDownload(blob, `KeyGo-booking-QR-${form.id}.png`, share);
+      if (how === 'downloaded') showToast('QR card saved. Attach it in WhatsApp, or print it.');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not make the QR card.');
+    }
+    setCardBusy(false);
+  };
   return (
     <FormSheet visible={shown} title={`Form link${form.prefill?.name ? ` for ${form.prefill.name}` : ''}`} onClose={onClose} onSubmit={onClose} footer={<Button label="Done" onPress={onClose} />}>
       <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: 12 }}>
         Send this link to the customer. They open it on their phone, answer a few questions and choose a free car. It works for 7 days and can be sent once. Anyone with the link can fill it, so send it only to them.
       </Text>
       <Field label="Link" value={form.url} editable={false} />
+      <PhoneField label="Customer's WhatsApp number" value={phone} onChangeText={(v) => { setPhone(v); setWaError(''); setSentTo(''); }} placeholder="98765 43210" />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <Button label={copied ? 'Copied' : 'Copy link'} icon={(c) => <Copy size={15} color={c} />} onPress={copy} />
-        <Button label="Send on WhatsApp" variant="outline" icon={(c) => <MessageCircle size={15} color={c} />} onPress={() => Linking.openURL(waLink(form.prefill?.phone, inviteText(form)))} />
+        <Button
+          label={sending ? 'Sending…' : sentTo ? 'Sent ✓ Send again' : 'Send on WhatsApp'}
+          icon={(c) => <MessageCircle size={15} color={c} />}
+          onPress={sendWhatsApp}
+          disabled={sending}
+        />
+        <Button label={copied ? 'Copied' : 'Copy link'} variant="outline" icon={(c) => <Copy size={15} color={c} />} onPress={copy} />
         <Button label={showQr ? 'Hide QR code' : 'QR code'} variant="outline" icon={(c) => <QrCode size={15} color={c} />} onPress={() => setShowQr((v) => !v)} />
       </View>
+      {sentTo ? <Text style={{ color: colors.success, fontSize: 13, marginTop: 8 }}>Sent from KeyGo&apos;s WhatsApp to {sentTo}.</Text> : null}
+      {waError ? (
+        <View style={{ marginTop: 8, gap: 6 }}>
+          <Text style={{ color: colors.danger, fontSize: 13 }}>Not sent: {waError}</Text>
+          <Button label="Open WhatsApp instead" variant="ghost" icon={(c) => <MessageCircle size={15} color={c} />} onPress={() => Linking.openURL(waLink(phone || form.prefill?.phone, inviteText(form)))} />
+        </View>
+      ) : null}
       {showQr && qr ? (
-        <View style={{ alignItems: 'center', marginTop: 14 }}>
+        <View style={{ alignItems: 'center', marginTop: 14, gap: 8 }}>
           <Image source={{ uri: qr }} style={{ width: 220, height: 220 }} accessibilityLabel="QR code of the form link" />
-          <Text style={{ color: colors.muted, fontSize: 12, marginTop: 6, textAlign: 'center' }}>The customer scans this with their phone camera.</Text>
+          <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>The customer scans this with their phone camera. Download or share it as a KeyGo card to send on WhatsApp or print.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
+            <Button label={cardBusy ? 'Making card…' : 'Share QR'} icon={(c) => <Share2 size={15} color={c} />} onPress={() => void card(true)} disabled={cardBusy} />
+            <Button label="Download QR" variant="outline" icon={(c) => <Download size={15} color={c} />} onPress={() => void card(false)} disabled={cardBusy} />
+          </View>
         </View>
       ) : null}
     </FormSheet>

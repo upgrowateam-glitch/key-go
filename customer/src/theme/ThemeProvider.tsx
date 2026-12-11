@@ -82,6 +82,13 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 };
 
+/** Gives the pages inside it other colours (e.g. dark), leaving the rest of the app as it is. */
+export function ColorsOverride({ colors, children }: { colors: ThemeColors; children: ReactNode }) {
+  const ctx = useThemeSettings();
+  const value = useMemo(() => ({ ...ctx, colors }), [ctx, colors]);
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
 export function useThemeSettings() {
   const ctx = useContext(ThemeContext);
   if (!ctx) throw new Error('useThemeSettings must be used within a ThemeProvider');

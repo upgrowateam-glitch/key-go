@@ -4,3 +4,4 @@ dist/
 *.tsbuildinfo
 # Uploaded files when FILE_STORAGE_DIR points inside the project
 storage/
+.ocr-cache

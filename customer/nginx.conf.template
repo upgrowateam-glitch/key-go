@@ -9,6 +9,11 @@ server {
         try_files $uri $uri.html $uri/ /index.html;
     }
 
+    # Booking form links (/request/<token>) get the page with the link preview (KeyGo picture and title)
+    location /request/ {
+        try_files $uri "/request/[token].html" /index.html;
+    }
+
     # Hashed bundles and assets never change, so browsers may cache them for a long time
     location /_expo/ {
         expires 1y;

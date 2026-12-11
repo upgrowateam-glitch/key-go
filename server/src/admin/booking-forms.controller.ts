@@ -33,6 +33,13 @@ export class BookingFormsController {
     return this.forms.create(body ?? {}, me.name, site);
   }
 
+  @Post(':id/whatsapp')
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: 'Send the link to the customer from KeyGo’s WhatsApp number' })
+  sendWhatsApp(@Param('id') id: string, @Body() body: { phone?: string }, @CurrentUser() me: AuthPayload) {
+    return this.forms.sendOnWhatsApp(id, body ?? {}, me.name);
+  }
+
   @Post(':id/cancel')
   @Can('bookings', 'edit')
   @ApiOperation({ summary: 'Cancel a link the customer has not used yet' })
@@ -84,6 +91,14 @@ export class PublicBookingFormsController {
   @ApiOperation({ summary: 'Send the answers (once); the customer then adds their documents' })
   submit(@Param('token') token: string, @Body() body: Json) {
     return this.forms.submit(token, body ?? {});
+  }
+
+  @Post('photos/:kind')
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Add a document photo during the chat; the front of a licence or Aadhaar card is read to fill in the details' })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IDENTITY_BYTES } }))
+  photo(@Param('token') token: string, @Param('kind') kind: string, @UploadedFile() file: Express.Multer.File | undefined) {
+    return this.forms.addPhoto(token, kind, file);
   }
 
   @Post('documents/:kind')

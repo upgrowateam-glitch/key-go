@@ -27,7 +27,7 @@ const status = (text: string, bg: string, border: string) => ({ text, bg, border
  * Screens must read colors from here (via `useThemeColors`) — never hardcode palette values.
  */
 export function buildTheme(seed: ThemeSeed) {
-  const white = BRAND.white;
+  const white: string = BRAND.white;
 
   // Fills: if neither white nor charcoal text reads well on the chosen color (e.g. mid-grey),
   // nudge the fill just far enough that its text passes WCAG AA.
@@ -58,7 +58,7 @@ export function buildTheme(seed: ThemeSeed) {
     cardElevated: white,
     line: withAlpha(BRAND.charcoal, 0.1),
     lineStrong: withAlpha(BRAND.charcoal, 0.18),
-    txt: BRAND.charcoal,
+    txt: BRAND.charcoal as string,
     muted: '#5B6560',
 
     // --- primary (main actions & navigation) ---
@@ -146,3 +146,48 @@ export const KeyGoRadius = {
   xl: 24,
   pill: 999,
 } as const;
+
+/**
+ * Dark colours for pages that offer a light/dark switch (the booking form). Built on the light theme, so every token
+ * exists; surfaces turn deep green-black, text turns light and the brand green is lifted so it stays readable.
+ */
+export function buildDarkTheme(seed: ThemeSeed): ThemeColors {
+  const base = buildTheme(seed);
+  const bg = '#0B1512';
+  const card = '#14231E';
+  const white = BRAND.white;
+  const primary = ensureContrast(mix(base.primary, '#3DDC97', 0.35), white, 4.5);
+  const primaryText = mix(primary, '#D7F7E8', 0.72);
+  const danger = '#FF8A7A';
+  return {
+    ...base,
+    bg,
+    bg2: '#0F1C18',
+    card,
+    cardElevated: '#1A2C26',
+    line: withAlpha(white, 0.09),
+    lineStrong: withAlpha(white, 0.16),
+    txt: '#E7EEEA',
+    muted: '#9DABA5',
+    primary,
+    onPrimary: white,
+    primaryText,
+    primarySoft: mix(primary, bg, 0.78),
+    primaryBorder: mix(primary, bg, 0.35),
+    accent: primary,
+    accentText: primaryText,
+    accentGlow: mix(primary, bg, 0.78),
+    accentBorder: mix(primary, bg, 0.35),
+    highlightSoft: mix(BRAND.highlight, bg, 0.72),
+    success: '#55D18B',
+    successGlow: mix('#55D18B', bg, 0.82),
+    info: '#7FB2F0',
+    infoGlow: mix('#7FB2F0', bg, 0.82),
+    warning: '#F2B54A',
+    warningGlow: mix('#F2B54A', bg, 0.82),
+    danger,
+    dangerGlow: mix(danger, bg, 0.82),
+    overlay: withAlpha('#000000', 0.6),
+    shadow: '#000000',
+  };
+}

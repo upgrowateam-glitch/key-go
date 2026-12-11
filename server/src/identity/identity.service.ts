@@ -132,12 +132,22 @@ export class IdentityService implements OnModuleInit {
   async upload(ownerType: OwnerType, ownerId: string, kind: string, file: Express.Multer.File | undefined, actor: Actor, via: string) {
     this.ready();
     if (!OWNER_KINDS[ownerType].includes(kind)) throw new BadRequestException('Unknown document position.');
+    const name = await this.ownerName(ownerType, ownerId);
+    const { id } = await this.seal(kind, file, actor.name);
+    return this.attach(ownerType, ownerId, kind, id, actor, via, name);
+  }
+
+  /**
+   * Checks and encrypts one document file and stores it, not yet linked to anyone (booking form photos wait for the
+   * customer record). Returns the stored file id and its type.
+   */
+  async seal(kind: string, file: Express.Multer.File | undefined, uploadedBy: string) {
+    this.ready();
     if (!file) throw new BadRequestException('Attach the document in the "file" field.');
     if (file.size > MAX_IDENTITY_BYTES) throw new BadRequestException('The file is larger than 10 MB.');
     const type = sniffType(file.buffer);
     if (!type) throw new BadRequestException('Only JPG, PNG, WebP photos or PDF files are accepted.');
     if (IMAGE_ONLY.has(kind) && !type.startsWith('image/')) throw new BadRequestException('A photo is needed here (JPG, PNG or WebP).');
-    const name = await this.ownerName(ownerType, ownerId);
 
     const sealed = encryptFile(file.buffer);
     const id = randomUUID();
@@ -152,14 +162,26 @@ export class IdentityService implements OnModuleInit {
         mimeType: type,
         size: file.size,
         path,
-        uploadedBy: actor.name,
+        uploadedBy,
         category: 'identity',
         encrypted: true,
         wrappedKey: sealed.wrappedKey,
         keyId: sealed.keyId,
       },
     });
+    return { id, type };
+  }
 
+  /** Removes a stored document file that was never linked (a booking form photo that was replaced or not used). */
+  async dropSealed(fileId: string) {
+    const linked = await this.prisma.identityDocument.count({ where: { fileId } });
+    if (!linked) await this.deleteStoredFile(fileId);
+  }
+
+  /** Links a stored document file to a customer or driver, replacing the one in the same position. */
+  async attach(ownerType: OwnerType, ownerId: string, kind: string, id: string, actor: Actor, via: string, ownerName?: string) {
+    if (!OWNER_KINDS[ownerType].includes(kind)) throw new BadRequestException('Unknown document position.');
+    const name = ownerName ?? (await this.ownerName(ownerType, ownerId));
     const previous = await this.prisma.identityDocument.findUnique({ where: { ownerType_ownerId_kind: { ownerType, ownerId, kind } } });
     const doc = await this.prisma.identityDocument.upsert({
       where: { ownerType_ownerId_kind: { ownerType, ownerId, kind } },

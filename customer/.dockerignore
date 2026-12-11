@@ -3,4 +3,5 @@ node_modules
 dist
 web-build
 scripts
+!scripts/add-link-preview.mjs
 .env*
