@@ -3,7 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useSearchParams } from 'next/navigation';
-import { Camera, CheckCircle2, CircleAlert, FileUp, ShieldCheck } from 'lucide-react-native';
+import { Camera, CheckCircle2, CircleAlert, FileUp, ShieldCheck, Timer } from 'lucide-react-native';
 import { Button, StatusBadge } from '../../components/kit';
 import { PhotoEditor } from '../../components/portal/PhotoEditor';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
@@ -11,6 +11,7 @@ import type { ApiError } from '../../lib/api';
 import { formatBytes, pickFile, PHOTO_MAX_INPUT_BYTES } from '../../lib/filePicker';
 import { fetchIdentityLink, uploadViaIdentityLink, type IdentityLinkInfo } from '../../services/identity';
 import { useThemeColors } from '../../theme';
+import { useCountdown } from '../../hooks/useCountdown';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 type Slot = IdentityLinkInfo['slots'][number];
@@ -29,6 +30,7 @@ function VerifyPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState('');
+  const countdown = useCountdown(info?.expiresAt);
 
   const load = useCallback(() => {
     if (!token) return setFatal('This link is incomplete. Open it again from the KeyGo app or scan the QR code again.');
@@ -67,13 +69,17 @@ function VerifyPage() {
     setEditing({ slot, file });
   };
 
-  if (fatal) {
+  // the time is up: the server refuses uploads from now on
+  const expired = !!info && countdown.left <= 0;
+  if (fatal || expired) {
     return (
       <Page>
         <View style={{ alignItems: 'center', gap: 12, paddingVertical: 40 }}>
           <CircleAlert size={36} color={colors.danger} />
           <Text style={{ color: colors.txt, fontSize: 18, fontWeight: '700', textAlign: 'center' }}>Link not available</Text>
-          <Text style={{ color: colors.muted, fontSize: 15, textAlign: 'center', lineHeight: 22 }}>{fatal}</Text>
+          <Text style={{ color: colors.muted, fontSize: 15, textAlign: 'center', lineHeight: 22 }}>
+            {fatal || 'This link has expired. Open "Upload documents" in the KeyGo app again, or ask KeyGo staff for a new QR code.'}
+          </Text>
         </View>
       </Page>
     );
@@ -86,7 +92,6 @@ function VerifyPage() {
     );
   }
 
-  const minutes = Math.max(0, Math.ceil((new Date(info.expiresAt).getTime() - Date.now()) / 60000));
   const self = info.via === 'customer-link';
 
   return (
@@ -97,9 +102,12 @@ function VerifyPage() {
         <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 20 }}>
           {self ? 'Add your ID card, driving licence and a selfie. KeyGo checks them before your first pickup.' : 'Take or choose each document, crop it and upload.'}
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 12.5, marginTop: 4 }}>
-          This page works for {minutes} more minute{minutes === 1 ? '' : 's'}.
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, alignSelf: 'flex-start', backgroundColor: countdown.left < 5 * 60000 ? colors.dangerGlow : colors.card, borderColor: countdown.left < 5 * 60000 ? colors.danger : colors.line, borderWidth: 1, borderRadius: 999, paddingVertical: 4, paddingHorizontal: 10 }}>
+          <Timer size={14} color={countdown.left < 5 * 60000 ? colors.danger : colors.muted} />
+          <Text accessibilityLiveRegion="polite" style={{ color: countdown.left < 5 * 60000 ? colors.danger : colors.txt, fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+            This page closes in {countdown.text}
+          </Text>
+        </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
         <ShieldCheck size={18} color={colors.success} />
@@ -157,7 +165,7 @@ function VerifyPage() {
 function Page({ children }: { children: React.ReactNode }) {
   const colors = useThemeColors();
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
+    <ScrollView style={{ height: '100dvh' as never, flexGrow: 0, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
       <View style={{ marginBottom: 16 }}>
         <KeyGoLogo textColor={colors.txt} accentColor={colors.primaryText} />
       </View>

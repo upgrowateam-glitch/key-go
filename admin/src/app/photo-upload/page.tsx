@@ -167,7 +167,7 @@ function PhonePhotos() {
 function Page({ children }: { children: React.ReactNode }) {
   const colors = useThemeColors();
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
+    <ScrollView style={{ height: '100dvh' as never, flexGrow: 0, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: 560, width: '100%', alignSelf: 'center' }}>
       <View style={{ marginBottom: 16 }}>
         <KeyGoLogo textColor={colors.txt} accentColor={colors.primaryText} />
       </View>
