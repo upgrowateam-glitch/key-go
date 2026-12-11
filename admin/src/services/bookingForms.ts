@@ -5,7 +5,8 @@ import { api } from '../lib/api';
  * request (which makes a quotation) or decline it. The server keeps the links; see server booking-forms.service.ts.
  */
 
-export type FormStatus = 'Open' | 'Submitted' | 'Accepted' | 'Declined' | 'Cancelled' | 'Expired';
+/** Documents: the customer sent the answers and is adding a live photo and documents. */
+export type FormStatus = 'Open' | 'Documents' | 'Submitted' | 'Accepted' | 'Declined' | 'Cancelled' | 'Expired';
 
 export interface FormAnswers {
   name: string;
@@ -24,6 +25,18 @@ export interface FormAnswers {
   tripReason: string;
   hasLicence: 'Yes' | 'No';
   notes?: string;
+  fatherName?: string;
+  bloodGroup?: string;
+  altPhone?: string;
+  address?: string;
+  presentAddress?: string;
+  pinCode?: string;
+  category?: 'Regional' | 'Abroad';
+  dlNumber?: string;
+  dlExpiry?: string;
+  careOfName?: string;
+  careOfRelation?: string;
+  careOfPhone?: string;
 }
 
 export interface BookingForm {
@@ -35,6 +48,8 @@ export interface BookingForm {
   expiresAt: string;
   prefill?: { name?: string; phone?: string };
   answers?: FormAnswers;
+  /** When the answers came (before the documents). */
+  answeredAt?: string;
   submittedAt?: string;
   decidedAt?: string;
   decidedBy?: string;
@@ -53,6 +68,8 @@ export interface FreeCar {
   transmission: string;
   fuel: string;
   photo?: string;
+  /** Stock picture of the model (public/images/fleet/<photoKey>.png), used when no photo was uploaded. */
+  photoKey?: string;
   pricePerDay: number;
   driverPerDay: number;
   estimate: number;

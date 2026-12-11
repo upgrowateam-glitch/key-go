@@ -9,14 +9,23 @@ import { adultProblem, customerFromApi, normaliseEmail, type Json } from './mapp
 import { phoneProblem, storedPhone } from './phone';
 import { computeQuote, type Rates, type Term } from './pricing';
 import { wallNow } from './booking-rules';
+import { IdentityService } from '../identity/identity.service';
+import { kindLabel } from '../identity/identity-kinds';
 
 /** Collection of booking form links and the requests customers send through them. */
 const FORMS = 'bookingForms';
 const LINK_DAYS = 7;
 const MAX_TRIP_DAYS = 90;
 const PURPOSES = ['Personal', 'Business', 'Outstation', 'Vacation'] as const;
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+const CATEGORIES = ['Regional', 'Abroad'] as const;
+/** Documents a customer can add on the form, in the order asked; the licence only when they have one. */
+const FORM_DOCS = ['selfie', 'dl_front', 'dl_back', 'id_front', 'id_back', 'address_proof'];
+const REQUIRED_DOCS = ['selfie', 'dl_front', 'id_front'];
+const MAX_FORM_UPLOADS = 40;
 
-export type FormStatus = 'Open' | 'Submitted' | 'Accepted' | 'Declined' | 'Cancelled' | 'Expired';
+/** Open: waiting for the customer. Documents: answers sent, the customer is adding documents. Submitted: sent to staff. */
+export type FormStatus = 'Open' | 'Documents' | 'Submitted' | 'Accepted' | 'Declined' | 'Cancelled' | 'Expired';
 
 export interface FormAnswers {
   name: string;
@@ -36,6 +45,19 @@ export interface FormAnswers {
   tripReason: string;
   hasLicence: 'Yes' | 'No';
   notes?: string;
+  fatherName?: string;
+  bloodGroup?: string;
+  altPhone?: string;
+  address: string;
+  /** "Same as address" or the address where they stay now. */
+  presentAddress: string;
+  pinCode: string;
+  category: 'Regional' | 'Abroad';
+  dlNumber?: string;
+  dlExpiry?: string;
+  careOfName?: string;
+  careOfRelation?: string;
+  careOfPhone?: string;
 }
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -54,11 +76,14 @@ const clock = (v: unknown) => {
 export class BookingFormsService {
   /** Car-list lookups per link in the last 10 minutes (a simple brake on scripted use of a link). */
   private lookups = new Map<string, number[]>();
+  /** Documents added per link (a brake on misuse of a link). */
+  private uploads = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly store: StoreService,
     private readonly bookings: BookingsService,
+    private readonly identity: IdentityService,
   ) {}
 
   // ---------------------------------------------------------------- staff
@@ -96,7 +121,7 @@ export class BookingFormsService {
 
   async decline(id: string, reason: unknown, by: string) {
     const f = await this.mustGet(id);
-    if (f.status !== 'Submitted') throw new BadRequestException('Only a submitted request can be declined.');
+    if (f.status !== 'Submitted' && f.status !== 'Documents') throw new BadRequestException('Only a submitted request can be declined.');
     const why = text(reason, 300);
     if (why.length < 3) throw new BadRequestException('Enter a reason for the customer.');
     return this.withStatus((await this.store.patch(FORMS, id, { status: 'Declined', declineReason: why, decidedAt: new Date().toISOString(), decidedBy: by }))!);
@@ -116,7 +141,7 @@ export class BookingFormsService {
    */
   async accept(id: string, input: { vehicleId?: unknown }, by: string) {
     const f = await this.mustGet(id);
-    if (f.status !== 'Submitted') throw new BadRequestException('Only a submitted request can be accepted.');
+    if (f.status !== 'Submitted' && f.status !== 'Documents') throw new BadRequestException('Only a submitted request can be accepted.');
     const a = f.answers as FormAnswers;
     const vehicleId = text(input.vehicleId, 40) || a.vehicleId || '';
     if (!vehicleId) throw new BadRequestException('Choose the car for this booking.');
@@ -124,7 +149,7 @@ export class BookingFormsService {
     const car = free.find((c) => c.id === vehicleId);
     if (!car) throw new ConflictException('That car is no longer free on these dates. Choose another car.');
 
-    const customer = await this.findOrAddCustomer(a);
+    const customer = await this.findOrAddCustomer(a, typeof f.customerId === 'string' ? f.customerId : undefined);
     const vehicle = await this.bookings.vehicleWithRates(vehicleId);
     const rules = await this.bookings.pricing();
     const rates = this.bookings.ratesFor(vehicle, rules);
@@ -167,17 +192,17 @@ export class BookingFormsService {
       decidedBy: by,
       bookingId: booking.id,
       customerId: customer.id,
-      customerAdded: customer.added,
+      customerAdded: !!(f.customerAdded ?? customer.added),
       assignedVehicleId: vehicle.id,
       assignedVehicleName: vehicle.name,
     });
-    return { form: this.withStatus(saved!), bookingId: booking.id, customerId: customer.id, customerAdded: customer.added };
+    return { form: this.withStatus(saved!), bookingId: booking.id, customerId: customer.id, customerAdded: !!(f.customerAdded ?? customer.added) };
   }
 
   // ---------------------------------------------------------------- customer (the link is the only permission)
 
   async describe(token: string) {
-    const f = await this.openForm(token);
+    const f = await this.openForm(token, ['Open', 'Documents']);
     const [company, branches, policies] = await Promise.all([
       this.store.setting<Json>('settings.company', {}),
       this.store.setting<unknown>('settings.branches', []),
@@ -198,6 +223,7 @@ export class BookingFormsService {
       branches: active,
       minDriverAge: Number((policies as Json).minDriverAge) || 18,
       today: todayIst(),
+      ...(f.status === 'Documents' ? { name: (f.answers as Json)?.name, documents: await this.docSlots(f) } : {}),
     };
   }
 
@@ -220,13 +246,68 @@ export class BookingFormsService {
       if (!car) throw new ConflictException('Sorry, that car was just booked for these dates. Choose another car, or let KeyGo suggest one.');
       a.vehicleName = car.name;
     }
-    const saved = await this.store.patch(FORMS, f.id as string, { status: 'Submitted', submittedAt: new Date().toISOString(), answers: a as unknown as Json });
+    // the customer is added now, so their documents are stored with them (encrypted, as from the app)
+    const customer = await this.findOrAddCustomer(a);
+    const saved = await this.store.patch(FORMS, f.id as string, {
+      status: 'Documents',
+      answeredAt: new Date().toISOString(),
+      answers: a as unknown as Json,
+      customerId: customer.id,
+      customerAdded: customer.added,
+    });
+    return { status: saved?.status, ref: f.id, documents: await this.docSlots(saved!) };
+  }
+
+  /** Adds one document (photo or PDF) for the customer of a form in the documents step. */
+  async uploadDocument(token: string, kind: string, file: Express.Multer.File | undefined) {
+    const f = await this.openForm(token, ['Documents']);
+    const a = f.answers as FormAnswers;
+    if (!this.formDocs(a).includes(kind)) throw new BadRequestException('This document cannot be added here.');
+    const count = this.uploads.get(f.id as string) ?? 0;
+    if (count >= MAX_FORM_UPLOADS) throw new BadRequestException('Too many uploads on this link. Please call KeyGo.');
+    const customerId = String(f.customerId);
+    // a document KeyGo already checked is kept: a link must never replace it
+    const current = await this.prisma.identityDocument.findUnique({ where: { ownerType_ownerId_kind: { ownerType: 'customer', ownerId: customerId, kind } } });
+    if (current?.status === 'VERIFIED') throw new BadRequestException('KeyGo already has this document checked. You do not need to send it again.');
+    this.uploads.set(f.id as string, count + 1);
+    await this.identity.upload('customer', customerId, kind, file, { name: `${a.name} (booking form)` }, 'booking-form');
+    return { documents: await this.docSlots(f) };
+  }
+
+  /** Sends the request to KeyGo once the required documents are added. */
+  async finish(token: string) {
+    const f = await this.openForm(token, ['Documents']);
+    const a = f.answers as FormAnswers;
+    const missing = (await this.docSlots(f)).filter((d) => d.required && !d.added);
+    if (missing.length) throw new BadRequestException(`Please add: ${missing.map((d) => d.label).join(', ')}.`);
+    const saved = await this.store.patch(FORMS, f.id as string, { status: 'Submitted', submittedAt: new Date().toISOString() });
     await this.store.notify({
       type: 'booking',
       title: 'New booking form request',
-      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}. Open Bookings → Booking Forms to accept or decline.`,
+      message: `${a.name} asked for ${a.vehicleName ?? 'a car (KeyGo to suggest)'} from ${a.pickupDate} to ${a.returnDate}, and added their documents. Open Bookings → Booking Forms to accept or decline.`,
     });
     return { status: saved?.status, ref: f.id };
+  }
+
+  private formDocs(a: FormAnswers) {
+    return FORM_DOCS.filter((k) => a.hasLicence === 'Yes' || !k.startsWith('dl_'));
+  }
+
+  /** The documents this form asks for, and which are already on file for the customer. */
+  private async docSlots(f: Json) {
+    const a = f.answers as FormAnswers;
+    const docs = await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: String(f.customerId) }, select: { kind: true, status: true } });
+    return this.formDocs(a).map((kind) => {
+      const d = docs.find((x) => x.kind === kind);
+      return {
+        kind,
+        label: kind === 'selfie' ? 'Live photo' : kind === 'id_front' ? 'Aadhaar / ID card (front)' : kind === 'id_back' ? 'Aadhaar / ID card (back)' : kindLabel('customer', kind),
+        required: REQUIRED_DOCS.includes(kind),
+        added: !!d && d.status !== 'REJECTED',
+        checked: d?.status === 'VERIFIED',
+        photoOnly: kind === 'selfie',
+      };
+    });
   }
 
   // ---------------------------------------------------------------- helpers
@@ -243,14 +324,16 @@ export class BookingFormsService {
   }
 
   /** The form behind a link, if it can still be answered. */
-  private async openForm(token: string) {
+  private async openForm(token: string, allowed: string[] = ['Open']) {
     if (typeof token !== 'string' || token.length < 20 || token.length > 64) throw new NotFoundException('This link is not valid. Ask KeyGo for a new one.');
     const row = await this.prisma.appRecord.findFirst({ where: { collection: FORMS, data: { path: ['token'], equals: token } } });
     if (!row) throw new NotFoundException('This link is not valid. Ask KeyGo for a new one.');
     const f = this.withStatus({ ...(row.data as Json), id: row.id });
     if (f.status === 'Expired') throw new GoneException('This link has expired. Ask KeyGo to send you a new one.');
     if (f.status === 'Cancelled') throw new GoneException('This link was cancelled. Ask KeyGo to send you a new one.');
-    if (f.status !== 'Open') throw new GoneException('This form has already been sent. KeyGo will contact you on WhatsApp.');
+    if (f.status === 'Documents' && Date.parse(String(f.expiresAt)) < Date.now()) throw new GoneException('This link has expired. KeyGo will contact you on WhatsApp.');
+    if (f.status === 'Documents' && !allowed.includes('Documents')) throw new GoneException('Your answers are already saved. Add your documents to finish.');
+    if (!allowed.includes(String(f.status))) throw new GoneException('This form has already been sent. KeyGo will contact you on WhatsApp.');
     return f;
   }
 
@@ -310,6 +393,38 @@ export class BookingFormsService {
     if (tripReason.length < 2) throw new BadRequestException('Tell us where you are going.');
     const hasLicence = body.hasLicence === 'Yes' ? 'Yes' : body.hasLicence === 'No' ? 'No' : null;
     if (!hasLicence) throw new BadRequestException('Tell us if you have a valid driving licence.');
+    const fatherName = text(body.fatherName, 80);
+    const bloodGroup = text(body.bloodGroup, 20);
+    if (bloodGroup && !BLOOD_GROUPS.includes(bloodGroup) && bloodGroup !== "I don't know") throw new BadRequestException('Choose your blood group.');
+    const altRaw = text(body.altPhone, 24);
+    if (altRaw) {
+      const altError = phoneProblem(altRaw, false);
+      if (altError) throw new BadRequestException(`Alternate phone: ${altError}`);
+      if (storedPhone(altRaw) === storedPhone(phoneRaw)) throw new BadRequestException('The alternate phone must be a different number.');
+    }
+    const category = (CATEGORIES as readonly string[]).includes(text(body.category, 20)) ? (text(body.category, 20) as FormAnswers['category']) : null;
+    if (!category) throw new BadRequestException('Choose Regional or Abroad.');
+    const address = text(body.address, 300);
+    if (address.length < 5) throw new BadRequestException('Enter your address.');
+    const presentAddress = text(body.presentAddress, 300) || 'Same as address';
+    const pinCode = text(body.pinCode, 12).toUpperCase();
+    if (category === 'Regional' ? !/^\d{6}$/.test(pinCode) : !/^[A-Z0-9 -]{3,10}$/.test(pinCode)) throw new BadRequestException(category === 'Regional' ? 'Enter the 6-digit PIN code.' : 'Enter your postal code.');
+    let dlNumber = '';
+    let dlExpiry = '';
+    if (hasLicence === 'Yes') {
+      dlNumber = text(body.dlNumber, 30).toUpperCase();
+      if (!/^[A-Z0-9][A-Z0-9 /-]{4,29}$/.test(dlNumber)) throw new BadRequestException('Enter your driving licence number.');
+      dlExpiry = text(body.dlExpiry, 10);
+      if (!isIsoDate(dlExpiry)) throw new BadRequestException('Enter the licence expiry date.');
+      if (dlExpiry < when.returnDate && body.withDriver !== true) throw new BadRequestException('Your licence expires before the return date. Renew it, or choose a KeyGo driver.');
+    }
+    const careOfName = text(body.careOfName, 80);
+    const careOfRelation = text(body.careOfRelation, 40);
+    const careRaw = text(body.careOfPhone, 24);
+    if (careRaw) {
+      const careError = phoneProblem(careRaw, false);
+      if (careError) throw new BadRequestException(`Care-of phone: ${careError}`);
+    }
     return {
       name,
       phone: storedPhone(phoneRaw)!,
@@ -326,6 +441,18 @@ export class BookingFormsService {
       tripReason,
       hasLicence,
       notes: text(body.notes, 500) || undefined,
+      fatherName: fatherName || undefined,
+      bloodGroup: bloodGroup || undefined,
+      altPhone: altRaw ? storedPhone(altRaw)! : undefined,
+      address,
+      presentAddress,
+      pinCode,
+      category,
+      dlNumber: dlNumber || undefined,
+      dlExpiry: dlExpiry || undefined,
+      careOfName: careOfName || undefined,
+      careOfRelation: careOfRelation || undefined,
+      careOfPhone: careRaw ? storedPhone(careRaw)! : undefined,
     };
   }
 
@@ -343,7 +470,7 @@ export class BookingFormsService {
     ]);
     const now = wallNow();
     const busy = new Set(held.filter((b) => (b.status === 'ACTIVE' && b.returnAt < now ? new Date(now.getTime() + 60_000) : b.returnAt) > from).map((b) => b.vehicleId));
-    const free: { id: string; name: string; type: string; seats: number; transmission: string; fuel: string; photo?: string; pricePerDay: number; driverPerDay: number; estimate: number; term: Term }[] = [];
+    const free: { id: string; name: string; type: string; seats: number; transmission: string; fuel: string; photo?: string; photoKey?: string; pricePerDay: number; driverPerDay: number; estimate: number; term: Term }[] = [];
     for (const c of cars) {
       const rates = c.rates as Rates | undefined;
       if (!rates?.daily) continue;
@@ -357,6 +484,8 @@ export class BookingFormsService {
         transmission: String(c.transmission ?? ''),
         fuel: String(c.fuel ?? ''),
         photo: typeof c.mainPhotoPath === 'string' ? c.mainPhotoPath : typeof c.photoUrl === 'string' ? c.photoUrl : undefined,
+        // the stock picture of the model shipped with the apps, shown when no photo was uploaded (as in the app)
+        photoKey: typeof c.photoKey === 'string' && c.photoKey ? c.photoKey : undefined,
         pricePerDay: rates.daily,
         driverPerDay: rates.driverPerDay,
         estimate: computeQuote(rates, days, term, 0, rules.taxRate).total,
@@ -367,12 +496,48 @@ export class BookingFormsService {
   }
 
   /** The customer with this phone number, or a new customer record from the form (no app sign-in). */
-  private async findOrAddCustomer(a: FormAnswers) {
+  private async findOrAddCustomer(a: FormAnswers, knownId?: string) {
+    if (knownId) {
+      const known = await this.prisma.customer.findUnique({ where: { id: knownId } });
+      if (known) return { ...known, added: false };
+    }
     const national = a.phone.startsWith('+91') ? a.phone.slice(3) : undefined;
     const existing = await this.prisma.customer.findFirst({ where: { phone: { in: [a.phone, ...(national ? [national] : [])] } } });
-    if (existing) return { ...existing, added: false };
+    const profile = {
+      address: a.address,
+      dlNumber: a.dlNumber,
+      dlExpiry: a.dlExpiry,
+      careOfName: a.careOfName,
+      careOfRelation: a.careOfRelation,
+      careOfPhone: a.careOfPhone,
+    };
+    const extra: Json = { fatherName: a.fatherName, bloodGroup: a.bloodGroup, altPhone: a.altPhone, presentAddress: a.presentAddress, pinCode: a.pinCode, category: a.category };
+    if (existing) {
+      // a link must not overwrite what KeyGo already has: fill in only the blanks
+      const blanks: Prisma.CustomerUncheckedUpdateInput = {};
+      if (!existing.address && profile.address) blanks.address = profile.address;
+      if (!existing.dlNumber && profile.dlNumber) blanks.dlNumber = profile.dlNumber;
+      if (!existing.dlExpiry && profile.dlExpiry) blanks.dlExpiry = new Date(`${profile.dlExpiry}T00:00:00Z`);
+      if (!existing.careOfName && profile.careOfName) blanks.careOfName = profile.careOfName;
+      if (!existing.careOfRelation && profile.careOfRelation) blanks.careOfRelation = profile.careOfRelation;
+      if (!existing.careOfPhone && profile.careOfPhone) blanks.careOfPhone = profile.careOfPhone;
+      const details = (existing.details && typeof existing.details === 'object' ? existing.details : {}) as Json;
+      const newDetails = Object.fromEntries(Object.entries(extra).filter(([k, v]) => v && !details[k]));
+      if (Object.keys(newDetails).length) blanks.details = { ...details, ...newDetails } as Prisma.InputJsonValue;
+      const updated = Object.keys(blanks).length ? await this.prisma.customer.update({ where: { id: existing.id }, data: blanks }) : existing;
+      return { ...updated, added: false };
+    }
     const [firstName, ...rest] = a.name.split(/\s+/);
-    const data = customerFromApi({ firstName, lastName: rest.join(' '), phone: a.phone, email: a.email, dob: a.dob, addedFrom: 'Booking form' });
+    const data = customerFromApi({
+      firstName,
+      lastName: rest.join(' '),
+      phone: a.phone,
+      email: a.email,
+      dob: a.dob,
+      ...profile,
+      ...Object.fromEntries(Object.entries(extra).filter(([, v]) => v)),
+      addedFrom: 'Booking form',
+    });
     if (a.email && (await this.prisma.customer.count({ where: { email: data.email } }))) data.email = null;
     const created = await this.prisma.customer.create({ data: { ...data, customerCode: await this.freeCustomerCode() } as Prisma.CustomerUncheckedCreateInput });
     return { ...created, added: true };

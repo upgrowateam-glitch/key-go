@@ -296,6 +296,13 @@ export interface Customer {
   careOfName: string;
   careOfRelation: string;
   careOfPhone: string;
+  /** Extra profile details (asked on the booking form; editable here). */
+  fatherName?: string;
+  bloodGroup?: string;
+  altPhone?: string;
+  presentAddress?: string;
+  pinCode?: string;
+  category?: '' | 'Regional' | 'Abroad';
   customerCode: string; // Commission referral code
   documents: CustomerDocument[];
   customerSince: string;

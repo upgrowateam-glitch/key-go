@@ -35,6 +35,12 @@ const blankDraft = (today: string, avatarBg: string): Draft => ({
   careOfName: '',
   careOfRelation: '',
   careOfPhone: '',
+  fatherName: '',
+  bloodGroup: '',
+  altPhone: '',
+  presentAddress: '',
+  pinCode: '',
+  category: '',
   customerCode: '',
   documents: [],
   customerSince: today,
@@ -52,6 +58,12 @@ const AUDITED: { key: keyof Draft; label: string; mask?: (v: string) => string }
   { key: 'email', label: 'Email' },
   { key: 'address', label: 'Address' },
   { key: 'city', label: 'City' },
+  { key: 'presentAddress', label: 'Present address' },
+  { key: 'pinCode', label: 'PIN code' },
+  { key: 'fatherName', label: "Father's name" },
+  { key: 'bloodGroup', label: 'Blood group' },
+  { key: 'altPhone', label: 'Alternate phone' },
+  { key: 'category', label: 'Category' },
   { key: 'aadhaarNo', label: 'Aadhaar / ID number', mask: maskAadhaar },
   { key: 'dlNumber', label: 'Licence number', mask: maskLicence },
   { key: 'dlState', label: 'Licence state' },
@@ -87,6 +99,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Custom
     lastName: !draft.lastName.trim() ? 'Last name is required' : undefined,
     phone: phoneProblem(draft.phone, true),
     careOfPhone: phoneProblem(draft.careOfPhone),
+    altPhone: phoneProblem(draft.altPhone ?? ''),
     dlNumber: !draft.dlNumber.trim() ? 'Driving licence number is required' : licenceUnchanged ? undefined : 'error' in licence ? licence.error : undefined,
     dob: draft.dob && !DATE_RE.test(draft.dob) ? 'Use YYYY-MM-DD' : draft.dob > today ? 'Date of birth is in the future' : draft.dob && `${Number(draft.dob.slice(0, 4)) + 18}${draft.dob.slice(4)}` > today ? 'Customers must be 18 or older' : undefined,
     dlExpiry: draft.dlExpiry && !DATE_RE.test(draft.dlExpiry) ? 'Use YYYY-MM-DD' : undefined,
@@ -175,6 +188,21 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Custom
       <FormRow>
         <Field label="Address" value={draft.address} onChangeText={(v) => set('address', v)} placeholder="House, street, area" />
         <Field label="City" value={draft.city} onChangeText={(v) => set('city', v)} placeholder="City" />
+      </FormRow>
+      <FormRow>
+        <Field label="Present address" value={draft.presentAddress ?? ''} onChangeText={(v) => set('presentAddress', v)} placeholder="Where they stay now, or “Same as address”" />
+        <Field label="PIN code" value={draft.pinCode ?? ''} onChangeText={(v) => set('pinCode', v)} placeholder="670001" />
+      </FormRow>
+      <FormRow>
+        <Field label="Father's name" value={draft.fatherName ?? ''} onChangeText={(v) => set('fatherName', v)} placeholder="Full name" />
+        <Field label="Blood group" value={draft.bloodGroup ?? ''} onChangeText={(v) => set('bloodGroup', v)} placeholder="e.g. O+" />
+      </FormRow>
+      <FormRow>
+        <PhoneField label="Alternate phone" value={draft.altPhone ?? ''} onChangeText={(v) => set('altPhone', v)} error={err('altPhone')} />
+        <View>
+          <Text style={styles.fieldLabel}>Category</Text>
+          <ChipGroup options={['', 'Regional', 'Abroad'] as const} value={draft.category ?? ''} onChange={(v) => set('category', v)} labels={{ '': 'Not set', Regional: 'Regional', Abroad: 'Abroad' }} />
+        </View>
       </FormRow>
 
       <Text style={styles.fieldLabel}>Identity</Text>

@@ -24,6 +24,12 @@ export function OverviewTab({ customer: c }: { customer: Customer }) {
             { label: 'Email', value: c.email || '—' },
             { label: 'Address', value: c.address || '—' },
             { label: 'City', value: c.city || '—' },
+            ...(c.presentAddress ? [{ label: 'Present address', value: c.presentAddress }] : []),
+            ...(c.pinCode ? [{ label: 'PIN code', value: c.pinCode }] : []),
+            ...(c.fatherName ? [{ label: "Father's name", value: c.fatherName }] : []),
+            ...(c.bloodGroup ? [{ label: 'Blood group', value: c.bloodGroup }] : []),
+            ...(c.altPhone ? [{ label: 'Alternate phone', value: c.altPhone }] : []),
+            ...(c.category ? [{ label: 'Category', value: c.category }] : []),
           ]}
         />
       </Card>

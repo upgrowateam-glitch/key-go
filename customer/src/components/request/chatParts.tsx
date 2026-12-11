@@ -68,6 +68,7 @@ export function AnswerBox({
   keyboardType,
   inputRef,
   multiline,
+  autoCapitalize,
 }: {
   value: string;
   onChangeText: (t: string) => void;
@@ -77,6 +78,7 @@ export function AnswerBox({
   keyboardType?: React.ComponentProps<typeof TextInput>['keyboardType'];
   inputRef?: React.RefObject<TextInput | null>;
   multiline?: boolean;
+  autoCapitalize?: React.ComponentProps<typeof TextInput>['autoCapitalize'];
 }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
@@ -90,6 +92,7 @@ export function AnswerBox({
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
         keyboardType={keyboardType}
+        autoCapitalize={autoCapitalize}
         returnKeyType="send"
         blurOnSubmit={!multiline}
         accessibilityLabel={label}

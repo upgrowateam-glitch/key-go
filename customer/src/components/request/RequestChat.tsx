@@ -9,6 +9,12 @@ import { addDaysYmd, textToYmd, todayYmd, ymdToText } from '../ui/DateCalendar';
 import { DateField } from '../ui/DateField';
 import { CountryCodeButton, usePhoneValue } from '../kit';
 import { AnswerBox, Bot, Chips, Me, Typing } from './chatParts';
+import { DocumentsStep, type DocSlot } from './DocumentsStep';
+import { FLEET_PHOTOS } from '../../data/fleetPhotos';
+
+/** The uploaded photo, else the stock picture of the model (as the app shows it). */
+const photoOf = (c: { photo?: string; photoKey?: string }) =>
+  c.photo ? { uri: c.photo.startsWith('/') ? `${API_URL}${c.photo}` : c.photo } : c.photoKey ? FLEET_PHOTOS[c.photoKey] : undefined;
 
 /** "+91 9847527321" for reading (the answer is kept as "+919847527321"). */
 const showPhone = (p: string) => {
@@ -24,6 +30,9 @@ export interface FormInfo {
   branches: { name: string; city: string; address: string; label: string }[];
   minDriverAge: number;
   today: string;
+  /** Set when the answers were already sent and the customer is adding documents. */
+  name?: string;
+  documents?: DocSlot[];
 }
 
 interface Car {
@@ -34,6 +43,8 @@ interface Car {
   transmission: string;
   fuel: string;
   photo?: string;
+  /** Stock picture of the model shipped with the app, used when no photo was uploaded. */
+  photoKey?: string;
   pricePerDay: number;
   driverPerDay: number;
   estimate: number;
@@ -59,10 +70,64 @@ interface Answers {
   licence?: 'Yes' | 'No';
   /** '' = nothing else */
   notes?: string;
+  /** '' = skipped */
+  altPhone?: string;
+  /** '' = skipped */
+  fatherName?: string;
+  bloodGroup?: string;
+  category?: 'Regional' | 'Abroad';
+  address?: string;
+  presentAddress?: string;
+  pinCode?: string;
+  dlNumber?: string;
+  dlExpiry?: string;
+  /** '' = skipped (then no relation or phone is asked) */
+  careOfName?: string;
+  careOfRelation?: string;
+  /** '' = skipped */
+  careOfPhone?: string;
 }
 
-const STEPS = ['name', 'phone', 'email', 'dob', 'pickupDate', 'pickupTime', 'returnDate', 'returnTime', 'branch', 'driver', 'car', 'purpose', 'trip', 'licence', 'notes'] as const;
+const STEPS = [
+  'name',
+  'phone',
+  'altPhone',
+  'email',
+  'dob',
+  'fatherName',
+  'bloodGroup',
+  'category',
+  'address',
+  'presentAddress',
+  'pinCode',
+  'pickupDate',
+  'pickupTime',
+  'returnDate',
+  'returnTime',
+  'branch',
+  'driver',
+  'car',
+  'purpose',
+  'trip',
+  'licence',
+  'dlNumber',
+  'dlExpiry',
+  'careOfName',
+  'careOfRelation',
+  'careOfPhone',
+  'notes',
+] as const;
 type Step = (typeof STEPS)[number];
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', "I don't know"];
+const RELATIONS = ['Father', 'Mother', 'Spouse', 'Brother', 'Sister', 'Friend'];
+const SAME_ADDRESS = 'Same as address';
+
+/** Questions that are only asked after some answers (licence details, care-of relation and phone). */
+const applies = (a: Answers, s: Step) => {
+  if (s === 'dlNumber' || s === 'dlExpiry') return a.licence === 'Yes';
+  if (s === 'careOfRelation' || s === 'careOfPhone') return !!a.careOfName;
+  return true;
+};
 const TIMES = ['08:00 AM', '10:00 AM', '12:00 PM', '03:00 PM', '06:00 PM'];
 const PURPOSES = ['Personal', 'Business', 'Outstation', 'Vacation'];
 
@@ -108,7 +173,9 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const input = useRef<TextInput>(null);
   const phoneValue = usePhoneValue(phone, setPhone);
 
-  const current: Step | 'review' = editing ?? STEPS.find((s) => !answered(a, s)) ?? 'review';
+  const [docs, setDocs] = useState<DocSlot[] | null>(info.status === 'Documents' ? (info.documents ?? []) : null);
+  const steps = STEPS.filter((s) => applies(a, s));
+  const current: Step | 'review' = editing ?? steps.find((s) => !answered(a, s)) ?? 'review';
   const typing = shown !== current;
   const first = (a.name ?? '').split(/\s+/)[0];
   const days = dayCount(a);
@@ -150,6 +217,15 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
       // new dates or driver choice: the car must be chosen again from the cars free then
       const datesChanged = ['pickupDate', 'pickupTime', 'returnDate', 'returnTime', 'withDriver'].some((k) => k in patch && (patch as Record<string, unknown>)[k] !== (prev as Record<string, unknown>)[k]);
       if (datesChanged && !('car' in patch)) delete next.car;
+      // answers that no longer apply are dropped
+      if (next.licence !== 'Yes') {
+        delete next.dlNumber;
+        delete next.dlExpiry;
+      }
+      if (!next.careOfName) {
+        delete next.careOfRelation;
+        delete next.careOfPhone;
+      }
       if ('pickupDate' in patch && next.returnDate && next.pickupDate && next.returnDate < next.pickupDate) {
         delete next.returnDate;
         delete next.returnTime;
@@ -184,6 +260,32 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return answer({ trip: v.slice(0, 200) });
       case 'notes':
         return answer({ notes: v.slice(0, 500) });
+      case 'fatherName':
+        if (v.length < 2) return setProblem("Please type your father's name, or tap Skip.");
+        return answer({ fatherName: v.slice(0, 80) });
+      case 'bloodGroup':
+        return answer({ bloodGroup: v.toUpperCase().replace(/\s/g, '').replace('VE', '').slice(0, 20) });
+      case 'address':
+        if (v.length < 5) return setProblem('Please type your full address.');
+        return answer({ address: v.slice(0, 300) });
+      case 'presentAddress':
+        if (v.length < 5) return setProblem('Please type the full address, or tap "Same as above".');
+        return answer({ presentAddress: v.slice(0, 300) });
+      case 'pinCode': {
+        const pin = v.toUpperCase();
+        if (a.category === 'Abroad' ? !/^[A-Z0-9 -]{3,10}$/.test(pin) : !/^\d{6}$/.test(pin)) return setProblem(a.category === 'Abroad' ? 'Type your postal code.' : 'Type the 6-digit PIN code.');
+        return answer({ pinCode: pin });
+      }
+      case 'dlNumber': {
+        const dl = v.toUpperCase();
+        if (!/^[A-Z0-9][A-Z0-9 /-]{4,29}$/.test(dl)) return setProblem('Type the licence number as printed on your licence.');
+        return answer({ dlNumber: dl });
+      }
+      case 'careOfName':
+        if (v.length < 2) return setProblem('Type their name, or tap Skip.');
+        return answer({ careOfName: v.slice(0, 80) });
+      case 'careOfRelation':
+        return answer({ careOfRelation: v.slice(0, 40) });
     }
   };
 
@@ -197,7 +299,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
     setSending(true);
     setSendError('');
     try {
-      await api(`/public/booking-forms/${encodeURIComponent(token)}`, {
+      const res = await api<{ documents?: DocSlot[] }>(`/public/booking-forms/${encodeURIComponent(token)}`, {
         method: 'POST',
         auth: false,
         body: {
@@ -216,9 +318,22 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
           tripReason: a.trip,
           hasLicence: a.licence,
           notes: a.notes || undefined,
+          altPhone: a.altPhone || undefined,
+          fatherName: a.fatherName || undefined,
+          bloodGroup: a.bloodGroup,
+          category: a.category,
+          address: a.address,
+          presentAddress: a.presentAddress,
+          pinCode: a.pinCode,
+          dlNumber: a.dlNumber,
+          dlExpiry: a.dlExpiry,
+          careOfName: a.careOfName || undefined,
+          careOfRelation: a.careOfRelation,
+          careOfPhone: a.careOfPhone || undefined,
         },
       });
-      setSent(true);
+      // answers saved: now the live photo and documents
+      setDocs(res.documents ?? []);
     } catch (e) {
       setSendError((e as Error).message);
       // the chosen car was just taken: choose again
@@ -264,6 +379,30 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return 'Do you have a valid driving licence?';
       case 'notes':
         return 'Anything else we should know? (child seat, a question, a special request)';
+      case 'altPhone':
+        return 'Another phone number we can call if WhatsApp does not reach you? (optional)';
+      case 'fatherName':
+        return "Your father's name? (optional)";
+      case 'bloodGroup':
+        return 'Your blood group? (kept only for emergencies)';
+      case 'category':
+        return 'Which category are you in?';
+      case 'address':
+        return 'Your permanent address? (house, street, place, district)';
+      case 'presentAddress':
+        return 'Where are you staying now?';
+      case 'pinCode':
+        return a.category === 'Abroad' ? 'The postal code of your address?' : 'The PIN code of your address?';
+      case 'dlNumber':
+        return 'Your driving licence number?';
+      case 'dlExpiry':
+        return 'When does your licence expire? (the "Valid till" date)';
+      case 'careOfName':
+        return 'Someone we can contact in an emergency (care of)? Type their name, or tap Skip.';
+      case 'careOfRelation':
+        return `How is ${a.careOfName} related to you?`;
+      case 'careOfPhone':
+        return `${a.careOfName}'s phone number?`;
     }
   };
   const shownAnswer = (s: Step): string => {
@@ -298,6 +437,30 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         return a.licence!;
       case 'notes':
         return a.notes || "No, that's all";
+      case 'altPhone':
+        return a.altPhone ? showPhone(a.altPhone) : 'Skip';
+      case 'fatherName':
+        return a.fatherName || 'Skip';
+      case 'bloodGroup':
+        return a.bloodGroup!;
+      case 'category':
+        return a.category!;
+      case 'address':
+        return a.address!;
+      case 'presentAddress':
+        return a.presentAddress === SAME_ADDRESS ? 'Same as above' : a.presentAddress!;
+      case 'pinCode':
+        return a.pinCode!;
+      case 'dlNumber':
+        return a.dlNumber!;
+      case 'dlExpiry':
+        return formatDate(a.dlExpiry!);
+      case 'careOfName':
+        return a.careOfName || 'Skip';
+      case 'careOfRelation':
+        return a.careOfRelation!;
+      case 'careOfPhone':
+        return a.careOfPhone ? showPhone(a.careOfPhone) : 'Skip';
     }
   };
 
@@ -423,11 +586,82 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
             <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Type here" label="Anything else" />
           </>
         );
+      case 'altPhone':
+        return <PhoneAsk inputRef={input} label="Alternate phone" mustDiffer={a.phone} onAnswer={(v) => answer({ altPhone: v })} />;
+      case 'fatherName':
+        return (
+          <>
+            <Chips options={[{ label: 'Skip' }]} onPick={() => answer({ fatherName: '' })} />
+            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Father's full name" label="Father's name" />
+          </>
+        );
+      case 'bloodGroup':
+        return <Chips options={BLOOD_GROUPS.map((g) => ({ label: g }))} onPick={(v) => answer({ bloodGroup: v })} />;
+      case 'category':
+        return <Chips options={[{ label: 'Regional' }, { label: 'Abroad' }]} onPick={(v) => answer({ category: v as 'Regional' | 'Abroad' })} />;
+      case 'address':
+        return <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="House name, street, place, district" label="Permanent address" />;
+      case 'presentAddress':
+        return (
+          <>
+            <Chips options={[{ label: 'Same as above', value: SAME_ADDRESS }]} onPick={(v) => answer({ presentAddress: v })} />
+            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Or type where you stay now" label="Present address" />
+          </>
+        );
+      case 'pinCode':
+        return (
+          <AnswerBox
+            inputRef={input}
+            value={text}
+            onChangeText={setText}
+            onSend={sendText}
+            placeholder={a.category === 'Abroad' ? 'Postal code' : '6-digit PIN code'}
+            label="PIN code"
+            keyboardType={a.category === 'Abroad' ? 'default' : 'number-pad'}
+          />
+        );
+      case 'dlNumber':
+        return <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="e.g. KL13 20190012345" label="Licence number" autoCapitalize="characters" />;
+      case 'dlExpiry':
+        return (
+          <View style={styles.indent}>
+            <DateField label="Licence valid till" value={a.dlExpiry ?? ''} onChange={(v) => answer({ dlExpiry: v })} min={todayYmd()} placeholder="Choose the expiry date" />
+          </View>
+        );
+      case 'careOfName':
+        return (
+          <>
+            <Chips options={[{ label: 'Skip' }]} onPick={() => answer({ careOfName: '' })} />
+            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Their full name" label="Care of name" />
+          </>
+        );
+      case 'careOfRelation':
+        return (
+          <>
+            <Chips options={RELATIONS.map((r) => ({ label: r }))} onPick={(v) => answer({ careOfRelation: v })} />
+            <AnswerBox inputRef={input} value={text} onChangeText={setText} onSend={sendText} placeholder="Or type the relation" label="Relation" />
+          </>
+        );
+      case 'careOfPhone':
+        return <PhoneAsk inputRef={input} label="Care of phone" mustDiffer={a.phone} onAnswer={(v) => answer({ careOfPhone: v })} />;
     }
   };
 
-  const done = STEPS.filter((s) => answered(a, s)).length;
+  const done = steps.filter((s) => answered(a, s)).length;
   const showUntil = STEPS.indexOf(current as Step);
+
+  if (docs && !sent) {
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={styles.progressTrack} accessibilityLabel="Last step: documents">
+          <View style={[styles.progressFill, { width: '92%' }]} />
+        </View>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.chat} keyboardShouldPersistTaps="handled">
+          <DocumentsStep token={token} name={a.name ?? info.name ?? ''} slots={docs} onDone={() => setSent(true)} />
+        </ScrollView>
+      </View>
+    );
+  }
 
   if (sent) {
     return (
@@ -435,7 +669,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         <CheckCircle2 size={44} color={colors.success} />
         <Text style={styles.sentTitle}>Request sent</Text>
         <Text style={styles.sentText}>
-          Thank you{first ? `, ${first}` : ''}! KeyGo will check your request and contact you on WhatsApp ({a.phone}). Your booking is confirmed only after KeyGo confirms it.
+          Thank you{first ? `, ${first}` : ''}! KeyGo will check your request and documents and contact you on WhatsApp{a.phone ? ` (${showPhone(a.phone)})` : ''}. Your booking is confirmed only after KeyGo confirms it.
         </Text>
       </View>
     );
@@ -443,11 +677,12 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={styles.progressTrack} accessibilityLabel={`${done} of ${STEPS.length} answered`}>
-        <View style={[styles.progressFill, { width: `${Math.round((done / STEPS.length) * 100)}%` }]} />
+      <View style={styles.progressTrack} accessibilityLabel={`${done} of ${steps.length} answered`}>
+        <View style={[styles.progressFill, { width: `${Math.round((done / steps.length) * 90)}%` }]} />
       </View>
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={styles.chat} keyboardShouldPersistTaps="handled" onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}>
         {STEPS.map((s, i) => {
+          if (!applies(a, s)) return null;
           if (current !== 'review' && i > showUntil) return null;
           if (s === current) {
             return (
@@ -481,10 +716,12 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
               <Typing />
             ) : (
               <>
-                <Bot>Here is your request. Tap any answer above to change it, then send it to KeyGo.</Bot>
+                <Bot>Here is your request. Tap any answer above to change it. Next, you add a live photo and your documents.</Bot>
                 <View style={[styles.summary, styles.indent]}>
                   <Line label="Name" value={a.name!} />
                   <Line label="WhatsApp" value={showPhone(a.phone!)} />
+                  <Line label="Address" value={`${a.address}, ${a.pinCode} · ${a.category}`} />
+                  {a.licence === 'Yes' ? <Line label="Licence" value={`${a.dlNumber} · valid till ${formatDate(a.dlExpiry!)}`} /> : null}
                   <Line label="Pickup" value={`${when(a.pickupDate, a.pickupTime)} · ${a.branch}`} />
                   <Line label="Return" value={when(a.returnDate, a.returnTime)} />
                   <Line label="Car" value={`${shownAnswer('car')}${a.withDriver ? ' · with driver' : ''}`} />
@@ -499,7 +736,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
                 </View>
                 {sendError ? <Text style={styles.problem}>{sendError}</Text> : null}
                 <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={sending} style={[styles.submit, sending && { opacity: 0.6 }]}>
-                  {sending ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.submitText}>Send request</Text>}
+                  {sending ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.submitText}>Next: add documents</Text>}
                 </Pressable>
               </>
             )}
@@ -507,6 +744,50 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
         ) : null}
       </ScrollView>
     </View>
+  );
+}
+
+/** A phone number answer with a country code, or Skip. Answers the stored form ("+919847527321"), or '' when skipped. */
+function PhoneAsk({ label, mustDiffer, onAnswer, inputRef }: { label: string; mustDiffer?: string; onAnswer: (v: string) => void; inputRef: React.RefObject<TextInput | null> }) {
+  const colors = useThemeColors();
+  const styles = useThemedStyles(makeStyles);
+  const [value, setValue] = useState('');
+  const [problem, setProblem] = useState('');
+  const pv = usePhoneValue(value, setValue);
+  const send = () => {
+    const p = phoneProblem(value, true);
+    if (p) return setProblem(p);
+    const stored = storedPhone(value) ?? value;
+    if (mustDiffer && stored === mustDiffer) return setProblem('Type a different number from your WhatsApp number, or tap Skip.');
+    onAnswer(stored);
+  };
+  return (
+    <>
+      <Chips options={[{ label: 'Skip' }]} onPick={() => onAnswer('')} />
+      <View style={styles.phoneRow}>
+        <View style={styles.phoneBox}>
+          <CountryCodeButton country={pv.country} onChange={pv.setCountry} />
+          <TextInput
+            ref={inputRef}
+            value={pv.national}
+            onChangeText={(t) => {
+              pv.setNational(t);
+              setProblem('');
+            }}
+            onSubmitEditing={send}
+            keyboardType="phone-pad"
+            placeholder={pv.country.iso === 'IN' ? '98765 43210' : 'Phone number'}
+            placeholderTextColor={colors.muted}
+            accessibilityLabel={label}
+            style={styles.phoneInput}
+          />
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Send answer" onPress={send} style={styles.sendBtn}>
+          <Text style={styles.sendBtnText}>Send</Text>
+        </Pressable>
+      </View>
+      {problem ? <Text style={styles.problem}>{problem}</Text> : null}
+    </>
   );
 }
 
@@ -569,15 +850,17 @@ function CarList({
         </View>
       ) : null}
       {list?.map((c) => (
-        <Pressable key={c.id} accessibilityRole="button" accessibilityLabel={`${c.name}, ${formatINR(c.pricePerDay)} per day`} onPress={() => onPick({ id: c.id, name: c.name, estimate: c.estimate })} style={styles.car}>
-          {c.photo ? (
-            <Image source={{ uri: c.photo.startsWith('/') ? `${API_URL}${c.photo}` : c.photo }} style={styles.carPhoto} resizeMode="cover" />
+        <Pressable key={c.id} accessibilityRole="button" accessibilityLabel={`${c.name}, ${formatINR(c.pricePerDay)} per day`} onPress={() => onPick({ id: c.id, name: c.name, estimate: c.estimate })} style={styles.carTall}>
+          {photoOf(c) ? (
+            <View style={styles.carHero}>
+              <Image source={photoOf(c)!} style={{ width: '100%', height: '100%' }} resizeMode={c.photo ? 'cover' : 'contain'} accessibilityLabel={`Photo of ${c.name}`} />
+            </View>
           ) : (
-            <View style={[styles.carPhoto, { alignItems: 'center', justifyContent: 'center' }]}>
-              <CarFront size={28} color={colors.muted} />
+            <View style={[styles.carHero, { alignItems: 'center', justifyContent: 'center' }]}>
+              <CarFront size={40} color={colors.muted} />
             </View>
           )}
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ paddingHorizontal: 12, paddingTop: 10, paddingBottom: 12 }}>
             <Text style={styles.carName} numberOfLines={1}>
               {c.name}
             </Text>
@@ -625,6 +908,9 @@ const makeStyles = (colors: ThemeColors) =>
     sendBtnText: { color: colors.onPrimary, fontWeight: '800', fontSize: 14 },
     problem: { color: colors.danger, fontSize: 13, marginLeft: 36 },
     link: { color: colors.primaryText, fontSize: 13.5, fontWeight: '700', marginTop: 2 },
+    carTall: { borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, overflow: 'hidden' },
+    // white, like the stock pictures' own background
+    carHero: { width: '100%', height: 170, backgroundColor: '#FFFFFF' },
     car: { flexDirection: 'row', gap: 12, padding: 10, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card },
     carPhoto: { width: 92, height: 68, borderRadius: 12, backgroundColor: colors.bg },
     carName: { color: colors.txt, fontSize: 15, fontWeight: '800' },

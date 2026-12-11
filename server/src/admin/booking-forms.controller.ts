@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { MAX_IDENTITY_BYTES } from '../identity/identity.service';
 import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
 import { customerSiteBase } from '../common/portal-url';
 import { BookingFormsService } from '../domain/booking-forms.service';
@@ -79,8 +81,22 @@ export class PublicBookingFormsController {
   }
 
   @Post()
-  @ApiOperation({ summary: 'Send the answers (once)' })
+  @ApiOperation({ summary: 'Send the answers (once); the customer then adds their documents' })
   submit(@Param('token') token: string, @Body() body: Json) {
     return this.forms.submit(token, body ?? {});
+  }
+
+  @Post('documents/:kind')
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Add one document (live photo, licence, ID card, address proof) after the answers are sent' })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IDENTITY_BYTES } }))
+  upload(@Param('token') token: string, @Param('kind') kind: string, @UploadedFile() file: Express.Multer.File | undefined) {
+    return this.forms.uploadDocument(token, kind, file);
+  }
+
+  @Post('finish')
+  @ApiOperation({ summary: 'Send the request to KeyGo once the required documents are added' })
+  finish(@Param('token') token: string) {
+    return this.forms.finish(token);
   }
 }

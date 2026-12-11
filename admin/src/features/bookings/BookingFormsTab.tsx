@@ -15,19 +15,20 @@ const FILTERS = ['Waiting for you', 'Sent links', 'Done', 'All'] as const;
 type Filter = (typeof FILTERS)[number];
 const IN_FILTER: Record<Filter, (s: FormStatus) => boolean> = {
   'Waiting for you': (s) => s === 'Submitted',
-  'Sent links': (s) => s === 'Open',
+  'Sent links': (s) => s === 'Open' || s === 'Documents',
   Done: (s) => s === 'Accepted' || s === 'Declined' || s === 'Cancelled' || s === 'Expired',
   All: () => true,
 };
 const STATUS_LABEL: Record<FormStatus, string> = {
   Open: 'Waiting for customer',
+  Documents: 'Adding documents',
   Submitted: 'New request',
   Accepted: 'Accepted',
   Declined: 'Declined',
   Cancelled: 'Link cancelled',
   Expired: 'Link expired',
 };
-const STATUS_TONE: Record<FormStatus, Tone> = { Open: 'info', Submitted: 'warning', Accepted: 'success', Declined: 'danger', Cancelled: 'neutral', Expired: 'neutral' };
+const STATUS_TONE: Record<FormStatus, Tone> = { Open: 'info', Documents: 'violet', Submitted: 'warning', Accepted: 'success', Declined: 'danger', Cancelled: 'neutral', Expired: 'neutral' };
 
 /** "Fri 11 Dec, 2:14 pm" in India time. */
 const when = (iso?: string) =>
@@ -100,7 +101,7 @@ export function BookingFormsTab() {
     () =>
       (forms ?? [])
         .filter((f) => IN_FILTER[filter](f.status))
-        .sort((a, b) => (b.submittedAt ?? b.createdAt).localeCompare(a.submittedAt ?? a.createdAt)),
+        .sort((a, b) => (b.submittedAt ?? b.answeredAt ?? b.createdAt).localeCompare(a.submittedAt ?? a.answeredAt ?? a.createdAt)),
     [forms, filter],
   );
 
@@ -201,11 +202,18 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const a = f.answers;
+  const opt = (label: string, v?: string): [string, string][] => (v ? [[label, v]] : []);
   const rows: [string, string][] = a
     ? [
         ['Phone', showPhone(a.phone)],
+        ...opt('Alternate phone', showPhone(a.altPhone)),
         ['Email', a.email || '—'],
         ['Date of birth', formatDate(a.dob)],
+        ...opt("Father's name", a.fatherName),
+        ...opt('Blood group', a.bloodGroup),
+        ...opt('Category', a.category),
+        ...opt('Address', a.address && `${a.address}${a.pinCode ? ` – ${a.pinCode}` : ''}`),
+        ...opt('Present address', a.presentAddress && (a.presentAddress === 'Same as address' ? 'Same as address' : a.presentAddress)),
         ['Pickup', `${formatDate(a.pickupDate)}, ${a.pickupTime}`],
         ['Return', `${formatDate(a.returnDate)}, ${a.returnTime}`],
         ['Branch', a.branch],
@@ -213,7 +221,8 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
         ['Driver', a.withDriver ? 'With a KeyGo driver' : 'Self-drive'],
         ['Purpose', a.purpose],
         ['Trip', a.tripReason],
-        ['Driving licence', a.hasLicence === 'Yes' ? 'Has a licence' : 'No licence yet'],
+        ['Driving licence', a.hasLicence === 'Yes' ? (a.dlNumber ? `${a.dlNumber}${a.dlExpiry ? ` · valid till ${formatDate(a.dlExpiry)}` : ''}` : 'Has a licence') : 'No licence yet'],
+        ...opt('Care of', a.careOfName && [a.careOfName, a.careOfRelation, showPhone(a.careOfPhone)].filter(Boolean).join(' · ')),
         ...(a.notes ? ([['Notes', a.notes]] as [string, string][]) : []),
       ]
     : [];
@@ -231,7 +240,7 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
       </View>
 
       <Text style={styles.sub}>
-        {f.submittedAt ? `Sent by the customer ${when(f.submittedAt)}` : `Link made ${when(f.createdAt)}${f.createdBy ? ` by ${f.createdBy}` : ''}`}
+        {f.submittedAt ? `Sent by the customer ${when(f.submittedAt)}` : f.answeredAt ? `Answers sent ${when(f.answeredAt)}` : `Link made ${when(f.createdAt)}${f.createdBy ? ` by ${f.createdBy}` : ''}`}
         {f.status === 'Open' ? ` · works until ${when(f.expiresAt)}` : ''}
       </Text>
 
@@ -253,6 +262,7 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
           {f.decidedBy ? ` · by ${f.decidedBy}` : ''}. Verify their documents, then confirm it in Quotes.
         </Text>
       ) : null}
+      {f.status === 'Documents' ? <Text style={styles.note}>The customer sent their answers and is adding their live photo and documents. You can already accept or decline.</Text> : null}
       {f.status === 'Declined' ? <Text style={styles.note}>Declined{f.decidedBy ? ` by ${f.decidedBy}` : ''}: {f.declineReason}</Text> : null}
 
       <View style={styles.actions}>
@@ -262,12 +272,15 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
             <Button label="Cancel link" variant="outline" icon={(c) => <Ban size={15} color={c} />} onPress={onCancel} />
           </>
         ) : null}
-        {f.status === 'Submitted' ? (
+        {f.status === 'Submitted' || f.status === 'Documents' ? (
           <>
             <Button label="Accept" icon={(c) => <CheckCircle2 size={15} color={c} />} onPress={onAccept} />
             <Button label="Decline" variant="outline" icon={(c) => <X size={15} color={c} />} onPress={onDecline} />
             {a ? <Button label="WhatsApp" variant="ghost" icon={(c) => <MessageCircle size={15} color={c} />} onPress={() => Linking.openURL(waLink(a.phone, `Hi ${first(a.name)}, this is KeyGo about your booking request.`))} /> : null}
           </>
+        ) : null}
+        {f.customerId && f.status !== 'Cancelled' ? (
+          <Button label="Customer & documents" variant="outline" icon={(c) => <FileText size={15} color={c} />} onPress={() => router.push(`/customers/${encodeURIComponent(f.customerId!)}` as any)} />
         ) : null}
         {f.status === 'Accepted' && f.bookingId ? (
           <Button label="Open quotation" icon={(c) => <CalendarCheck size={15} color={c} />} onPress={() => router.push(`/bookings/${encodeURIComponent(f.bookingId!)}` as any)} />
@@ -431,8 +444,8 @@ function AcceptSheet({ form, onClose, onDone }: { form: BookingForm; onClose: ()
               accessibilityState={{ checked: on }}
               style={[styles.carRow, on && { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
             >
-              {c.photo ? (
-                <Image source={{ uri: `${API_URL}${c.photo}` }} style={styles.carPhoto} resizeMode="cover" />
+              {c.photo || c.photoKey ? (
+                <Image source={{ uri: c.photo ? `${API_URL}${c.photo}` : `/images/fleet/${c.photoKey}.png` }} style={styles.carPhoto} resizeMode="cover" />
               ) : (
                 <View style={[styles.carPhoto, { alignItems: 'center', justifyContent: 'center' }]}>
                   <Car size={22} color={colors.muted} />
