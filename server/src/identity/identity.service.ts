@@ -29,6 +29,8 @@ export class IdentityService implements OnModuleInit {
   private readonly root: string;
   /** Set when the server's key cannot open the stored identity data (e.g. restored without the right key). */
   private keyProblem: string | null = null;
+  /** Called after a document is added, replaced or removed (the automatic checks run again). */
+  private changeListeners: ((ownerType: OwnerType, ownerId: string) => void)[] = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -105,6 +107,21 @@ export class IdentityService implements OnModuleInit {
   /** For the health check and the Owner: is the encryption key in order? */
   keyStatus() {
     return { ok: !this.keyProblem, keyId: currentKeyId(), dedicatedKey: hasDedicatedKey(), problem: this.keyProblem ?? undefined };
+  }
+
+  onDocumentsChanged(listener: (ownerType: OwnerType, ownerId: string) => void) {
+    this.changeListeners.push(listener);
+  }
+
+  /** Something the checks compare with changed (documents, or the name, birth date, phone or licence details). */
+  changed(ownerType: OwnerType, ownerId: string) {
+    for (const l of this.changeListeners) {
+      try {
+        l(ownerType, ownerId);
+      } catch (e) {
+        this.logger.warn(`Document check could not start: ${(e as Error).message}`);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- owners
@@ -193,6 +210,7 @@ export class IdentityService implements OnModuleInit {
 
     await this.audit.log(actor, previous ? 'document.replaced' : 'document.uploaded', { type: ownerType, id: ownerId, name }, { kind, label: kindLabel(ownerType, kind), via });
     if (ownerType === 'customer') await this.refreshCustomer(ownerId, actor, FACE_KINDS.includes(kind) || kind === 'id_front' ? 'new picture' : undefined);
+    this.changed(ownerType, ownerId);
     return documentToApi(doc);
   }
 
@@ -231,6 +249,20 @@ export class IdentityService implements OnModuleInit {
     return { content, mimeType: d.file.mimeType, name: d.file.name };
   }
 
+  /**
+   * Decrypts a document for the automatic checks on this server. Not recorded as an opening: no person sees it,
+   * and only the results of the checks are kept.
+   */
+  async contentForCheck(id: string): Promise<{ content: Buffer; mimeType: string } | null> {
+    if (this.keyProblem) return null;
+    const d = await this.prisma.identityDocument.findUnique({ where: { id }, include: { file: true } });
+    if (!d) return null;
+    const full = join(this.root, d.file.path);
+    if (!existsSync(full)) return null;
+    const content = d.file.encrypted ? decryptFile(readFileSync(full), d.file.wrappedKey ?? '') : readFileSync(full);
+    return { content, mimeType: d.file.mimeType };
+  }
+
   async review(id: string, status: 'Verified' | 'Rejected', reason: string | undefined, actor: Actor) {
     const d = await this.doc(id);
     if (status === 'Rejected' && !reason?.trim()) throw new BadRequestException('Give a reason so the customer knows what to fix.');
@@ -258,6 +290,7 @@ export class IdentityService implements OnModuleInit {
     const name = await this.ownerName(d.ownerType as OwnerType, d.ownerId).catch(() => d.ownerId);
     await this.audit.log(actor, 'document.deleted', { type: d.ownerType, id: d.ownerId, name }, { kind: d.kind, label: kindLabel(d.ownerType, d.kind) });
     if (d.ownerType === 'customer') await this.refreshCustomer(d.ownerId, actor, FACE_KINDS.includes(d.kind) || d.kind === 'id_front' ? 'picture removed' : undefined);
+    this.changed(d.ownerType as OwnerType, d.ownerId);
   }
 
   /** A driver or customer was deleted: delete all their documents and files (recorded in the audit log). */
@@ -269,6 +302,7 @@ export class IdentityService implements OnModuleInit {
     }
     if (docs.length) {
       await this.audit.log(actor, 'documents.deleted_with_owner', { type: ownerType, id: ownerId, name }, { count: docs.length, kinds: docs.map((d) => d.kind) });
+      this.changed(ownerType, ownerId);
     }
     return docs.length;
   }

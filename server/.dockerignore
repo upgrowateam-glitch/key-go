@@ -4,3 +4,4 @@ storage
 .env
 *.tsbuildinfo
 .ocr-cache
+models

@@ -161,6 +161,11 @@ export class AdminController {
       if (previous && licenceDetailsChanged(previous, saved)) {
         await this.identity.licenceChanged(id, actorOf(me), { dlNumber: maskLicence(saved.dlNumber), dlExpiry: saved.dlExpiry?.toISOString().slice(0, 10) });
       }
+      // the automatic document checks compare these: check again
+      const compared = ['firstName', 'lastName', 'phone', 'dlNumber'] as const;
+      if (previous && (compared.some((k) => previous[k] !== saved[k]) || previous.dob?.getTime() !== saved.dob?.getTime() || previous.dlExpiry?.getTime() !== saved.dlExpiry?.getTime())) {
+        this.identity.changed('customer', id);
+      }
       return customerToApi(saved, (await this.customerDocs(id)).get(id));
     } catch (e) {
       rethrowDbError(e, { email: 'email', phone: 'phone number', customer_code: 'customer code' });

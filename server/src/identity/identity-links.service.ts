@@ -4,6 +4,7 @@ import { verificationEnum } from '../common/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Actor } from './audit.service';
 import { CUSTOMER_LINK_KINDS, IMAGE_ONLY, kindLabel, OWNER_KINDS, type OwnerType } from './identity-kinds';
+import { DocumentChecksService } from './checks/document-checks.service';
 import { IdentityService } from './identity.service';
 
 const LINK_MINUTES = 30;
@@ -36,6 +37,7 @@ export class IdentityLinksService {
   constructor(
     private readonly identity: IdentityService,
     private readonly prisma: PrismaService,
+    private readonly checks: DocumentChecksService,
   ) {}
 
   private sweep() {
@@ -102,6 +104,8 @@ export class IdentityLinksService {
     }
     l.uploads++;
     const saved = await this.identity.upload(l.ownerType, l.ownerId, kind, file, l.actor, l.via);
-    return { kind: saved.kind, label: saved.label, status: saved.status };
+    // an ID card side: tell the customer at once whether KeyGo could read the Aadhaar QR code
+    const check = l.ownerType === 'customer' && (kind === 'id_front' || kind === 'id_back') ? await this.checks.quickQr(l.ownerId, file).catch(() => undefined) : undefined;
+    return { kind: saved.kind, label: saved.label, status: saved.status, ...(check ? { check } : {}) };
   }
 }

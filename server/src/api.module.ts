@@ -3,6 +3,7 @@ import { AdminController } from './admin/admin.controller';
 import { FilesController } from './admin/files.controller';
 import { AuditService } from './identity/audit.service';
 import { CustomerDocumentsController, IdentityController, PublicIdentityLinksController } from './identity/identity.controller';
+import { DocumentChecksService } from './identity/checks/document-checks.service';
 import { IdentityLinksService } from './identity/identity-links.service';
 import { IdentityService } from './identity/identity.service';
 import { DriverPayController } from './payroll/driver-pay.controller';
@@ -52,6 +53,6 @@ import { MessagesController } from './messaging/messages.controller';
 /** The REST API used by the admin portal (/admin) and the customer app (/me, /public). */
 @Module({
   controllers: [AdminController, UsersController, FilesController, DriverController, WhatsAppController, GpsController, MeController, PublicController, PaymentsController, PublicPaymentsController, VehiclePhotosController, VehiclePhotoLinksController, PublicPhotoLinksController, IdentityController, PublicIdentityLinksController, CustomerDocumentsController, DriverPayController, ExtensionsController, StorageController, BookingFlowController, IntegrationsController, AgreementsController, CustomerAgreementsController, PublicPdfController, InspectionsController, CustomerInspectionsController, PublicInspectionPhotoController, TrackingController, CustomerTrackingController, FleetCareController, StaffCommissionController, PublicCodesController, CustomerCodesController, MarketingController, CustomerRewardsController, MessagesController, BookingFormsController, PublicBookingFormsController],
-  providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService, AgreementsService, InspectionsService, TrackingService, FleetCareService, StaffTimeService, CommissionService, MarketingService, SmsService, MessagesService, BookingFormsService],
+  providers: [StoreService, BookingsService, PaymentsService, WhatsAppService, StaffSyncService, TraccarService, PhotoLinksService, AuditService, IdentityService, DocumentChecksService, IdentityLinksService, DriverPayService, ExtensionsService, StorageCleanupService, RemindersService, AgreementsService, InspectionsService, TrackingService, FleetCareService, StaffTimeService, CommissionService, MarketingService, SmsService, MessagesService, BookingFormsService],
 })
 export class ApiModule {}

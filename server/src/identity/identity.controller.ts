@@ -20,6 +20,7 @@ import { CurrentUser, CustomerOnly, StaffOnly, type AuthPayload } from '../auth/
 import { AREA_LABELS, can, type Access, type Area } from '../auth/permissions';
 import { portalBase } from '../common/portal-url';
 import { actorOf, AuditService } from './audit.service';
+import { DocumentChecksService } from './checks/document-checks.service';
 import { isOwnerType, type OwnerType } from './identity-kinds';
 import { IdentityLinksService } from './identity-links.service';
 import { IdentityService, MAX_IDENTITY_BYTES } from './identity.service';
@@ -52,6 +53,7 @@ export class IdentityController {
     private readonly links: IdentityLinksService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    private readonly checks: DocumentChecksService,
   ) {}
 
   @Get('encryption')
@@ -97,6 +99,26 @@ export class IdentityController {
     return this.identity.faceCheck(id, body.result, typeof body.note === 'string' ? body.note : undefined, actorOf(me));
   }
 
+  @Post('customer/:id/checks')
+  @ApiOperation({ summary: 'Run the automatic checks again (Aadhaar QR signature, licence number, face match)' })
+  async recheck(@Param('id') id: string, @CurrentUser() me: AuthPayload) {
+    ensure(me, 'identity', 'edit');
+    await this.identity.ownerName('customer', id);
+    await this.checks.runNow(id);
+    return this.checks.results(id);
+  }
+
+  @Get('customer/:id/aadhaar-photo')
+  @ApiOperation({ summary: 'The photo stored inside the Aadhaar QR code (recorded in the audit log)' })
+  async aadhaarPhoto(@Param('id') id: string, @CurrentUser() me: AuthPayload, @Res() res: Response) {
+    ensure(me, 'identity', 'view');
+    const png = await this.checks.qrPhoto(id, actorOf(me));
+    if (!png) throw new BadRequestException('No photo could be read from the Aadhaar QR code.');
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(png);
+  }
+
   @Get(':ownerType/:ownerId')
   @ApiOperation({ summary: 'Documents on file for a customer or driver (no files), and what the caller may do' })
   async list(@Param('ownerType') type: string, @Param('ownerId') ownerId: string, @CurrentUser() me: AuthPayload) {
@@ -107,6 +129,8 @@ export class IdentityController {
       canUpload: can(me.role, ownerArea(ownerType), 'edit'),
       canOpen: can(me.role, 'identity', 'view'),
       canReview: can(me.role, 'identity', 'edit'),
+      // automatic checks: only for people who may open the documents (they include the name on the Aadhaar)
+      checks: ownerType === 'customer' && can(me.role, 'identity', 'view') ? await this.checks.results(ownerId) : undefined,
     };
   }
 

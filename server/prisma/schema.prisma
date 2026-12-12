@@ -362,6 +362,21 @@ model IdentityDocument {
   @@map("identity_documents")
 }
 
+/// Automatic checks on a person's documents: aadhaar_qr, licence, face. Results only (no photos, no face numbers).
+model IdentityCheck {
+  id        String   @id @default(cuid())
+  ownerType String   @map("owner_type")
+  ownerId   String   @map("owner_id")
+  kind      String
+  /// e.g. genuine, failed, not_found (aadhaar_qr); ok, problems (licence); same, unsure, different (face)
+  status    String
+  result    Json
+  checkedAt DateTime @default(now()) @map("checked_at")
+
+  @@unique([ownerType, ownerId, kind])
+  @@map("identity_checks")
+}
+
 /// Append-only record of sensitive actions (the database refuses updates and deletes).
 model AuditLog {
   id          BigInt   @id @default(autoincrement())

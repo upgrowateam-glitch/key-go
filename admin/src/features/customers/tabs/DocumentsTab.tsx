@@ -7,6 +7,7 @@ import { formatDate } from '../../../lib/format';
 import { fetchCustomer } from '../../../services/identity';
 import { useThemeColors } from '../../../theme';
 import type { Customer } from '../../../types';
+import { AutoChecksPanel } from '../../identity/AutoChecksPanel';
 import { FaceCheckPanel } from '../../identity/FaceCheckPanel';
 import { IdentityHistory } from '../../identity/IdentityHistory';
 import { IdentityPanel } from '../../identity/IdentityPanel';
@@ -73,6 +74,12 @@ export function DocumentsTab({ customer: c }: { customer: Customer }) {
           ]}
         />
       </Card>
+
+      {state.data?.checks ? (
+        <Section title="Automatic checks" subtitle="Aadhaar QR signature, licence number and face match, checked by KeyGo">
+          <AutoChecksPanel customerId={c.id} state={state} onChanged={refresh} />
+        </Section>
+      ) : null}
 
       <Section title="Face check" subtitle="Compare the customer photo or selfie with the ID card photo">
         <FaceCheckPanel customer={c} state={state} onChanged={refresh} />

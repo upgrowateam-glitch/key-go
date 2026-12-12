@@ -11,6 +11,59 @@ export interface IdentityList {
   canOpen: boolean;
   /** May verify, reject, delete and do the face check (ID documents & face check: edit). */
   canReview: boolean;
+  /** Automatic checks (customers; only for people who may open documents). */
+  checks?: DocumentChecks;
+}
+
+type Match = 'same' | 'partly' | 'different' | 'unknown';
+
+/** Results of the automatic checks the server runs after each upload (Aadhaar QR, licence, face). */
+export interface DocumentChecks {
+  running: boolean;
+  parivahanUrl: string;
+  aadhaar?: {
+    /** genuine, failed, unverified, not_found, old_qr, locked, unreadable */
+    status: string;
+    checkedAt: string;
+    documentKind?: string;
+    version?: string;
+    last4?: string;
+    last4Match?: boolean;
+    nameOnCard?: string;
+    nameMatch?: Match;
+    dobMatch?: Exclude<Match, 'partly'>;
+    yearOnly?: boolean;
+    gender?: string;
+    place?: string;
+    mobileMatch?: boolean;
+    mobileLinked?: boolean;
+    hasPhoto?: boolean;
+  };
+  licence?: {
+    /** ok, problems, unread */
+    status: string;
+    checkedAt: string;
+    number?: string;
+    numberFrom?: 'photo' | 'profile';
+    numberOk?: boolean;
+    state?: string;
+    rto?: string;
+    issueYear?: number;
+    expiry?: string;
+    expiryFrom?: 'photo' | 'profile';
+    returnDay?: string;
+    bookingNo?: string;
+    problems: string[];
+    pdf?: boolean;
+    dob?: string;
+  };
+  face?: {
+    /** same, unsure, different, no_face, not_compared, off */
+    status: string;
+    checkedAt: string;
+    faceKind?: string;
+    compared?: { against: string; label: string; score?: number; verdict: string }[];
+  };
 }
 
 export const listIdentity = (ownerType: OwnerType, ownerId: string) => api<IdentityList>(`/admin/identity/${ownerType}/${enc(ownerId)}`);
@@ -59,6 +112,22 @@ export const deleteIdentity = (docId: string) => api(`/admin/identity/documents/
 export const faceCheck = (customerId: string, result: 'match' | 'no_match', note?: string) =>
   api<{ faceVerification: string }>(`/admin/identity/customer/${enc(customerId)}/face-check`, { method: 'POST', body: { result, note } });
 
+/** Runs the automatic checks again and returns the new results. */
+export const rerunChecks = (customerId: string) => api<DocumentChecks>(`/admin/identity/customer/${enc(customerId)}/checks`, { method: 'POST' });
+
+/** The photo stored inside the Aadhaar QR code (recorded in the audit log). Revoke the address when done. */
+export async function openAadhaarPhoto(customerId: string): Promise<string> {
+  const token = readToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/admin/identity/customer/${enc(customerId)}/aadhaar-photo`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' });
+  } catch {
+    throw new ApiError('Cannot reach the KeyGo server. Check your internet connection and try again.', 0);
+  }
+  if (!res.ok) throw await errorFrom(res);
+  return URL.createObjectURL(await res.blob());
+}
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -96,7 +165,10 @@ export interface IdentityLinkInfo {
 
 export const fetchIdentityLink = (token: string) => api<IdentityLinkInfo>(`/public/id-links/${enc(token)}`, { auth: false });
 
-export async function uploadViaIdentityLink(token: string, kind: string, file: File): Promise<{ kind: string; label: string; status: string }> {
+/** found / found_unsigned / not_found / old_qr / locked: could KeyGo read the Aadhaar QR on an ID side just uploaded? */
+export type QuickQr = 'found' | 'found_unsigned' | 'not_found' | 'old_qr' | 'locked';
+
+export async function uploadViaIdentityLink(token: string, kind: string, file: File): Promise<{ kind: string; label: string; status: string; check?: { qr: QuickQr } }> {
   const form = new FormData();
   form.append('file', file);
   let res: Response;

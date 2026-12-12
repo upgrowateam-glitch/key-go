@@ -9,17 +9,27 @@ import { PhotoEditor } from '../../components/portal/PhotoEditor';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
 import type { ApiError } from '../../lib/api';
 import { formatBytes, pickFile, PHOTO_MAX_INPUT_BYTES } from '../../lib/filePicker';
-import { fetchIdentityLink, uploadViaIdentityLink, type IdentityLinkInfo } from '../../services/identity';
+import { fetchIdentityLink, uploadViaIdentityLink, type IdentityLinkInfo, type QuickQr } from '../../services/identity';
 import { useThemeColors } from '../../theme';
 import { useCountdown } from '../../hooks/useCountdown';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 type Slot = IdentityLinkInfo['slots'][number];
 
+/** What the customer is told right after uploading a side of their ID card. */
+const QR_NOTE: Record<QuickQr, { ok: boolean; text: string }> = {
+  found: { ok: true, text: 'Aadhaar QR code read. Thank you!' },
+  found_unsigned: { ok: false, text: 'We read the QR code but could not confirm it. KeyGo staff will check your card.' },
+  not_found: { ok: false, text: 'We could not read an Aadhaar QR code in this photo. If this is your Aadhaar, please also add a close, sharp photo of the side with the big QR code, or your e-Aadhaar PDF. Other ID cards are checked by KeyGo staff.' },
+  old_qr: { ok: false, text: 'This is an older Aadhaar QR code. KeyGo staff will check your card. An e-Aadhaar PDF from the UIDAI website can be checked faster.' },
+  locked: { ok: false, text: 'This PDF is locked with a password we could not open. Please upload a photo of your Aadhaar instead.' },
+};
+const ID_KINDS = ['id_front', 'id_back'];
+
 /**
  * Opened on a phone: from the QR code staff show at the counter, or from "Upload documents" in the customer app.
  * Takes or chooses each document, crops and rotates it, and uploads it (encrypted on the server). It never shows
- * documents already on file, only whether each one is there.
+ * documents already on file, only whether each one is there. The selfie can only be taken with the camera.
  */
 function VerifyPage() {
   const colors = useThemeColors();
@@ -29,7 +39,9 @@ function VerifyPage() {
   const [editing, setEditing] = useState<{ slot: Slot; file: File } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState<Record<string, boolean>>({});
+  const [qrFound, setQrFound] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState('');
+  const [noteOk, setNoteOk] = useState(true);
   const countdown = useCountdown(info?.expiresAt);
 
   const load = useCallback(() => {
@@ -45,13 +57,22 @@ function VerifyPage() {
   const upload = async (slot: Slot, file: File) => {
     if (file.size > MAX_BYTES) return setNote(`The file is ${formatBytes(file.size)}. The limit is 10 MB.`);
     setBusy(slot.kind);
-    setNote('');
+    setNote(ID_KINDS.includes(slot.kind) ? 'Uploading and reading the QR code…' : '');
+    setNoteOk(true);
     try {
-      await uploadViaIdentityLink(token, slot.kind, file);
+      const saved = await uploadViaIdentityLink(token, slot.kind, file);
       setDone((d) => ({ ...d, [slot.kind]: true }));
-      setNote(`${slot.label} uploaded. KeyGo will check it.`);
+      const qr = saved.check?.qr;
+      // a QR already read on the other side is enough: no need to worry the customer about this one
+      const otherSide = Object.entries(qrFound).some(([k, v]) => v && k !== slot.kind);
+      if (qr) setQrFound((f) => ({ ...f, [slot.kind]: qr === 'found' }));
+      if (qr && (qr === 'found' || !otherSide)) {
+        setNote(`${slot.label} uploaded. ${QR_NOTE[qr].text}`);
+        setNoteOk(QR_NOTE[qr].ok);
+      } else setNote(`${slot.label} uploaded. KeyGo will check it.`);
       load();
     } catch (e) {
+      setNoteOk(false);
       if ((e as ApiError).status === 410) setFatal((e as Error).message);
       else setNote((e as Error).message);
     } finally {
@@ -112,7 +133,9 @@ function VerifyPage() {
       </View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
         <ShieldCheck size={18} color={colors.success} />
-        <Text style={{ color: colors.txt, fontSize: 12.5, flex: 1 }}>Documents are encrypted. Only KeyGo managers can open them, and every opening is recorded.</Text>
+        <Text style={{ color: colors.txt, fontSize: 12.5, flex: 1 }}>
+          Documents are encrypted. Only KeyGo managers can open them, and every opening is recorded. KeyGo also checks your Aadhaar QR code and matches your selfie with your ID photos automatically, on its own server.
+        </Text>
       </View>
       {info.hint ? (
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: colors.highlightSoft, borderColor: colors.highlight, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
@@ -121,8 +144,8 @@ function VerifyPage() {
         </View>
       ) : null}
       {note ? (
-        <View style={{ backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
-          <Text style={{ color: colors.txt, fontSize: 14 }}>{note}</Text>
+        <View accessibilityLiveRegion="polite" style={{ backgroundColor: noteOk ? colors.card : colors.warmSoft, borderColor: noteOk ? colors.line : colors.warmText, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 12 }}>
+          <Text style={{ color: colors.txt, fontSize: 14, lineHeight: 20 }}>{note}</Text>
         </View>
       ) : null}
       <View style={{ gap: 12 }}>
@@ -135,7 +158,12 @@ function VerifyPage() {
                   {done[s.kind] ? <CheckCircle2 size={16} color={colors.success} /> : null}
                 </View>
                 {s.status === 'Rejected' && s.rejectReason ? <Text style={{ color: colors.danger, fontSize: 12.5, marginTop: 2 }}>Please send again: {s.rejectReason}</Text> : null}
-                {s.kind === 'selfie' ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>Face the camera in good light, no cap or sunglasses.</Text> : null}
+                {s.kind === 'selfie' ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>Take it now with your camera: face the camera in good light, no cap or sunglasses.</Text> : null}
+                {ID_KINDS.includes(s.kind) && info.ownerType === 'customer' ? (
+                  <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>
+                    {s.kind === 'id_front' ? 'Aadhaar: the side with your photo, or your e-Aadhaar PDF from the UIDAI website.' : 'Aadhaar: the side with the big QR code. Keep the QR sharp and fully in the photo.'}
+                  </Text>
+                ) : null}
               </View>
               {busy === s.kind ? <ActivityIndicator color={colors.primary} /> : <StatusBadge status={s.status} />}
             </View>
@@ -143,9 +171,12 @@ function VerifyPage() {
               <View style={{ flex: 1 }}>
                 <Button label={s.kind === 'selfie' ? 'Take selfie' : 'Take photo'} size="sm" fullWidth disabled={!!busy} icon={(c) => <Camera size={14} color={c} />} onPress={() => choose(s, true)} />
               </View>
-              <View style={{ flex: 1 }}>
-                <Button label={s.photoOnly ? 'Gallery' : 'Gallery / PDF'} size="sm" variant="outline" fullWidth disabled={!!busy} icon={(c) => <FileUp size={14} color={c} />} onPress={() => choose(s, false)} />
-              </View>
+              {/* a selfie must be taken now, so someone else's photo cannot be sent */}
+              {s.kind === 'selfie' ? null : (
+                <View style={{ flex: 1 }}>
+                  <Button label={s.photoOnly ? 'Gallery' : 'Gallery / PDF'} size="sm" variant="outline" fullWidth disabled={!!busy} icon={(c) => <FileUp size={14} color={c} />} onPress={() => choose(s, false)} />
+                </View>
+              )}
             </View>
           </View>
         ))}

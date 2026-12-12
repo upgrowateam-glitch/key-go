@@ -4,7 +4,7 @@ import { CheckCircle2, Eye, ScanFace, XCircle } from 'lucide-react-native';
 import { Button, Card, Field, FormSheet, StatusBadge } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
-import { faceCheck, openIdentity } from '../../services/identity';
+import { faceCheck, openAadhaarPhoto, openIdentity } from '../../services/identity';
 import { useThemeColors } from '../../theme';
 import type { Customer, IdentityDoc } from '../../types';
 import type { IdentityState } from './useIdentity';
@@ -22,17 +22,21 @@ export function FaceCheckPanel({ customer: c, state, onChanged }: { customer: Cu
   const idFront = docs.find((d) => d.kind === 'id_front');
   const [faceKind, setFaceKind] = useState<string>('');
   const face = faces.find((d) => d.kind === faceKind) ?? faces[0];
-  const [images, setImages] = useState<{ face?: string; id?: string } | null>(null);
+  const [images, setImages] = useState<{ face?: string; id?: string; qr?: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [noMatch, setNoMatch] = useState(false);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  // the photo inside the Aadhaar QR comes from UIDAI: shown next to the others when KeyGo could read it
+  const aadhaar = state.data?.checks?.aadhaar;
+  const qrPhoto = !!aadhaar?.hasPhoto && ['genuine', 'failed', 'unverified'].includes(aadhaar.status);
 
   // Forget loaded pictures when the documents change or the panel closes
   useEffect(
     () => () => {
       if (images?.face) URL.revokeObjectURL(images.face);
       if (images?.id) URL.revokeObjectURL(images.id);
+      if (images?.qr) URL.revokeObjectURL(images.qr);
     },
     [images]
   );
@@ -46,8 +50,8 @@ export function FaceCheckPanel({ customer: c, state, onChanged }: { customer: Cu
     if (!face || !idFront) return;
     setLoading(true);
     try {
-      const [a, b] = await Promise.all([openIdentity(face.id), openIdentity(idFront.id)]);
-      setImages({ face: a.url, id: b.url });
+      const [a, b, q] = await Promise.all([openIdentity(face.id), openIdentity(idFront.id), qrPhoto ? openAadhaarPhoto(c.id).catch(() => undefined) : Promise.resolve(undefined)]);
+      setImages({ face: a.url, id: b.url, qr: q });
     } catch (e) {
       showToast((e as Error).message);
     } finally {
@@ -116,6 +120,7 @@ export function FaceCheckPanel({ customer: c, state, onChanged }: { customer: Cu
           <View style={{ flexDirection: isPhone ? 'column' : 'row', gap: 12 }}>
             {picture(face?.label ?? 'Customer photo', face, images?.face)}
             {picture('ID card photo (front)', idFront, images?.id)}
+            {qrPhoto ? picture('Photo in the Aadhaar QR (from UIDAI)', idFront, images?.qr) : null}
           </View>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             {!images ? <Button label={loading ? 'Opening…' : 'Show photos'} size="sm" variant="outline" disabled={loading} icon={(col) => (loading ? <ActivityIndicator size="small" color={col} /> : <Eye size={14} color={col} />)} onPress={show} /> : null}
