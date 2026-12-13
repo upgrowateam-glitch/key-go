@@ -20,7 +20,7 @@ const CHECK_EVERY_MS = 5 * 60 * 1000;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 
-export const MESSAGE_KINDS = ['booking_confirmed', 'pickup_reminder', 'return_reminder', 'overdue', 'payment_due', 'balance_due', 'emi_due', 'fleet_alerts', 'daily_summary', 'custom'] as const;
+export const MESSAGE_KINDS = ['booking_confirmed', 'booking_request', 'pickup_reminder', 'return_reminder', 'overdue', 'payment_due', 'balance_due', 'emi_due', 'fleet_alerts', 'daily_summary', 'custom'] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 
 export interface MessageRule {
@@ -55,7 +55,8 @@ interface KindMeta {
 }
 
 export const KIND_META: Record<MessageKind, KindMeta> = {
-  booking_confirmed: { label: 'Booking confirmation', description: 'When a booking is confirmed (in the app or by staff)', audience: 'customer', type: 'booking', title: 'Booking confirmed', blanks: ['name', 'booking', 'car', 'pickup', 'return', 'amount'] },
+  booking_confirmed: { label: 'Booking confirmation', description: 'When a booking is confirmed (in the app or by staff)', audience: 'customer', type: 'booking', title: 'Booking confirmed', blanks: ['name', 'booking', 'car', 'pickup', 'return', 'amount', 'paid'] },
+  booking_request: { label: 'New booking request (to KeyGo)', description: "To KeyGo's phone (Settings → Company) the moment a customer sends a booking request", audience: 'staff', type: 'booking', title: 'New booking request', blanks: ['booking', 'customer', 'phone', 'car', 'pickup', 'return', 'paid'] },
   pickup_reminder: { label: 'Pickup reminder', description: 'Before pickup (days and time are set in Settings → Bookings)', audience: 'customer', type: 'booking', title: 'Pickup reminder', blanks: ['name', 'booking', 'car', 'pickup', 'location'] },
   return_reminder: { label: 'Return reminder', description: 'Hours before the return time of an active rental', audience: 'customer', type: 'return', title: 'Return reminder', blanks: ['name', 'booking', 'car', 'return'] },
   overdue: { label: 'Overdue reminder', description: 'Once the return time plus the grace minutes has passed', audience: 'customer', type: 'alert', title: 'Your rental is overdue', blanks: ['name', 'booking', 'car', 'return', 'lateFee'] },
@@ -68,8 +69,10 @@ export const KIND_META: Record<MessageKind, KindMeta> = {
 };
 
 export const DEFAULT_MESSAGES: Record<MessageKind, MessageRule> = {
-  booking_confirmed: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, your KeyGo booking {booking} is confirmed: {car}, pickup {pickup}, return {return}. Total {amount}.' },
-  pickup_reminder: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, a reminder from KeyGo: your {car} pickup is on {pickup}{location}. Booking {booking}. Please bring your driving licence and ID card.' },
+  booking_confirmed: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, your booking has been confirmed! KeyGo booking {booking}: {car}, pickup {pickup}, return {return}. Total {amount}. The amount you have paid is {paid}. Thank you for booking with us.' },
+  // app off: the admin portal already shows its own alert for every request
+  booking_request: { enabled: true, app: false, whatsapp: true, sms: false, smsTemplateId: '', text: 'New KeyGo booking request {booking} from {customer} ({phone}): {car}, pickup {pickup}, return {return}. {paid} Please review and approve it in the admin portal → Bookings → Booking Requests.' },
+  pickup_reminder: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, a reminder from KeyGo: your {car} pickup is on {pickup}{location}. Booking {booking}. Please bring your driving licence and Aadhaar.' },
   return_reminder: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, your KeyGo rental {booking} ({car}) is due back on {return}. Need more time? Ask KeyGo to extend.', hoursBefore: 3 },
   overdue: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, your KeyGo rental {booking} was due back on {return}. Please return the car or contact us to extend.{lateFee}' },
   payment_due: { enabled: true, app: true, whatsapp: true, sms: false, smsTemplateId: '', text: 'Hi {name}, {amount} is still to pay for booking {booking} ({car}, pickup {pickup}). Pay in the KeyGo app or at the counter.', daysBefore: 1 },
@@ -120,6 +123,8 @@ export interface DeliverInput {
   manual?: boolean;
   /** Turn a channel off for this one message (e.g. the pickup reminder's own WhatsApp switch). */
   without?: ('app' | 'whatsapp' | 'sms')[];
+  /** This message's text in place of the saved one (blanks are still filled in). */
+  text?: string;
 }
 
 export interface DeliverResult {
@@ -208,7 +213,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   async deliver(input: DeliverInput): Promise<DeliverResult> {
     const rule = (await this.rules())[input.kind];
     const meta = KIND_META[input.kind];
-    const text = fillBlanks(rule.text, input.vars);
+    const text = fillBlanks(input.text ?? rule.text, input.vars);
     const result: DeliverResult = { sent: false, channels: [], failed: [], text };
     if (!rule.enabled && !input.manual) return result;
     const off = new Set(input.without ?? []);
@@ -282,11 +287,29 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** The booking confirmation (customer). */
+  /** Tells KeyGo's phone at once that a customer sent a booking request (paidNote: "Paid ₹5,472 by UPI, transaction …"). */
+  async bookingRequest(bookingId: string, paidNote: string) {
+    const row = await this.bookings.getBooking(bookingId);
+    const { b, vars } = await this.bookingVars(row);
+    return this.deliver({ kind: 'booking_request', vars: { ...vars, customer: str(b.customerName) || 'A customer', phone: str(b.customerPhone) || 'no phone', paid: paidNote }, ref: bookingId });
+  }
+
+  /** Money actually received for a booking (deposit and rent receipts in Billing; refunds and test payments are not money). */
+  private async paidFor(bookingId: string) {
+    const book = obj(await this.store.setting<Json>(FINANCE_BOOK_KEY, {}));
+    const payments = Array.isArray(book.payments) ? (book.payments as Json[]) : [];
+    return payments.filter((p) => p.bookingId === bookingId && p.status === 'Received').reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  }
+
+  /** The booking confirmation (customer), with the amount they have paid so far. */
   async bookingConfirmed(bookingId: string) {
     const row = await this.bookings.getBooking(bookingId);
     const { b, vars } = await this.bookingVars(row);
-    return this.deliver({ kind: 'booking_confirmed', vars, customerId: row.customerId, phone: str(b.customerPhone), ref: bookingId });
+    vars.paid = inr(await this.paidFor(bookingId));
+    // A confirmation text saved before {paid} existed still tells the customer what they paid
+    const rule = (await this.rules()).booking_confirmed;
+    const text = rule.text.includes('{paid}') ? undefined : `${rule.text.trim()} The amount you have paid is {paid}. Thank you for booking with us.`;
+    return this.deliver({ kind: 'booking_confirmed', vars, customerId: row.customerId, phone: str(b.customerPhone), ref: bookingId, ...(text ? { text } : {}) });
   }
 
   /** A message typed by staff to one customer (app, and WhatsApp/SMS as set for "Messages typed by staff"). */
@@ -316,7 +339,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     if (!MESSAGE_KINDS.includes(kind)) throw new BadRequestException('Unknown message.');
     if (str(phone).replace(/\D/g, '').length < 10) throw new BadRequestException('Enter the phone number to send the test to.');
     const rule = (await this.rules())[kind];
-    const vars: Record<string, string> = { name: 'Rahul', booking: 'KG-TEST-001', car: 'Innova (KA 01 AB 1234)', pickup: when('2026-12-20', '10:00 AM'), return: when('2026-12-23', '10:00 AM'), location: ' at Indiranagar', amount: '₹7,080', lateFee: '', bank: 'HDFC Bank', date: dayLabel('2026-12-05'), alerts: 'Innova: insurance due in 7 days', bookings: '3', pickups: '2', returns: '1', overdue: '0', received: '₹12,400', deposits: '₹5,000', expenses: '₹1,850', toCollect: '₹3,200', message: 'This is a test message from KeyGo.' };
+    const vars: Record<string, string> = { name: 'Rahul', customer: 'Rahul Sharma', phone: '+91 98765 43210', paid: 'Paid ₹6,416 by UPI (transaction 412345678901).', booking: 'KG-TEST-001', car: 'Innova (KA 01 AB 1234)', pickup: when('2026-12-20', '10:00 AM'), return: when('2026-12-23', '10:00 AM'), location: ' at Indiranagar', amount: '₹7,080', lateFee: '', bank: 'HDFC Bank', date: dayLabel('2026-12-05'), alerts: 'Innova: insurance due in 7 days', bookings: '3', pickups: '2', returns: '1', overdue: '0', received: '₹12,400', deposits: '₹5,000', expenses: '₹1,850', toCollect: '₹3,200', message: 'This is a test message from KeyGo.' };
     const text = `[Test] ${fillBlanks(rule.text, vars)}`;
     const out: { channel: string; status: string; reason?: string }[] = [];
     if (rule.whatsapp) {

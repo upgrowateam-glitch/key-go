@@ -86,7 +86,7 @@ const FACE: Record<string, Look> = {
 
 const AGAINST: Record<string, string> = {
   aadhaar_qr: 'photo in the Aadhaar QR',
-  id_front: 'ID card photo',
+  id_front: 'Aadhaar photo',
   dl_front: 'licence photo',
 };
 

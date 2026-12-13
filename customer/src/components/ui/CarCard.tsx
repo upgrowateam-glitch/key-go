@@ -28,7 +28,7 @@ interface CarCardProps {
 export function customerAvailability(v: Vehicle): { label: string; bookable: boolean } {
   switch (v.status) {
     case 'Available':
-      return { label: 'Available', bookable: true };
+      return { label: (v.availableUnits ?? 0) > 1 ? `${v.availableUnits} available` : 'Available', bookable: true };
     case 'Reserved':
     case 'On Rent':
       return { label: 'Booked', bookable: false };

@@ -1,32 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Sparkles } from 'lucide-react-native';
-import { useApp } from '../../context/AppContext';
-import { callName, greetingAt } from '../../lib/names';
 import { KeyGoHeader } from '../ui/KeyGoHeader';
-import { Greeting } from './Greeting';
 import { useThemedStyles, useThemeColors, withAlpha, type ThemeColors } from '../../theme';
 
-/** Home header bar, a greeting for the signed-in customer ("Good morning, Arjun"), and the headline below it. */
+/** Home header bar and the headline below it. */
 export function HomeHero({ width, gutter }: { width: number; gutter: number }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const titleSize = Math.round(Math.min(width * 0.085, 40));
-  const { customers, currentCustomerId } = useApp();
-  const name = callName(customers.find((c) => c.id === currentCustomerId));
-  // the greeting follows the phone's clock (checked every minute, so it changes at noon and 5 pm)
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 60000);
-    return () => clearInterval(t);
-  }, []);
-  const greeting = greetingAt(now);
 
   return (
     <View style={styles.wrap}>
       <KeyGoHeader />
       <View style={[styles.copy, { paddingHorizontal: gutter }]}>
-        <Greeting text={greeting.text} part={greeting.part} name={name} />
         <View style={styles.badge}>
           <Sparkles size={14} color={colors.primary} />
           <Text style={styles.badgeText}>Self-drive car rentals</Text>

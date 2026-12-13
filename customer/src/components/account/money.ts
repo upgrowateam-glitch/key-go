@@ -1,4 +1,5 @@
 import type { Booking, FASTagLog } from '../../types';
+import { advancePaid } from '../../lib/payments';
 
 /** The signed-in customer's bookings, newest pickup first. */
 export const myBookings = (bookings: Booking[], customerId: string) =>
@@ -7,7 +8,7 @@ export const myBookings = (bookings: Booking[], customerId: string) =>
 /** What the customer has paid on a booking, from its payment status. */
 export function paidOn(b: Booking) {
   if (b.paymentStatus === 'Paid') return b.totalAmount + b.depositAmount;
-  if (b.paymentStatus === 'Deposit paid') return b.depositAmount;
+  if (b.paymentStatus === 'Deposit paid') return b.depositAmount + advancePaid(b);
   return 0;
 }
 
@@ -15,7 +16,7 @@ export function paidOn(b: Booking) {
 export function dueOn(b: Booking) {
   if (b.status === 'Cancelled' || b.paymentStatus === 'Refunded') return 0;
   if (b.paymentStatus === 'Unpaid') return b.totalAmount + b.depositAmount;
-  if (b.paymentStatus === 'Deposit paid') return b.totalAmount;
+  if (b.paymentStatus === 'Deposit paid') return Math.max(0, b.totalAmount - advancePaid(b));
   return 0;
 }
 

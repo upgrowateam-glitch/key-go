@@ -74,7 +74,7 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: CalendarCheck,
     items: [
       item('Bookings & Reservations', CalendarCheck, '/bookings'),
-      item('Quotations', FileText, '/bookings', { tab: 'quotes' }),
+      item('Booking Requests', FileText, '/bookings', { tab: 'quotes' }),
       item('Rental Agreements', FileCheck, '/agreements'),
       item('Vehicle Inspections', ClipboardList, '/inspections'),
       item('Active Rentals', Timer, '/tracking', { tab: 'active-rentals' }),

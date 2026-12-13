@@ -377,6 +377,23 @@ model IdentityCheck {
   @@map("identity_checks")
 }
 
+/// A customer's temporary hold on one car for their dates while they book (10 minutes, refreshed at each step, at most
+/// 30). Only unexpired holds count; staff confirming a booking over a hold ends it.
+model VehicleHold {
+  id         String   @id @default(cuid())
+  vehicleId  String   @map("vehicle_id")
+  customerId String   @map("customer_id")
+  pickupAt   DateTime @map("pickup_at")
+  returnAt   DateTime @map("return_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  expiresAt  DateTime @map("expires_at")
+  maxUntil   DateTime @map("max_until")
+
+  @@index([vehicleId, expiresAt])
+  @@index([customerId])
+  @@map("vehicle_holds")
+}
+
 /// Append-only record of sensitive actions (the database refuses updates and deletes).
 model AuditLog {
   id          BigInt   @id @default(autoincrement())

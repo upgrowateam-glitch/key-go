@@ -16,6 +16,8 @@ import { bookingIdPrefix, bookingRules, nextBookingId, quoteValidUntil, reminder
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {});
 /** Details only the server writes (the apps send back older copies of a booking, which must not undo them). */
 const SERVER_DETAILS = [
+  'request',
+  'advancePercent',
   'reminderLog',
   'quoteValidUntil',
   'quoteSentAt',
@@ -41,6 +43,12 @@ const SERVER_DETAILS = [
 ] as const;
 /** Lock that makes the day's booking numbers be given out one at a time. */
 const BOOKING_ID_LOCK = 51_302_611;
+/** Lock for every decision that gives a car to someone: holds, booking requests, confirming. One at a time. */
+const CAR_LOCK = 51_302_612;
+
+/** What a customer is told when another customer is booking the same car for those dates right now. */
+export const CAR_HELD = 'This car is being booked by another customer right now. Try again in a few minutes, or choose other dates.';
+export const CAR_TAKEN_FOR_CUSTOMER = 'Sorry, this car is already booked for these dates. Choose other dates or another car.';
 /** "26 Nov 10:00 AM" */
 const shortWhen = (date: unknown, time: unknown) => {
   const d = typeof date === 'string' ? new Date(`${date}T00:00:00Z`) : null;
@@ -58,6 +66,30 @@ const shortWhen = (date: unknown, time: unknown) => {
  */
 /** What a customer hears when their booking waits for KeyGo to verify their documents (the app shows a "request sent" screen). */
 export const DOCS_AWAITING_CUSTOMER = 'Your booking request is saved. KeyGo will check your documents and confirm your booking. We will let you know.';
+/** What staff hear when they confirm a paid booking request before checking the payment. */
+export const PAYMENT_NOT_VERIFIED = "Please verify the payment for this booking request first: open the customer's Documents page and press Verify payment.";
+
+/**
+ * A customer's booking request: the deposit and advance they paid (or say they paid by UPI) before KeyGo confirms.
+ * verified: the money is known to have arrived (Razorpay, or staff checked the UPI transaction number).
+ */
+export interface BookingRequest {
+  method: 'UPI' | 'Razorpay' | 'Test';
+  ref: string;
+  amount: number;
+  deposit: number;
+  advance: number;
+  paidAt: string;
+  verified: boolean;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  receipts?: string[];
+}
+
+export const requestOf = (details: unknown): BookingRequest | null => {
+  const r = obj(obj(details).request);
+  return typeof r.method === 'string' ? (r as unknown as BookingRequest) : null;
+};
 
 @Injectable()
 export class BookingsService implements OnModuleInit, OnModuleDestroy {
@@ -156,7 +188,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     await this.checkBookingPolicies({ customerId: data.customerId, pickupAt: data.pickupAt as Date, purpose: String(data.purpose), byCustomer: !!opts.byCustomer });
     // A customer or partner code: typed for this booking, or the one the customer signed up with
     const referral = this.commission ? await this.commission.forNewBooking(body.referralCode, data.customerId) : {};
-    const details: Json = { ...obj(data.details), ...referral, quoteValidUntil: quoteValidUntil(now, rules).toISOString() };
+    // The advance this car asks for (Settings → Rental pricing), kept with the booking so later rule changes don't move it
+    const pricing = await this.pricing();
+    const carRates = this.ratesFor(await this.vehicleWithRates(data.vehicleId), pricing);
+    const details: Json = { ...obj(data.details), ...referral, quoteValidUntil: quoteValidUntil(now, rules).toISOString(), advancePercent: carRates?.advancePercent ?? pricing.advancePercent };
+    delete details.request;
     delete details.referralCode;
     delete details.offerCode;
     delete details.usePoints;
@@ -224,9 +260,15 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    */
   async confirmQuote(id: string, opts: { byCustomer?: boolean; markPaid?: boolean } = {}) {
     const b = await this.checkConfirmable(id, opts);
+    // A paid booking request confirms only once its payment is verified (Verify payment, or Razorpay)
+    const request = requestOf(b.details);
+    if (request && !request.verified) throw new BadRequestException(PAYMENT_NOT_VERIFIED);
     // Confirming never claims a payment: payment status changes only when money is really recorded (receipts)
     const markPaid = opts.markPaid ?? false;
     const saved = await this.patchBooking(id, { status: 'Confirmed', ...(markPaid && b.paymentStatus === 'UNPAID' ? { paymentStatus: 'Deposit paid' } : {}) });
+    // The car is now booked: any customer's temporary hold on it for these times ends (their next step is told)
+    const ended = await this.prisma.vehicleHold.deleteMany({ where: { vehicleId: b.vehicleId, pickupAt: { lt: b.returnAt }, returnAt: { gt: b.pickupAt } } });
+    if (ended.count) this.log.log(`Booking ${id} confirmed: ${ended.count} temporary hold(s) on ${b.vehicleId} ended`);
     // Level 12: the booking confirmation message (set by MessagesService; a failed message never undoes the confirmation)
     if (this.onConfirmed) await this.onConfirmed(id).catch((e: Error) => this.log.warn(`Confirmation message for ${id} failed: ${e.message}`));
     return saved;
@@ -240,23 +282,116 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
    * policies, the documents (customers) and that the car is still free. Used before taking a payment, so money is
    * never taken for a booking that cannot be confirmed.
    */
-  async checkConfirmable(id: string, opts: { byCustomer?: boolean } = {}) {
+  async checkConfirmable(id: string, opts: { byCustomer?: boolean; skipVerifiedDocuments?: boolean } = {}) {
     const b = await this.getBooking(id);
+    const paidRequest = !!requestOf(b.details);
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quotation can be confirmed.');
     await this.checkBookingPolicies({ customerId: b.customerId, pickupAt: b.pickupAt, purpose: b.purpose, byCustomer: false });
     if (opts.byCustomer) await this.checkCustomerDocuments(b.customerId);
     const until = obj(b.details).quoteValidUntil;
-    if (typeof until === 'string' && new Date(until) < new Date()) {
+    // A booking request the customer has already paid for never expires while KeyGo checks it
+    if (!paidRequest && typeof until === 'string' && new Date(until) < new Date()) {
       const when = new Date(until).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
       throw new BadRequestException(`Quotation ${id} expired on ${when}. Renew it to confirm.`);
     }
     // Customers get a private message here; staff get the one naming the booking in the way (from saveBooking)
-    if (opts.byCustomer && (await this.findClashes(b.vehicleId, b.pickupAt, b.returnAt, id)).length) {
-      throw new ConflictException('Sorry, this car is already booked for these dates. Choose other dates or another car.');
+    if (opts.byCustomer) {
+      const block = await this.customerBlock(b.vehicleId, b.pickupAt, b.returnAt, b.customerId, id);
+      if (block === 'held') throw new ConflictException(CAR_HELD);
+      if (block) throw new ConflictException(CAR_TAKEN_FOR_CUSTOMER);
+    } else {
+      // Staff may go ahead over a customer's temporary hold (it ends), but not over another customer's paid request
+      const [paid] = await this.paidRequestsOverlapping(b.vehicleId, b.pickupAt, b.returnAt, id);
+      if (paid) {
+        throw new ConflictException(
+          `${paid.customerName} has paid a booking request for this car at that time (${paid.id}). Decline that request first, or choose another car or dates.`
+        );
+      }
     }
     // Last: verified documents (so an expired quote or a taken car is reported first, not "request saved")
-    await this.checkVerifiedDocuments(b.customerId, !!opts.byCustomer);
+    if (!opts.skipVerifiedDocuments) await this.checkVerifiedDocuments(b.customerId, !!opts.byCustomer);
     return b;
+  }
+
+  // ---------------------------------------------------------------- one car, one customer (holds and requests)
+
+  /**
+   * Runs fn while holding the car lock, so deciding who gets a car (holds, booking requests, confirming) happens one
+   * at a time across all servers. fn must not take the car lock again.
+   */
+  async underCarLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(${CAR_LOCK}::bigint)::text AS locked`;
+        return fn();
+      },
+      { maxWait: 30_000, timeout: 60_000 },
+    );
+  }
+
+  /** Other bookings of this car with a paid booking request overlapping the times (they keep the car until decided). */
+  async paidRequestsOverlapping(vehicleId: string, from: Date, to: Date, exceptBookingId?: string) {
+    const rows = await this.prisma.booking.findMany({
+      where: { vehicleId, status: { in: ['QUOTED', 'PENDING'] }, ...(exceptBookingId ? { id: { not: exceptBookingId } } : {}), pickupAt: { lt: to }, returnAt: { gt: from } },
+    });
+    return rows.filter((r) => requestOf(r.details));
+  }
+
+  /** Customers' temporary holds on this car overlapping the times that have not run out (except one customer's own). */
+  async activeHolds(vehicleId: string, from: Date, to: Date, exceptCustomerId?: string | null) {
+    return this.prisma.vehicleHold.findMany({
+      where: { vehicleId, expiresAt: { gt: new Date() }, pickupAt: { lt: to }, returnAt: { gt: from }, ...(exceptCustomerId ? { customerId: { not: exceptCustomerId } } : {}) },
+      orderBy: { expiresAt: 'desc' },
+    });
+  }
+
+  /**
+   * Why a customer cannot have this car for these times, or null when it is free for them: booked (confirmed or on
+   * rent), requested (another booking request paid for), held (another customer is booking it right now).
+   */
+  async customerBlock(vehicleId: string, from: Date, to: Date, customerId: string | null, exceptBookingId?: string): Promise<'booked' | 'requested' | 'held' | null> {
+    if ((await this.findClashes(vehicleId, from, to, exceptBookingId)).length) return 'booked';
+    if ((await this.paidRequestsOverlapping(vehicleId, from, to, exceptBookingId)).length) return 'requested';
+    if ((await this.activeHolds(vehicleId, from, to, customerId)).length) return 'held';
+    return null;
+  }
+
+  /**
+   * The cars a customer sees as one: the same model name and daily price, not sold or in maintenance. Each is its own
+   * vehicle (own ID and number plate). The car asked for comes first.
+   */
+  async unitsLike(vehicleId: string): Promise<string[]> {
+    const rules = await this.pricing();
+    const all = (await this.prisma.vehicle.findMany({ include: { rates: true } })).map((v) => vehicleToApi(v, rules));
+    const asked = all.find((v) => v.id === vehicleId);
+    if (!asked) throw new NotFoundException('Vehicle not found.');
+    const key = (v: Json) => `${String(v.name ?? '').trim().toLowerCase()}|${Number(v.pricePerDay) || 0}`;
+    const usable = (v: Json) => v.status !== 'Sold' && v.status !== 'Maintenance';
+    const same = all.filter((v) => key(v) === key(asked) && usable(v)).map((v) => String(v.id));
+    return [...same.filter((id) => id === vehicleId), ...same.filter((id) => id !== vehicleId).sort()];
+  }
+
+  /**
+   * After staff verify a customer's documents or face check: their booking requests whose payment is already verified
+   * (paid by Razorpay, or no-payment test mode) confirm by themselves. Anything still missing simply leaves them waiting.
+   */
+  async confirmReadyRequests(customerId: string) {
+    return this.underCarLock(() => this.confirmReadyRequestsLocked(customerId));
+  }
+
+  private async confirmReadyRequestsLocked(customerId: string) {
+    const rows = await this.prisma.booking.findMany({ where: { customerId, status: { in: ['QUOTED', 'PENDING'] } } });
+    for (const r of rows) {
+      const request = requestOf(r.details);
+      if (!request?.verified) continue;
+      try {
+        await this.confirmQuote(r.id, { markPaid: request.method !== 'Test' });
+        this.log.log(`Booking request ${r.id} confirmed after its documents were verified`);
+      } catch (e) {
+        this.log.log(`Booking request ${r.id} still waiting: ${(e as Error).message}`);
+      }
+    }
+    if (rows.length) this.realtime?.notifyStaff('bookings', 'vehicles');
   }
 
   /** Settings → Booking policies, read as numbers and switches (defaults when never saved). */
@@ -314,7 +449,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (!p.requireLicence && !p.requireAadhaar) return;
     const docs = await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: customerId }, select: { kind: true, status: true } });
     const ok = (kind: string) => docs.some((d) => d.kind === kind && d.status !== 'REJECTED');
-    const missing = [p.requireLicence && !ok('dl_front') ? 'driving licence' : '', p.requireAadhaar && !ok('id_front') ? 'ID card (Aadhaar)' : ''].filter(Boolean);
+    const missing = [p.requireLicence && !ok('dl_front') ? 'driving licence' : '', p.requireAadhaar && !ok('id_front') ? 'Aadhaar' : ''].filter(Boolean);
     if (missing.length) throw new BadRequestException(`Upload your ${missing.join(' and ')} before confirming (Profile → Identity Verification).`);
   }
 
@@ -333,7 +468,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const customer = p.requireFaceCheck ? await this.prisma.customer.findUnique({ where: { id: customerId }, select: { faceVerification: true } }) : null;
     const missing = [
       p.requireLicence && !verified('dl_front') ? 'driving licence' : '',
-      p.requireAadhaar && !verified('id_front') ? 'ID card' : '',
+      p.requireAadhaar && !verified('id_front') ? 'Aadhaar' : '',
       p.requireFaceCheck && customer?.faceVerification !== 'VERIFIED' ? 'face check' : '',
     ].filter(Boolean);
     if (!missing.length) return;

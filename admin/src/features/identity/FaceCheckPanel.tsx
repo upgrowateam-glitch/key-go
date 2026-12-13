@@ -97,7 +97,7 @@ export function FaceCheckPanel({ customer: c, state, onChanged }: { customer: Cu
         <Text style={{ color: colors.muted, fontSize: 13 }}>
           Needs {!face ? 'a customer photo or selfie' : ''}
           {!face && !idFront ? ' and ' : ''}
-          {!idFront ? 'the front of the ID card' : ''}. Add them below.
+          {!idFront ? 'the front of the Aadhaar' : ''}. Add them below.
         </Text>
       ) : !canOpen ? (
         <Text style={{ color: colors.muted, fontSize: 13 }}>Only Owner, Admin and Manager can do the face check.</Text>
@@ -119,7 +119,7 @@ export function FaceCheckPanel({ customer: c, state, onChanged }: { customer: Cu
           ) : null}
           <View style={{ flexDirection: isPhone ? 'column' : 'row', gap: 12 }}>
             {picture(face?.label ?? 'Customer photo', face, images?.face)}
-            {picture('ID card photo (front)', idFront, images?.id)}
+            {picture('Aadhaar photo (front)', idFront, images?.id)}
             {qrPhoto ? picture('Photo in the Aadhaar QR (from UIDAI)', idFront, images?.qr) : null}
           </View>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

@@ -39,7 +39,7 @@ export function OverviewTab({ customer: c }: { customer: Customer }) {
           cols={2}
           items={[
             { label: 'Aadhaar / ID number', value: maskAadhaar(c.aadhaarNo) },
-            { label: 'ID card', value: <StatusBadge status={c.idCardStatus} /> },
+            { label: 'Aadhaar', value: <StatusBadge status={c.idCardStatus} /> },
             { label: 'Licence number', value: maskLicence(c.dlNumber) },
             { label: 'Issuing state', value: c.dlState || '—' },
             { label: 'Licence expiry', value: c.dlExpiry ? formatDate(c.dlExpiry) : '—' },

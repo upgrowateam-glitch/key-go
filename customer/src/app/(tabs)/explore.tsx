@@ -19,6 +19,7 @@ import {
 } from '../../components/kit';
 import { useResponsive } from '../../hooks/useResponsive';
 import { Vehicle } from '../../types';
+import { groupUnits } from '../../lib/units';
 
 type Category = string;
 const TRANSMISSIONS = ['All', 'Auto', 'Manual'] as const;
@@ -44,7 +45,8 @@ export default function FleetScreen() {
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Vehicles that have left the fleet are never shown to customers
-  const catalog = useMemo(() => vehicles.filter((v) => v.status !== 'Sold'), [vehicles]);
+  // identical cars show as one card ("2 available")
+  const catalog = useMemo(() => groupUnits(vehicles.filter((v) => v.status !== 'Sold')), [vehicles]);
   const fuelOptions = useMemo(() => ['All', ...Array.from(new Set(catalog.map((v) => v.fuel)))], [catalog]);
 
   // Car types offered: those of the cars on show, in KeyGo's order

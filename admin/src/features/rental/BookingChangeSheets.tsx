@@ -9,6 +9,7 @@ import { DateField } from '../../components/ui/DateField';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../lib/api';
+import { holdWarning, type CarHold } from '../../lib/holds';
 import { daysBetween, formatDate, formatINR } from '../../lib/format';
 import { computeQuote } from '../../lib/pricing';
 import { useThemeColors } from '../../theme';
@@ -35,7 +36,7 @@ export function ChangeDatesSheet({ booking, onClose }: { booking: Booking; onClo
   const [returnDate, setReturnDate] = useState(booking.returnDate);
   const [returnTime, setReturnTime] = useState(timeOption(booking.returnTime));
   const [saving, setSaving] = useState(false);
-  const [check, setCheck] = useState<{ key: string; state: 'checking' | 'free' | 'busy' | 'error'; clashes: Booking[] } | null>(null);
+  const [check, setCheck] = useState<{ key: string; state: 'checking' | 'free' | 'busy' | 'error'; clashes: Booking[]; holds?: CarHold[] } | null>(null);
 
   const vehicle = vehicles.find((v) => v.id === booking.vehicleId);
   const days = daysBetween(pickupDate, returnDate);
@@ -49,8 +50,8 @@ export function ChangeDatesSheet({ booking, onClose }: { booking: Booking; onClo
     const t = setTimeout(() => {
       setCheck({ key, state: 'checking', clashes: [] });
       const q = new URLSearchParams({ vehicleId: booking.vehicleId, pickupDate, pickupTime, returnDate, returnTime, except: booking.id });
-      api<{ available: boolean; clashes: Booking[] }>(`/admin/bookings/availability?${q.toString()}`)
-        .then((r) => live && setCheck({ key, state: r.available ? 'free' : 'busy', clashes: r.clashes }))
+      api<{ available: boolean; clashes: Booking[]; holds?: CarHold[] }>(`/admin/bookings/availability?${q.toString()}`)
+        .then((r) => live && setCheck({ key, state: r.available ? 'free' : 'busy', clashes: r.clashes, holds: r.holds }))
         .catch(() => live && setCheck({ key, state: 'error', clashes: [] }));
     }, 300);
     return () => {
@@ -118,6 +119,7 @@ export function ChangeDatesSheet({ booking, onClose }: { booking: Booking; onClo
                     : 'Checking…'}
             </Text>
           </View>
+          {holdWarning(now?.holds) ? <Text style={{ color: colors.warmText, fontSize: 13 }}>⚠ {holdWarning(now?.holds)}</Text> : null}
           {quote ? (
             <Text style={{ color: colors.txt, fontSize: 13.5 }}>
               {days} day{days === 1 ? '' : 's'} · new total <Text style={{ fontWeight: '800' }}>{formatINR(quote.total)}</Text>

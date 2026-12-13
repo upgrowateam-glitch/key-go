@@ -108,7 +108,7 @@ export class AgreementsService {
     const customer = await this.prisma.customer.findUnique({ where: { id: customerId }, select: { faceVerification: true } });
     const missing = [
       p.requireLicence && !verified('dl_front') ? 'driving licence' : '',
-      p.requireAadhaar && !verified('id_front') ? 'ID card' : '',
+      p.requireAadhaar && !verified('id_front') ? 'Aadhaar' : '',
       p.requireFaceCheck && customer?.faceVerification !== 'VERIFIED' ? 'face check' : '',
     ].filter(Boolean);
     if (!missing.length) return;

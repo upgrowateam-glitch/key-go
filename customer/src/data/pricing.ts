@@ -12,6 +12,8 @@ export interface VehicleRates {
   deposit: number;
   /** Chauffeur charge per day for "With Driver" rentals (₹). */
   driverPerDay: number;
+  /** Advance paid with the deposit when booking, % of the trip total (set by KeyGo per car). */
+  advancePercent?: number;
 }
 
 /** GST applied to the rental amount. */

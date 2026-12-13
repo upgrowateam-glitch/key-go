@@ -10,6 +10,7 @@ import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalenda
 import { useApp } from '../../context/AppContext';
 import { api } from '../../lib/api';
 import { findConflicts } from '../../lib/availability';
+import { holdWarning, type CarHold } from '../../lib/holds';
 import { addDays, daysBetween, formatDate, formatINR } from '../../lib/format';
 import { computeQuote, pricingRules, termForDays } from '../../lib/pricing';
 import { useThemeColors, useThemedStyles } from '../../theme';
@@ -59,7 +60,7 @@ export function CreateBookingTab() {
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Booking | null>(null);
-  const [server, setServer] = useState<{ key: string; state: 'checking' | 'free' | 'busy' | 'error'; clashes: Booking[] } | null>(null);
+  const [server, setServer] = useState<{ key: string; state: 'checking' | 'free' | 'busy' | 'error'; clashes: Booking[]; holds?: CarHold[] } | null>(null);
 
   const datesValid = validDate(pickupDate) && validDate(returnDate);
   const days = datesValid ? daysBetween(pickupDate, returnDate) : 0;
@@ -88,8 +89,8 @@ export function CreateBookingTab() {
     const t = setTimeout(() => {
       setServer({ key: checkKey, state: 'checking', clashes: [] });
       const q = new URLSearchParams({ vehicleId: vehicleId!, pickupDate, pickupTime: pickupTime.trim(), returnDate, returnTime: returnTime.trim() });
-      api<{ available: boolean; clashes: Booking[] }>(`/admin/bookings/availability?${q.toString()}`)
-        .then((r) => live && setServer({ key: checkKey, state: r.available ? 'free' : 'busy', clashes: r.clashes }))
+      api<{ available: boolean; clashes: Booking[]; holds?: CarHold[] }>(`/admin/bookings/availability?${q.toString()}`)
+        .then((r) => live && setServer({ key: checkKey, state: r.available ? 'free' : 'busy', clashes: r.clashes, holds: r.holds }))
         .catch(() => live && setServer({ key: checkKey, state: 'error', clashes: [] }));
     }, 350);
     return () => {
@@ -585,7 +586,7 @@ function AvailabilityResult({
 }: {
   name: string;
   local: Booking[];
-  server: { state: 'checking' | 'free' | 'busy' | 'error'; clashes: Booking[] } | null;
+  server: { state: 'checking' | 'free' | 'busy' | 'error'; clashes: Booking[]; holds?: CarHold[] } | null;
   onOpen: (id: string) => void;
 }) {
   const colors = useThemeColors();
@@ -614,7 +615,7 @@ function AvailabilityResult({
     );
   }
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 4 }}>
       {server?.state === 'checking' ? (
         <Clock3 size={16} color={colors.muted} />
       ) : server?.state === 'error' ? (
@@ -629,6 +630,12 @@ function AvailabilityResult({
             ? 'Could not check with the server now — it checks again when you confirm.'
             : `${name} is free for these dates and times.`}
       </Text>
+      {holdWarning(server?.holds) ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, flexBasis: '100%' }}>
+          <TriangleAlert size={16} color={colors.warmText} />
+          <Text style={[styles.cardSub, { flex: 1, color: colors.warmText }]}>{holdWarning(server?.holds)}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }

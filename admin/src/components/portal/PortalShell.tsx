@@ -158,7 +158,7 @@ function ConfirmBlockedDialog() {
   return (
     <ConfirmDialog
       visible={confirmBlock !== null}
-      title="Documents not verified"
+      title={confirmBlock?.message.startsWith('Please verify the payment') ? 'Payment not verified' : 'Documents not verified'}
       message={confirmBlock?.message}
       confirmLabel={customerId ? 'Open customer documents' : 'Open customers'}
       cancelLabel="Close"

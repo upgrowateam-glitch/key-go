@@ -129,6 +129,8 @@ interface AppContextType {
   /** Set when Confirm was refused because the customer's documents are not verified yet (shown as a pop-up). */
   confirmBlock: { message: string; customerId?: string } | null;
   closeConfirmBlock: () => void;
+  /** Staff checked a booking request's UPI payment reached KeyGo: it is recorded in Billing and the booking confirms. */
+  verifyRequestPayment: (bookingId: string) => Promise<Booking | null>;
   renewQuote: (bookingId: string) => Promise<Booking | null>;
   sendQuote: (bookingId: string) => Promise<Booking | null>;
   sendReminder: (bookingId: string) => Promise<Booking | null>;
@@ -555,13 +557,26 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
     } catch (e) {
       const message = (e as Error).message;
       // Documents not verified yet: a pop-up (with a way to the customer's documents) instead of a passing toast
-      if (message.startsWith('Please verify all customer documents')) {
+      if (message.startsWith('Please verify all customer documents') || message.startsWith('Please verify the payment')) {
         setConfirmBlock({ message, customerId: bookingsRef.current.find((x) => x.id === bookingId)?.customerId });
       } else showToast(message);
       return null;
     }
     if (saved) followBookings(saved.vehicleId);
     return saved;
+  };
+
+  const verifyRequestPayment = async (bookingId: string) => {
+    try {
+      const res = await api<{ booking: Booking; receipts: string[] }>(`/admin/bookings/${enc(bookingId)}/verify-payment`, { method: 'POST' });
+      takeServerBooking(res.booking);
+      showToast(`Payment recorded in Billing${res.receipts.length ? ` (${res.receipts.join(', ')})` : ''} · booking ${res.booking.id} confirmed`);
+      followBookings(res.booking.vehicleId);
+      return res.booking;
+    } catch (e) {
+      showToast((e as Error).message);
+      return null;
+    }
   };
 
   const renewQuote = (bookingId: string) => bookingAction(bookingId, 'renew-quote', (b) => `Quotation ${b.id} renewed`);
@@ -571,7 +586,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
 
   const cancelBooking = async (bookingId: string, reason?: string) => {
     const before = bookingsRef.current.find((x) => x.id === bookingId);
-    const why = reason?.trim() || (before?.status === 'Quoted' || before?.status === 'Pending' ? 'Quotation cancelled' : '');
+    const why = reason?.trim() || (before?.request ? 'Booking request declined' : before?.status === 'Quoted' || before?.status === 'Pending' ? 'Quotation cancelled' : '');
     const saved = await bookingAction(bookingId, 'cancel', (b) => `Booking ${b.id} cancelled`, { reason: why });
     if (saved) followBookings(saved.vehicleId);
     return saved;
@@ -988,6 +1003,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         confirmBooking,
         confirmBlock,
         closeConfirmBlock,
+        verifyRequestPayment,
         cancelBooking,
         rescheduleBooking,
         signAgreement,

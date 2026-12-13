@@ -33,6 +33,7 @@ import {
 import { useResponsive } from '../../hooks/useResponsive';
 import { kmHeadline, kmRule } from '../../lib/pricing';
 import { Vehicle } from '../../types';
+import { groupUnits } from '../../lib/units';
 
 // Official manufacturer logos (sourced from Wikimedia), trimmed and scaled onto
 // identical 3:2 transparent canvases so they read at a consistent size.
@@ -74,7 +75,8 @@ export default function HomeScreen() {
   const [activeTrendingIndex, setActiveTrendingIndex] = useState(0);
 
   // Customers never see vehicles that have left the fleet
-  const customerFleet = useMemo(() => vehicles.filter((v) => v.status !== 'Sold'), [vehicles]);
+  // identical cars show as one card ("2 available")
+  const customerFleet = useMemo(() => groupUnits(vehicles.filter((v) => v.status !== 'Sold')), [vehicles]);
   const lowestPrice = customerFleet.reduce((m, v) => Math.min(m, v.pricePerDay), Number.POSITIVE_INFINITY);
 
   // ---------- Brand marquee ----------

@@ -38,6 +38,8 @@ export interface VehicleRates {
   monthly: number;
   deposit: number;
   driverPerDay: number;
+  /** Advance paid with the deposit to request a booking, % of the trip total. */
+  advancePercent?: number;
 }
 
 export interface Vehicle {
@@ -89,7 +91,7 @@ export interface Vehicle {
   /** Current price list; pricePerDay equals rates.daily. */
   rates?: VehicleRates;
   /** The car's own weekly, monthly or deposit price; missing ones follow the pricing rules. */
-  customRates?: { weekly?: number; monthly?: number; deposit?: number };
+  customRates?: { weekly?: number; monthly?: number; deposit?: number; advancePercent?: number };
   /** Office the car belongs to (a name from Settings → Branches). */
   branch?: string;
   /** Readable fleet code given by the server, e.g. KG-V-0007. */
@@ -148,6 +150,20 @@ export interface BookingExtension {
   declineReason?: string;
 }
 
+/** A booking request the customer has paid for; verified once the money is known to have reached KeyGo. */
+export interface BookingRequest {
+  method: 'UPI' | 'Razorpay' | 'Test';
+  ref: string;
+  amount: number;
+  deposit: number;
+  advance: number;
+  paidAt: string;
+  verified: boolean;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  receipts?: string[];
+}
+
 export interface Booking {
   id: string;
   customerId?: string;
@@ -187,6 +203,11 @@ export interface Booking {
   reminderLog?: { sentAt: string; by: string; channels: string[]; whatsappError?: string };
   /** A quotation can be confirmed until this moment (ISO); renew it after that. */
   quoteValidUntil?: string;
+  /** Advance the customer pays with the deposit to request the booking (₹, from advancePercent of the total). */
+  advanceAmount?: number;
+  advancePercent?: number;
+  /** A customer's booking request: what they paid (or say they paid by UPI) before KeyGo confirms. */
+  request?: BookingRequest;
   quoteSentAt?: string;
   quoteSentBy?: string;
   quoteRenewedAt?: string;

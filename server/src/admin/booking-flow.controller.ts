@@ -3,6 +3,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BadRequestException } from '@nestjs/common';
 import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
 import { BookingsService } from '../domain/bookings.service';
+import { PaymentsService } from '../domain/payments.service';
+import { HoldsService } from '../domain/holds.service';
 import { RemindersService } from '../domain/reminders.service';
 import { StoreService } from '../domain/store.service';
 import { bookingToApi, type Json } from '../domain/mappers';
@@ -20,7 +22,9 @@ export class BookingFlowController {
   constructor(
     private readonly bookings: BookingsService,
     private readonly reminders: RemindersService,
-    private readonly store: StoreService
+    private readonly store: StoreService,
+    private readonly payments: PaymentsService,
+    private readonly holds: HoldsService
   ) {}
 
   @Post(':id/cancel')
@@ -38,6 +42,15 @@ export class BookingFlowController {
       });
     }
     await this.store.notify({ type: 'booking', title: 'Booking cancelled by staff', message: `${id} · ${saved?.customerName} · by ${me.name}: ${saved?.cancelReason}` });
+    // A paid booking request: the customer's money must go back
+    const request = saved?.request as { amount?: number; method?: string; ref?: string } | undefined;
+    if (request && Number(request.amount) > 0) {
+      await this.store.notify({
+        type: 'alert',
+        title: 'Refund the booking request',
+        message: `${id} was cancelled after ${saved?.customerName} paid ₹${Number(request.amount).toLocaleString('en-IN')} (${request.method} ${request.ref}). Refund it in Billing → Transactions & Payments.`,
+      });
+    }
     return saved;
   }
 
@@ -80,7 +93,10 @@ export class BookingFlowController {
     const to = dateTime(returnDate, returnTime);
     if (!vehicleId || !from || !to || to <= from) throw new BadRequestException('Give a car and valid pickup and return dates and times.');
     const clashes = await this.bookings.findClashes(vehicleId, from, to, except);
-    return { available: clashes.length === 0, clashes: clashes.map(bookingToApi) };
+    // Customers temporarily holding the car do not block staff; they are shown as a warning
+    const owner = except ? (await this.bookings.getBooking(except).catch(() => null))?.customerId : null;
+    const holds = await this.holds.holdsFor(vehicleId, from, to, owner);
+    return { available: clashes.length === 0, clashes: clashes.map(bookingToApi), holds };
   }
 
   @Post(':id/confirm')
@@ -88,7 +104,24 @@ export class BookingFlowController {
   @Can('bookings', 'edit')
   @ApiOperation({ summary: 'Confirm a quotation (409 with the clashing booking when the car is taken at those times)' })
   confirm(@Param('id') id: string) {
-    return this.bookings.confirmQuote(id);
+    // One at a time with customers taking the car; a customer's temporary hold on it ends
+    return this.bookings.underCarLock(() => this.bookings.confirmQuote(id));
+  }
+
+  @Get(':id/holds')
+  @Can('bookings', 'view')
+  @ApiOperation({ summary: "Other customers temporarily holding this booking's car for overlapping times (a warning for staff)" })
+  async holdsOn(@Param('id') id: string) {
+    const b = await this.bookings.getBooking(id);
+    return this.holds.holdsFor(b.vehicleId, b.pickupAt, b.returnAt, b.customerId);
+  }
+
+  @Post(':id/verify-payment')
+  @HttpCode(200)
+  @Can('bookings', 'edit')
+  @ApiOperation({ summary: "Staff checked a booking request's UPI payment reached KeyGo: record it in Billing and confirm the booking" })
+  verifyPayment(@Param('id') id: string, @CurrentUser() me: AuthPayload) {
+    return this.payments.verifyRequestPayment(id, me.name);
   }
 
   @Post(':id/renew-quote')

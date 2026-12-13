@@ -21,6 +21,7 @@ import { AREA_LABELS, can, type Access, type Area } from '../auth/permissions';
 import { portalBase } from '../common/portal-url';
 import { actorOf, AuditService } from './audit.service';
 import { DocumentChecksService } from './checks/document-checks.service';
+import { BookingsService } from '../domain/bookings.service';
 import { isOwnerType, type OwnerType } from './identity-kinds';
 import { IdentityLinksService } from './identity-links.service';
 import { IdentityService, MAX_IDENTITY_BYTES } from './identity.service';
@@ -54,6 +55,7 @@ export class IdentityController {
     private readonly audit: AuditService,
     private readonly config: ConfigService,
     private readonly checks: DocumentChecksService,
+    private readonly bookings: BookingsService,
   ) {}
 
   @Get('encryption')
@@ -77,10 +79,14 @@ export class IdentityController {
 
   @Post('documents/:id/review')
   @ApiOperation({ summary: 'Verify or reject a document; a rejection needs a reason' })
-  review(@Param('id') id: string, @Body() body: { status?: string; reason?: string }, @CurrentUser() me: AuthPayload) {
+  async review(@Param('id') id: string, @Body() body: { status?: string; reason?: string }, @CurrentUser() me: AuthPayload) {
     ensure(me, 'identity', 'edit');
     if (body?.status !== 'Verified' && body?.status !== 'Rejected') throw new BadRequestException('Status must be Verified or Rejected.');
-    return this.identity.review(id, body.status, typeof body.reason === 'string' ? body.reason : undefined, actorOf(me));
+    const saved = await this.identity.review(id, body.status, typeof body.reason === 'string' ? body.reason : undefined, actorOf(me));
+    // A paid booking request (Razorpay) confirms by itself once the last document is verified
+    const owner = body.status === 'Verified' ? await this.identity.ownerOf(id) : null;
+    if (owner?.ownerType === 'customer') await this.bookings.confirmReadyRequests(owner.ownerId);
+    return saved;
   }
 
   @Delete('documents/:id')
@@ -93,10 +99,12 @@ export class IdentityController {
 
   @Post('customer/:id/face-check')
   @ApiOperation({ summary: 'Record the face check: the photo or selfie matches the ID card photo, or not' })
-  faceCheck(@Param('id') id: string, @Body() body: { result?: string; note?: string }, @CurrentUser() me: AuthPayload) {
+  async faceCheck(@Param('id') id: string, @Body() body: { result?: string; note?: string }, @CurrentUser() me: AuthPayload) {
     ensure(me, 'identity', 'edit');
     if (body?.result !== 'match' && body?.result !== 'no_match') throw new BadRequestException('Result must be match or no_match.');
-    return this.identity.faceCheck(id, body.result, typeof body.note === 'string' ? body.note : undefined, actorOf(me));
+    const saved = await this.identity.faceCheck(id, body.result, typeof body.note === 'string' ? body.note : undefined, actorOf(me));
+    if (body.result === 'match') await this.bookings.confirmReadyRequests(id);
+    return saved;
   }
 
   @Post('customer/:id/checks')

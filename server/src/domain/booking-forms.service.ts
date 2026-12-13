@@ -25,7 +25,7 @@ const PURPOSES = ['Personal', 'Business', 'Outstation', 'Vacation'] as const;
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
 const CATEGORIES = ['Regional', 'Abroad'] as const;
 /** Documents a customer can add on the form, in the order asked; the licence only when they have one. */
-const FORM_DOCS = ['selfie', 'dl_front', 'dl_back', 'id_front', 'id_back', 'address_proof'];
+const FORM_DOCS = ['selfie', 'dl_front', 'dl_back', 'id_front', 'id_back'];
 const REQUIRED_DOCS = ['selfie', 'dl_front', 'id_front'];
 const MAX_FORM_UPLOADS = 40;
 
@@ -430,7 +430,7 @@ export class BookingFormsService {
   }
 
   private docLabel(kind: string) {
-    return kind === 'selfie' ? 'Selfie' : kind === 'id_front' ? 'Aadhaar / ID card (front)' : kind === 'id_back' ? 'Aadhaar / ID card (back)' : kindLabel('customer', kind);
+    return kindLabel('customer', kind);
   }
 
   /** Adds one document (photo or PDF) for the customer of a form in the documents step. */

@@ -139,7 +139,15 @@ export default function MyBookingsScreen() {
             ) : (
               <Grid cols={isDesktop ? 1 : cols(1, 2, 1)} gap={12}>
                 {upcoming.map((b) => (
-                  <UpcomingCard key={b.id} booking={b} vehicle={vehicleOf(b)} today={today} due={amountDue(b)} onPay={() => setSheet({ kind: 'pay', booking: b })} />
+                  <UpcomingCard
+                    key={b.id}
+                    booking={b}
+                    vehicle={vehicleOf(b)}
+                    today={today}
+                    due={amountDue(b)}
+                    // a booking not yet confirmed is paid on its own page (deposit + advance, UPI or online)
+                    onPay={() => (b.status === 'Quoted' || b.status === 'Pending' ? router.push(`/rental/${encodeURIComponent(b.id)}/pay` as never) : setSheet({ kind: 'pay', booking: b }))}
+                  />
                 ))}
               </Grid>
             )}
@@ -338,6 +346,8 @@ function UpcomingCard({ booking: b, vehicle, today, due, onPay }: { booking: Boo
   const countdown = inDays > 1 ? `Pickup in ${inDays} days` : inDays === 1 ? 'Pickup tomorrow' : inDays === 0 ? 'Pickup today' : `Pickup was ${formatDate(b.pickupDate, false)}`;
   const reminderDate = b.reminderScheduledFor ?? addDays(b.pickupDate, -2);
   const rs = reminderState(b, today);
+  // Paid and sent: waiting for KeyGo to approve it (never shown as confirmed before that)
+  const pendingApproval = !!b.request && (b.status === 'Quoted' || b.status === 'Pending');
 
   return (
     <Card>
@@ -376,9 +386,14 @@ function UpcomingCard({ booking: b, vehicle, today, due, onPay }: { booking: Boo
           tone={rs === 'sent' ? 'success' : 'info'}
           icon={(c) => <Bell size={11} color={c} />}
         />
-        {b.status === 'Quoted' ? <Badge label="Awaiting confirmation" tone="warning" /> : null}
-        <Badge label={b.paymentStatus} tone={b.paymentStatus === 'Paid' ? 'success' : b.paymentStatus === 'Unpaid' ? 'warning' : 'info'} />
+        {pendingApproval ? <Badge label="Pending approval" tone="warning" /> : b.status === 'Quoted' ? <Badge label="Awaiting confirmation" tone="warning" /> : null}
+        {pendingApproval && b.request ? (
+          <Badge label={b.request.amount ? `Paid ${formatINR(b.request.amount)}` : 'Test booking · nothing paid'} tone="info" />
+        ) : (
+          <Badge label={b.paymentStatus} tone={b.paymentStatus === 'Paid' ? 'success' : b.paymentStatus === 'Unpaid' ? 'warning' : 'info'} />
+        )}
       </View>
+      {pendingApproval ? <Text style={[styles.metaText, { marginTop: 8 }]}>Your booking is pending approval. We will notify you once your booking is approved.</Text> : null}
 
       <View style={[styles.rowTop, { marginTop: 12, marginBottom: 0 }]}>
         <View style={{ flex: 1 }}>

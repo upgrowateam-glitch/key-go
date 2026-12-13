@@ -5,6 +5,8 @@ export interface Rates {
   monthly: number;
   deposit: number;
   driverPerDay: number;
+  /** Advance paid with the deposit when the customer requests the booking, % of the trip total. */
+  advancePercent?: number;
 }
 
 export type Term = 'Daily' | 'Weekly' | 'Monthly';

@@ -23,6 +23,8 @@ export interface OnlinePaymentResult {
   payment?: CustomerPayment;
   mode: 'razorpay' | 'test';
   cancelled?: boolean;
+  /** Paid (or sent, in test mode) but waiting for KeyGo to verify the documents before it confirms. */
+  waiting?: boolean;
 }
 
 declare global {
@@ -108,17 +110,17 @@ export async function startOnlinePayment(bookingId: string, methodHint?: string)
     });
 
     if (order.mode === 'test') {
-      const done = await api<{ booking: Booking; payment: CustomerPayment }>(`/me/bookings/${enc}/payment/verify`, {
+      const done = await api<{ booking: Booking; payment: CustomerPayment; waiting?: boolean }>(`/me/bookings/${enc}/payment/verify`, {
         method: 'POST',
         body: { orderId: order.orderId, method: methodHint },
       });
-      return { mode: 'test', booking: done.booking, payment: done.payment };
+      return { mode: 'test', booking: done.booking, payment: done.payment, waiting: done.waiting };
     }
 
     const rzp = await openWebCheckout(order, methodHint);
     if (!rzp) return { mode: 'razorpay', cancelled: true };
 
-    const done = await api<{ booking: Booking; payment: CustomerPayment }>(`/me/bookings/${enc}/payment/verify`, {
+    const done = await api<{ booking: Booking; payment: CustomerPayment; waiting?: boolean }>(`/me/bookings/${enc}/payment/verify`, {
       method: 'POST',
       body: {
         orderId: order.orderId,
@@ -127,7 +129,7 @@ export async function startOnlinePayment(bookingId: string, methodHint?: string)
         method: methodHint,
       },
     });
-    return { mode: 'razorpay', booking: done.booking, payment: done.payment };
+    return { mode: 'razorpay', booking: done.booking, payment: done.payment, waiting: done.waiting };
   }
 
   // Native Android/iOS: hosted Razorpay Checkout inside Expo WebBrowser

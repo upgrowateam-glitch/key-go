@@ -44,6 +44,9 @@ export interface Vehicle {
   fuel: string;
   badge?: string;
   status: VehicleStatus;
+  /** Set when identical cars are shown as one card: how many there are, and how many are free now */
+  unitCount?: number;
+  availableUnits?: number;
   vehicleNumber: string;
   purchaseCost: number;
   purchaseDate: string;
@@ -148,6 +151,10 @@ export interface Booking {
   tax: number;
   totalAmount: number;
   depositAmount: number;
+  /** Advance paid with the deposit when booking (₹). */
+  advanceAmount?: number;
+  /** Set once the customer has paid and sent the booking request. */
+  request?: BookingRequest;
   status: BookingStatus;
   paymentStatus: PaymentStatus;
   /** Reservation (booking creation) date. */
@@ -535,8 +542,22 @@ export interface CustomerPayment {
 
 export interface PaymentGatewayConfig {
   gateway: 'Razorpay';
-  mode: 'razorpay' | 'test';
+  /** razorpay: pay online; upi: pay KeyGo's UPI ID and send the transaction number; test: no money is taken. */
+  mode: 'razorpay' | 'upi' | 'test';
   keyId: string | null;
+  upiId?: string | null;
+  upiName?: string | null;
+}
+
+/** A booking the customer has paid for (deposit + advance) and KeyGo is checking before it confirms. */
+export interface BookingRequest {
+  method: 'UPI' | 'Razorpay' | 'Test';
+  ref: string;
+  amount: number;
+  deposit: number;
+  advance: number;
+  paidAt: string;
+  verified: boolean;
 }
 
 /** Level 8: your rental's real handover and return times, time used, km and return status (from KeyGo's server). */

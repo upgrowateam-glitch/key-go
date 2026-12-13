@@ -90,7 +90,7 @@ export function useAccountMenu(): MenuGroup[] {
     {
       title: 'Booking & rental',
       items: [
-        { key: 'new', label: 'New Booking', hint: 'Choose a car, dates, purpose and duration', icon: i(CalendarPlus), href: '/booking' },
+        { key: 'new', label: 'New Booking', hint: 'Choose a car, then your dates, purpose and duration', icon: i(CalendarPlus), href: '/(tabs)/explore' },
         { key: 'quotes', label: 'My Quotations', hint: 'Rental quotes and price breakdown', icon: i(FileText), href: acc('quotations'), badge: quotes ? String(quotes) : undefined, badgeTone: 'warning' },
         { key: 'agreements', label: 'Rental Agreements', hint: myAgreements ? `${myAgreements} signed agreement${myAgreements === 1 ? '' : 's'}` : 'Terms, e-signature and copies', icon: i(FileSignature), href: acc('agreements') },
         ...(myInspections ? [{ key: 'inspections', label: 'Vehicle Inspection Reports', hint: 'Pickup and return checks, photos and damage', icon: i(ClipboardCheck), href: acc('inspections') }] : []),
@@ -105,7 +105,7 @@ export function useAccountMenu(): MenuGroup[] {
         {
           key: 'identity',
           label: 'Identity Verification',
-          hint: 'ID card and face check status',
+          hint: 'Aadhaar, licence and face check status',
           icon: i(ShieldCheck),
           href: acc('identity'),
           badge: me && me.idCardStatus !== 'Verified' ? me.idCardStatus : undefined,

@@ -101,6 +101,8 @@ interface AppContextType {
   payBooking: (bookingId: string) => void;
   /** Starts Razorpay online payment (or Test Mode when server keys aren't set), records receipt, and updates booking. */
   payBookingOnline: (bookingId: string, methodHint?: string) => Promise<OnlinePaymentResult>;
+  /** After paying KeyGo's UPI ID: sends the 12-digit transaction number; the booking becomes a request KeyGo checks. */
+  sendUpiPayment: (bookingId: string, utr: string) => Promise<Booking>;
   payments: CustomerPayment[];
   paymentGateway: PaymentGatewayConfig;
   /** Signs on the server (AGR-<booking ID>); null when refused (the reason is shown). */
@@ -362,7 +364,16 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       setPayments((prev) => [result.payment!, ...prev.filter((p) => p.id !== result.payment!.id)]);
     }
     await refreshWorkspace({ silent: true });
-    return result;
+    // Paid, but KeyGo still has to verify the documents before it confirms (the phone checkout returns no booking)
+    const now = result.booking ?? findBooking(bookingId);
+    return { ...result, waiting: result.waiting ?? (now ? now.status !== 'Confirmed' : false) };
+  };
+
+  const sendUpiPayment = async (bookingId: string, utr: string) => {
+    const saved = await api<Booking>(`/me/bookings/${encodeURIComponent(resolveBookingId(bookingId))}/payment/upi-request`, { method: 'POST', body: { utr } });
+    putBooking(bookingId, saved);
+    await refreshWorkspace({ silent: true });
+    return saved;
   };
 
   const signAgreement = async (bookingId: string, input: SignAgreementInput): Promise<Agreement | null> => {
@@ -522,6 +533,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
         payBookingOnline,
         payments,
         paymentGateway,
+        sendUpiPayment,
         signAgreement,
         openPdf,
         toggleKeylessUnlock,

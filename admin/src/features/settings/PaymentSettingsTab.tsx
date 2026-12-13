@@ -127,7 +127,14 @@ function PaymentForm({ settings, save }: { settings: PaymentSettings; save: (s: 
             showToast('Payment settings saved');
           }}>
         <Card>
-          <Field label="UPI ID" required={form.upi} value={form.upiId} onChangeText={(upiId) => patch({ upiId })} error={err('upiId')} />
+          <Field
+            label="UPI ID"
+            required={form.upi}
+            value={form.upiId}
+            onChangeText={(upiId) => patch({ upiId })}
+            error={err('upiId')}
+            hint="Until Razorpay is set up, customers pay the deposit and advance to this UPI ID (a QR code on the booking page) and type the transaction number. The account name below is shown in their UPI app."
+          />
           <FormRow>
             <Field label="Account name" required={form.bankTransfer} value={form.accountName} onChangeText={(accountName) => patch({ accountName })} error={err('accountName')} />
             <Field label="Account number" required={form.bankTransfer} value={form.accountNumber} keyboardType="number-pad" onChangeText={(accountNumber) => patch({ accountNumber })} error={err('accountNumber')} />

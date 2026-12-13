@@ -17,6 +17,10 @@ class VerifyPaymentDto {
   @IsOptional() @IsString() @MaxLength(40) method?: string;
 }
 
+class UpiRequestDto {
+  @IsString() @MaxLength(40) utr: string;
+}
+
 class CheckoutUrlDto {
   @IsString() @MaxLength(300) returnUrl: string;
   @IsOptional() @IsString() @MaxLength(40) method?: string;
@@ -62,6 +66,19 @@ export class PaymentsController {
   @ApiOperation({ summary: 'Verify Razorpay payment signature, update booking status, and save payment receipt' })
   verify(@CurrentUser() me: AuthPayload, @Param('id') id: string, @Body() body: VerifyPaymentDto) {
     return this.payments.verifyAndRecord(me.sub, id, body);
+  }
+
+  @Get('bookings/:id/payment/upi')
+  @ApiOperation({ summary: "KeyGo's UPI ID, the amount (deposit + advance), a UPI app link and its QR code for a booking request" })
+  upi(@CurrentUser() me: AuthPayload, @Param('id') id: string) {
+    return this.payments.upiDetails(me.sub, id);
+  }
+
+  @Post('bookings/:id/payment/upi-request')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Send the UPI transaction number after paying: the booking becomes a booking request that KeyGo checks' })
+  upiRequest(@CurrentUser() me: AuthPayload, @Param('id') id: string, @Body() body: UpiRequestDto) {
+    return this.payments.submitUpiRequest(me.sub, id, body?.utr);
   }
 
   @Post('bookings/:id/payment/checkout-url')

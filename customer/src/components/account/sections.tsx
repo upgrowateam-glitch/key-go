@@ -204,7 +204,7 @@ function QuotationsBody() {
   const styles = useThemedStyles(makeStyles);
   const quotes = mine.filter((b) => b.status === 'Quoted');
   if (!quotes.length)
-    return <Empty title="No open quotations" message="When you price a car, the quote is kept here until you confirm it." icon={(c) => <FileText size={22} color={c} />} action={<Button label="Get a quote" onPress={() => router.push('/booking' as never)} />} />;
+    return <Empty title="No open quotations" message="When you price a car, the quote is kept here until you confirm it." icon={(c) => <FileText size={22} color={c} />} action={<Button label="Get a quote" onPress={() => router.push('/(tabs)/explore' as never)} />} />;
   return (
     <View style={{ gap: 12 }}>
       {quotes.map((b) => (
@@ -225,7 +225,11 @@ function QuotationsBody() {
           <Row label="Rental total" value={formatINR(b.totalAmount)} strong />
           <Row label="Refundable deposit" value={formatINR(b.depositAmount)} />
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-            <Button label="Confirm & pay deposit" size="sm" icon={(c) => <CreditCard size={14} color={c} />} onPress={() => router.push(`/rental/${encodeURIComponent(b.id)}/pay` as never)} />
+            {b.request ? (
+              <Badge label="Pending approval" tone="warning" />
+            ) : (
+              <Button label="Confirm booking" size="sm" icon={(c) => <CreditCard size={14} color={c} />} onPress={() => router.push(`/rental/${encodeURIComponent(b.id)}/pay` as never)} />
+            )}
             <Button label="Details" size="sm" variant="outline" onPress={() => router.push(`/rental/${encodeURIComponent(b.id)}` as never)} />
           </View>
         </Card>
@@ -498,7 +502,7 @@ function DetailsSheet({ customer, onClose, onSave }: { customer: Customer; onClo
         value={form.nickname}
         onChangeText={set('nickname')}
         placeholder={`What should KeyGo call you? (e.g. ${form.firstName.trim() || 'Arjun'})`}
-        hint="Shown in the app's greeting and at the top instead of your first name. Leave empty to use your first name."
+        hint="Shown in the app instead of your first name. Leave empty to use your first name."
         error={nickError}
       />
       <FormRow>
@@ -522,7 +526,7 @@ function IdentityBody() {
       <Card>
         <View style={styles.cardHead}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.itemTitle}>ID card (Aadhaar)</Text>
+            <Text style={styles.itemTitle}>Aadhaar</Text>
             <Text style={styles.itemSub}>{maskAadhaar(me.aadhaarNo)}</Text>
           </View>
           <Badge label={me.idCardStatus} tone={statusTone(me.idCardStatus)} />

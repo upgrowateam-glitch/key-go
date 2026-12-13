@@ -34,11 +34,10 @@ export interface SlotDef {
 export const CUSTOMER_SLOTS: SlotDef[] = [
   { kind: 'photo', label: 'Customer photo', hint: 'Taken at the counter, for the face check', photoOnly: true, camera: 'user', guide: 'face' },
   { kind: 'selfie', label: 'Selfie', hint: 'Sent by the customer from the app', photoOnly: true, camera: 'user', guide: 'face' },
-  { kind: 'id_front', label: 'ID card (front)', hint: 'Aadhaar, passport or voter ID: the side with the photo', camera: 'environment', guide: 'card' },
-  { kind: 'id_back', label: 'ID card (back)', hint: 'Back side (address side of Aadhaar)', camera: 'environment', guide: 'card' },
+  { kind: 'id_front', label: 'Aadhaar (front)', hint: 'The side with the photo, or the e-Aadhaar PDF', camera: 'environment', guide: 'card' },
+  { kind: 'id_back', label: 'Aadhaar (back)', hint: 'The side with the address and the big QR code', camera: 'environment', guide: 'card' },
   { kind: 'dl_front', label: 'Driving licence (front)', hint: 'Side with the photo and licence number', camera: 'environment', guide: 'card' },
   { kind: 'dl_back', label: 'Driving licence (back)', hint: 'Vehicle classes and validity', camera: 'environment', guide: 'card' },
-  { kind: 'address_proof', label: 'Address proof', hint: 'Utility bill, rent agreement or bank statement', camera: 'environment' },
 ];
 
 export const DRIVER_SLOTS: SlotDef[] = [

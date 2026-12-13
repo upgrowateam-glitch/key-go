@@ -6,6 +6,10 @@ import { Bell, CheckCircle2, Clock, CreditCard, Landmark, ShieldCheck, Smartphon
 import { DateField } from '../../components/ui/DateField';
 import { BranchList } from '../../components/booking/BranchList';
 import { TripChat, tripSummary } from '../../components/booking/TripChat';
+import { RequestPayment, utrError } from '../../components/booking/RequestPayment';
+import { HoldBanner } from '../../components/booking/HoldBanner';
+import { acquireHold, holdEnded, refreshHold, releaseHold, useHoldSecondsLeft, type CarHold } from '../../lib/holds';
+import { sameCar } from '../../lib/units';
 import { addDaysYmd, textToYmd, todayYmd } from '../../components/ui/DateCalendar';
 import { useApp } from '../../context/AppContext';
 import { api } from '../../lib/api';
@@ -39,7 +43,7 @@ import { addDays, daysBetween, formatDate, formatINR, parseISODate } from '../..
 
 const STEPS = [
   { key: 'trip', label: 'Trip details' },
-  { key: 'quote', label: 'Quote' },
+  { key: 'quote', label: 'Review' },
   { key: 'docs', label: 'Documents' },
   { key: 'pay', label: 'Payment' },
 ] as const;
@@ -55,7 +59,7 @@ export default function BookingFlowScreen() {
   const insets = useSafeAreaInsets();
   const { isPhone } = useResponsive();
   const params = useLocalSearchParams<{ vehicleId?: string }>();
-  const { vehicles, bookings, customers, currentCustomerId, bookingDraft, setBookingDraft, createQuote, showToast, resolveBookingId, refreshMe, payBookingOnline, paymentGateway } = useApp();
+  const { vehicles, bookings, customers, currentCustomerId, bookingDraft, setBookingDraft, createQuote, showToast, resolveBookingId, refreshMe, payBookingOnline, paymentGateway, sendUpiPayment } = useApp();
 
   const bookable = vehicles.filter((v) => v.status === 'Available');
   const [vehicleId, setVehicleId] = useState(params.vehicleId ?? bookable[0]?.id ?? vehicles[0].id);
@@ -63,12 +67,22 @@ export default function BookingFlowScreen() {
   const customer = customers.find((c) => c.id === currentCustomerId);
 
   const [step, setStep] = useState(0);
+  /** The car the server keeps for this customer while they book (10 minutes per step, 30 at most). */
+  const [hold, setHold] = useState<CarHold | null>(null);
+  const holdRef = useRef<CarHold | null>(null);
+  useEffect(() => {
+    holdRef.current = hold;
+  }, [hold]);
+  const secondsLeft = useHoldSecondsLeft(hold);
   const [termOverride, setTermOverride] = useState<RentalTerm | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
   const [done, setDone] = useState(false);
   /** The request is saved but waits for KeyGo to verify the documents; paidOnline: money really moved (Razorpay). */
   const [waiting, setWaiting] = useState(false);
   const [paidOnline, setPaidOnline] = useState(false);
+  /** UPI transaction number typed after paying KeyGo's UPI ID; skippedDocs: documents were already uploaded. */
+  const [utr, setUtr] = useState('');
+  const [skippedDocs, setSkippedDocs] = useState(false);
   const [triedNext, setTriedNext] = useState(false);
   // The customer's real documents (Profile → Identity Verification); the server checks the same before confirming
   const docOf = (kind: string) => customer?.identityDocs?.find((x) => x.kind === kind);
@@ -110,14 +124,16 @@ export default function BookingFlowScreen() {
   const term = termOverride ?? termForDays(days);
   const quote = useMemo(() => computeQuote(vehicle, Math.max(1, days), term), [vehicle, days, term]);
 
-  const conflicts = days > 0 ? findConflicts(bookings, vehicle.id, d) : [];
+  const units = vehicles.filter((v) => sameCar(v, vehicle) && v.status !== 'Sold' && v.status !== 'Maintenance');
+  const freeUnit = days > 0 ? units.find((u) => u.status === 'Available' && !findConflicts(bookings, u.id, d).length) : vehicle;
+  const conflicts = days > 0 && !freeUnit ? findConflicts(bookings, vehicle.id, d) : [];
 
   const errors = {
     pickupLocation: d.pickupLocation.trim() ? undefined : 'Choose the KeyGo branch where you collect the car',
     pickupDate: parseISODate(d.pickupDate) ? undefined : 'Use YYYY-MM-DD',
     returnDate: !parseISODate(d.returnDate) ? 'Use YYYY-MM-DD' : days < 1 ? 'Return must be after pickup' : undefined,
     term: days && days < PRICING_RULES.minDays[term] ? `${term} needs at least ${PRICING_RULES.minDays[term]} days` : undefined,
-    vehicle: vehicle.status !== 'Available' ? 'Vehicle unavailable' : conflicts.length ? 'Already booked for these dates' : undefined,
+    vehicle: !freeUnit ? (conflicts.length ? 'Already booked for these dates' : 'Vehicle unavailable') : undefined,
     trip: !d.tripReason?.trim() ? 'Please answer: where are you going?' : !d.tripDays ? 'Please answer: how many days will you be away?' : undefined,
   };
   const tripValid = !Object.values(errors).some(Boolean);
@@ -204,9 +220,70 @@ export default function BookingFlowScreen() {
   const savings = priced?.result?.applied ? priced.result : null;
   const shownTotal = savings?.total ?? quote.total;
   const shownTax = savings?.tax ?? quote.tax;
+  // Paid now to request the booking: the deposit plus the advance (a share of the trip total, set by KeyGo per car)
+  const advancePercent = vehicle.rates?.advancePercent ?? 10;
+  const advance = Math.round((shownTotal * advancePercent) / 100);
+  const payNow = quote.deposit + advance;
+  const mode = paymentGateway.mode;
+  /** The reservation is over: back to the dates, where Continue reserves a car again. */
+  const lostHold = (message: string) => {
+    setHold(null);
+    setTriedNext(false);
+    setStep(0);
+    showToast(message);
+  };
+  // Time ran out on a step: the car is free for others again. On the payment step the customer may be paying in
+  // their UPI app, so they stay; the server checks the car is still theirs when they send the payment.
+  useEffect(() => {
+    if (!(secondsLeft === 0 && step > 0 && step < 3 && !done)) return;
+    const t = setTimeout(() => lostHold('Your reservation time ran out. Continue again to reserve the car.'), 0);
+    return () => clearTimeout(t);
+  }, [secondsLeft === 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the booking page gives the car back at once
+  const doneRef = useRef(false);
+  useEffect(() => {
+    doneRef.current = done;
+  }, [done]);
+  useEffect(
+    () => () => {
+      if (holdRef.current && !doneRef.current) releaseHold(holdRef.current.id);
+    },
+    []
+  );
+  // Back from the UPI app: keep the reservation going
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const h = holdRef.current;
+      if (state === 'active' && h && !doneRef.current && Date.parse(h.expiresAt) > Date.now()) refreshHold(h.id).then(setHold).catch(() => undefined);
+    });
+    return () => sub.remove();
+  }, []);
+
   const next = async () => {
     setTriedNext(true);
     if (step === 0 && !tripValid) return;
+    if (step === 0) {
+      // Reserve a car like this one for the dates; the server picks a free one (another identical car if needed)
+      try {
+        const h = await acquireHold({ vehicleId: freeUnit?.id ?? vehicle.id, pickupDate: d.pickupDate, pickupTime: d.pickupTime, returnDate: d.returnDate, returnTime: d.returnTime });
+        setHold(h);
+        if (h.vehicleId !== vehicle.id) {
+          setVehicleId(h.vehicleId);
+          setBooking(null);
+        }
+      } catch (e) {
+        showToast((e as Error).message);
+        return;
+      }
+    } else if (hold && !done) {
+      // Each step keeps the car for another 10 minutes (30 at most)
+      try {
+        setHold(await refreshHold(hold.id));
+      } catch (e) {
+        if (holdEnded(e) && step < 3) return lostHold((e as Error).message);
+        // no answer: carry on, the server checks the car again before any payment
+      }
+    }
     if (step === 1 && !booking) {
       // Generating the quote creates the booking in the "Quoted" state
       const b = createQuote({
@@ -236,17 +313,30 @@ export default function BookingFlowScreen() {
     if (step === 2 && !docsValid) return;
     if (step === 3) {
       if (!booking || paying) return;
-      // The server checks the car is still free and the documents are on file before any money is taken.
-      // With online payment switched on this opens Razorpay; until then it confirms and the deposit is paid at pickup.
+      if (mode === 'upi' && utrError(utr)) return;
+      // The server checks the car is still free and the documents are on file before any money is taken. KeyGo then
+      // verifies the documents (and a UPI payment) and the booking confirms.
       setPaying(true);
       try {
+        if (mode === 'upi') {
+          await sendUpiPayment(booking.id, utr.replace(/\s+/g, ''));
+          setHold(null);
+          showToast('Booking request sent');
+          setPaidOnline(true);
+          setWaiting(true);
+          setDone(true);
+          return;
+        }
         const res = await payBookingOnline(booking.id, payMethod);
         if (res.cancelled) {
           showToast('Payment cancelled');
           return;
         }
-        showToast(res.mode === 'razorpay' ? 'Payment received · booking confirmed' : 'Booking confirmed · pay the deposit at pickup');
+        showToast(res.mode === 'razorpay' ? 'Payment received · booking request sent' : 'Booking request sent');
         setPaidOnline(res.mode === 'razorpay');
+        // Pending until KeyGo approves it, whatever the payment answer says
+        setWaiting(true);
+        setHold(null);
         setDone(true);
       } catch (e) {
         const message = (e as Error).message;
@@ -261,10 +351,12 @@ export default function BookingFlowScreen() {
       return;
     }
     setTriedNext(false);
-    setStep((s) => s + 1);
+    // Documents already uploaded: straight from "Confirm booking" to the payment
+    if (step === 1) setSkippedDocs(docsValid);
+    setStep((s) => (s === 1 && docsValid ? 3 : s + 1));
   };
 
-  const back = () => (step > 0 && !done ? setStep((s) => s - 1) : router.back());
+  const back = () => (step > 0 && !done ? setStep((s) => (s === 3 && skippedDocs ? 1 : s - 1)) : router.back());
 
 
   // ------------------------------------------------ Confirmation
@@ -275,24 +367,31 @@ export default function BookingFlowScreen() {
           <View style={styles.confirmIcon}>
             <CheckCircle2 size={40} color={colors.onPrimary} />
           </View>
-          <Text style={styles.confirmTitle}>{waiting ? 'Request sent' : 'Booking confirmed'}</Text>
+          <Text style={styles.confirmTitle}>{waiting ? 'Booking request sent' : 'Booking confirmed'}</Text>
           <Text style={styles.confirmSub}>
             {waiting
-              ? 'KeyGo will check your documents and confirm your booking. We will let you know.'
+              ? `Your booking is pending approval. We will notify you once your booking is approved. ${mode === 'upi' ? 'KeyGo checks your payment and documents first.' : 'KeyGo checks your documents first.'}`
               : `Collect ${vehicle.name} from KeyGo (${d.pickupLocation}) at pickup time.`}
           </Text>
 
           <Card style={{ marginTop: 20 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <Text style={styles.cardTitle}>{resolveBookingId(booking.id)}</Text>
-              {waiting ? <Badge label="Waiting for KeyGo" tone="warning" /> : <Badge label="Confirmed" tone="success" />}
+              {waiting ? <Badge label="Pending approval" tone="warning" /> : <Badge label="Confirmed" tone="success" />}
             </View>
             <Text style={styles.muted}>
               {formatDate(d.pickupDate)} {d.pickupTime} → {formatDate(d.returnDate)} {d.returnTime}
             </Text>
             <Divider />
-            <Line label={paidOnline ? 'Paid now (deposit)' : 'Deposit (pay at the KeyGo counter)'} value={formatINR(quote.deposit)} />
-            <Line label="Rental total" value={formatINR(shownTotal)} strong />
+            {paidOnline ? (
+              <>
+                <Line label="Paid now (deposit + advance)" value={formatINR(payNow)} />
+                <Line label="Rest of the rent, at pickup" value={formatINR(Math.max(0, shownTotal - advance))} />
+              </>
+            ) : (
+              <Line label="Deposit (pay at the KeyGo counter)" value={formatINR(quote.deposit)} />
+            )}
+            <Line label="Trip total" value={formatINR(shownTotal)} strong />
             {waiting ? null : (
               <View style={styles.reminderChip}>
                 <Bell size={14} color={colors.warmText} />
@@ -349,7 +448,21 @@ export default function BookingFlowScreen() {
               </View>
               {!isPhone ? <Button label="Back" variant="ghost" onPress={back} /> : null}
               <Button
-                label={step === 1 ? (booking ? 'Continue' : 'Accept quote') : step === 3 ? (paying ? 'Confirming…' : paymentGateway.mode === 'razorpay' ? `Pay ${formatINR(quote.deposit)} deposit` : 'Confirm booking') : 'Continue'}
+                label={
+                  step === 1
+                    ? booking
+                      ? 'Continue'
+                      : 'Confirm booking'
+                    : step === 3
+                      ? paying
+                        ? 'Sending…'
+                        : mode === 'upi'
+                          ? 'I have paid · Send request'
+                          : mode === 'razorpay'
+                            ? `Pay ${formatINR(payNow)}`
+                            : 'Send booking request'
+                      : 'Continue'
+                }
                 size="lg"
                 disabled={paying}
                 onPress={next}
@@ -359,6 +472,7 @@ export default function BookingFlowScreen() {
         }>
         <PageHeader eyebrow={`Step ${step + 1} of ${STEPS.length}`} title="Book your car" subtitle={vehicle.name} back={back} />
         <Stepper steps={STEPS} current={step} />
+        {hold && step > 0 && secondsLeft !== null ? <HoldBanner secondsLeft={secondsLeft} carName={vehicle.name} /> : null}
 
         <SplitView
           sideWidth={360}
@@ -366,21 +480,9 @@ export default function BookingFlowScreen() {
             <View>
               {step === 0 && (
                 <>
-                  <Section title="Vehicle">
-                    <ChipGroup
-                      scroll
-                      options={bookable.map((v) => v.id)}
-                      labels={Object.fromEntries(bookable.map((v) => [v.id, `${v.name} · ${formatINR(v.pricePerDay)}`]))}
-                      value={vehicleId}
-                      onChange={(id) => {
-                        setVehicleId(id);
-                        setBooking(null);
-                      }}
-                    />
-                    {vehicle.status !== 'Available' ? <Text style={styles.error}>{vehicle.name} is currently {vehicle.status.toLowerCase()} — pick another vehicle.</Text> : null}
-                    {conflicts.length ? <Text style={styles.error}>{vehicle.name} is already booked from {formatDate(conflicts[0].pickupDate, false)} to {formatDate(conflicts[0].returnDate, false)}. Change your dates or pick another vehicle.</Text> : null}
-                  </Section>
                   <Section title="Pickup & return">
+                    {!freeUnit && !conflicts.length ? <Text style={[styles.error, { marginBottom: 10 }]}>{vehicle.name} is currently {vehicle.status.toLowerCase()}. Go back and choose another car.</Text> : null}
+                    {conflicts.length ? <Text style={[styles.error, { marginBottom: 10 }]}>{vehicle.name} is already booked from {formatDate(conflicts[0].pickupDate, false)} to {formatDate(conflicts[0].returnDate, false)}. Change your dates, or go back and choose another car.</Text> : null}
                     <Card>
                       <Text style={[styles.muted, { fontWeight: '700', color: colors.txt, marginBottom: 8 }]}>Pickup location *</Text>
                       <BranchList value={d.pickupLocation} onChange={setPickupLocation} />
@@ -474,7 +576,7 @@ export default function BookingFlowScreen() {
               )}
 
               {step === 1 && (
-                <Section title="Your quote" subtitle={kmRule() || undefined}>
+                <Section title="Review your booking" subtitle={kmRule() || undefined}>
                   <Card>
                     <Line label="Vehicle category" value={vehicle.type} />
                     <Line label="Pickup" value={`${formatDate(d.pickupDate)} · ${d.pickupTime}`} />
@@ -491,9 +593,11 @@ export default function BookingFlowScreen() {
                     <Line label="Trip total" value={formatINR(shownTotal)} strong />
                     <View style={styles.depositBox}>
                       <ShieldCheck size={16} color={colors.primaryText} />
-                      <Text style={[styles.muted, { flex: 1 }]}>Refundable security deposit {formatINR(quote.deposit)} — returned within 48 hours of drop-off.</Text>
+                      <Text style={[styles.muted, { flex: 1 }]}>
+                        To book, you pay the refundable security deposit {formatINR(quote.deposit)} (returned within 48 hours of drop-off) and an advance of {formatINR(advance)} ({advancePercent}% of the trip total): {formatINR(payNow)} now, the rest at pickup.
+                      </Text>
                     </View>
-                    {booking ? <Badge label={resolveBookingId(booking.id) !== booking.id ? `Quote ${resolveBookingId(booking.id)} saved` : "Saving quote…"} tone="info" /> : null}
+                    {booking ? <Badge label={resolveBookingId(booking.id) !== booking.id ? `Booking ${resolveBookingId(booking.id)} saved` : 'Saving…'} tone="info" /> : null}
                   </Card>
                 </Section>
               )}
@@ -508,7 +612,7 @@ export default function BookingFlowScreen() {
                       onUpload={usable(docs.dl) ? undefined : openUpload}
                     />
                     <DocumentSlot
-                      title="Government ID (Aadhaar / passport)"
+                      title="Aadhaar"
                       subtitle={docOf('id_front')?.rejectReason ? `Rejected: ${docOf('id_front')!.rejectReason}` : customer?.aadhaarNo || 'Front and back'}
                       status={docs.id}
                       onUpload={usable(docs.id) ? undefined : openUpload}
@@ -530,8 +634,21 @@ export default function BookingFlowScreen() {
               )}
 
               {step === 3 && (
-                <Section title="Payment" subtitle={paymentGateway.mode === 'razorpay' ? `Pay the ${formatINR(quote.deposit)} refundable deposit now; the rental amount is charged at pickup.` : `Online payment is not switched on yet: confirm now and pay the ${formatINR(quote.deposit)} deposit at pickup.`}>
-                  <Card>
+                <Section title="Payment" subtitle={`Pay ${formatINR(payNow)} now: the refundable deposit and the advance. The rest of the rent is paid at pickup.`}>
+                  {booking ? (
+                    <RequestPayment
+                      bookingId={booking.id}
+                      deposit={quote.deposit}
+                      advance={advance}
+                      advancePercent={advancePercent}
+                      total={shownTotal}
+                      utr={utr}
+                      onUtr={setUtr}
+                      showErrors={triedNext}
+                    />
+                  ) : null}
+                  {mode === 'razorpay' ? (
+                  <Card style={{ marginTop: 12 }}>
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                       {PAY_METHODS.map((m) => {
                         const active = m === payMethod;
@@ -549,8 +666,8 @@ export default function BookingFlowScreen() {
                         );
                       })}
                     </View>
-                    {paymentGateway.mode === 'razorpay' ? <Text style={styles.docNote}>You pay securely in Razorpay Checkout and get a receipt.</Text> : <Text style={styles.docNote}>No money is taken in the app yet. KeyGo collects the deposit at pickup and gives you a receipt.</Text>}
                   </Card>
+                  ) : null}
                 </Section>
               )}
             </View>

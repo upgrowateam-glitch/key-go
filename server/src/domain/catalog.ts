@@ -17,6 +17,8 @@ export interface PricingRules {
   depositByCategory: Record<string, number>;
   /** Shortest rental, in days, for each term. */
   minDays: Record<Term, number>;
+  /** Advance the customer pays with the deposit to request a booking, as a percentage of the trip total (10 = 10%). */
+  advancePercent: number;
 }
 
 export const DEFAULT_PRICING: PricingRules = {
@@ -24,6 +26,7 @@ export const DEFAULT_PRICING: PricingRules = {
   taxRate: 0.18,
   depositByCategory: { Hatchback: 5000, SUV: 5000, MUV: 5000, Sedan: 5000, Electric: 5000, Luxury: 15000 },
   minDays: { Daily: 1, Weekly: 7, Monthly: 30 },
+  advancePercent: 10,
 };
 
 const TERMS: Term[] = ['Daily', 'Weekly', 'Monthly'];
@@ -46,6 +49,7 @@ export function pricingRules(saved: unknown): PricingRules {
       ...Object.fromEntries(Object.entries(dep).filter(([, v]) => Number.isFinite(Number(v)) && Number(v) >= 0).map(([k, v]) => [k, Number(v)])),
     },
     minDays: Object.fromEntries(TERMS.map((t) => [t, Math.round(num(md[t], 1, 365, DEFAULT_PRICING.minDays[t]))])) as Record<Term, number>,
+    advancePercent: num(s.advancePercent, 0, 100, DEFAULT_PRICING.advancePercent),
   };
 }
 
@@ -54,12 +58,16 @@ export interface CustomRates {
   weekly?: number;
   monthly?: number;
   deposit?: number;
+  /** This car's advance, % of the trip total (0 = no advance). */
+  advancePercent?: number;
 }
 
 export function customRatesOf(details: Record<string, unknown>): CustomRates {
   const c = (details.customRates ?? {}) as Record<string, unknown>;
   const pick = (k: keyof CustomRates) => (Number(c[k]) > 0 ? Math.round(Number(c[k])) : undefined);
-  return { weekly: pick('weekly'), monthly: pick('monthly'), deposit: pick('deposit') };
+  const adv = c.advancePercent;
+  const advancePercent = adv !== undefined && adv !== null && String(adv).trim() !== '' && Number(adv) >= 0 && Number(adv) <= 100 ? Number(adv) : undefined;
+  return { weekly: pick('weekly'), monthly: pick('monthly'), deposit: pick('deposit'), advancePercent };
 }
 
 /**
@@ -73,6 +81,7 @@ export function effectiveRates(daily: number, driverPerDay: number, type: string
     monthly: custom.monthly ?? Math.round(daily * 30 * (1 - rules.termDiscount.Monthly)),
     deposit: custom.deposit ?? rules.depositByCategory[type] ?? 5000,
     driverPerDay,
+    advancePercent: custom.advancePercent ?? rules.advancePercent,
   };
 }
 

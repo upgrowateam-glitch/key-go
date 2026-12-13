@@ -123,7 +123,7 @@ function VerifyPage() {
         <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6 }}>{self ? 'YOUR DOCUMENTS' : info.ownerType === 'driver' ? 'DRIVER DOCUMENTS' : 'CUSTOMER DOCUMENTS'}</Text>
         <Text style={{ color: colors.txt, fontSize: 22, fontWeight: '800' }}>{self ? `Hi ${info.firstName}` : info.firstName}</Text>
         <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 20 }}>
-          {self ? 'Add your ID card, driving licence and a selfie. KeyGo checks them before your first pickup.' : 'Take or choose each document, crop it and upload.'}
+          {self ? 'Add a selfie, your Aadhaar and your driving licence. KeyGo checks them before your first pickup.' : 'Take or choose each document, crop it and upload.'}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, alignSelf: 'flex-start', backgroundColor: countdown.left < 5 * 60000 ? colors.dangerGlow : colors.card, borderColor: countdown.left < 5 * 60000 ? colors.danger : colors.line, borderWidth: 1, borderRadius: 999, paddingVertical: 4, paddingHorizontal: 10 }}>
           <Timer size={14} color={countdown.left < 5 * 60000 ? colors.danger : colors.muted} />
@@ -162,7 +162,7 @@ function VerifyPage() {
                 {s.kind === 'selfie' ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>Take it now with your camera: face the camera in good light, no cap or sunglasses.</Text> : null}
                 {ID_KINDS.includes(s.kind) && info.ownerType === 'customer' ? (
                   <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>
-                    {s.kind === 'id_front' ? 'Aadhaar: the side with your photo, or your e-Aadhaar PDF from the UIDAI website (best).' : 'Aadhaar: the side with the big QR code. Hold the phone close, then crop close around the QR code.'}
+                    {s.kind === 'id_front' ? 'The side with your photo, or your e-Aadhaar PDF from the UIDAI website (best).' : 'The side with the big QR code. Hold the phone close, then crop close around the QR code.'}
                   </Text>
                 ) : null}
               </View>

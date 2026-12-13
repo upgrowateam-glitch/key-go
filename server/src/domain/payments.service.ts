@@ -2,16 +2,20 @@ import { BadRequestException, Injectable, Logger, NotFoundException, Optional } 
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { toDataURL } from 'qrcode';
 import { todayIst } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
-import { BookingsService, DOCS_AWAITING_CUSTOMER } from './bookings.service';
+import { MessagesService } from '../messaging/messages.service';
+import { BookingsService, requestOf, type BookingRequest } from './bookings.service';
 import { bookingToApi, type Json } from './mappers';
 import { StoreService } from './store.service';
 import { FINANCE_BOOK_KEY } from './finance-book';
 
 export type PaymentMethod = 'UPI' | 'Card' | 'Bank transfer' | 'Cash';
 export type PaymentStage = 'deposit' | 'balance';
+/** What an order pays for: the deposit, the rent, or a booking request (deposit + advance, recorded as two receipts). */
+export type OrderStage = PaymentStage | 'request';
 
 export interface ServerPaymentRecord {
   id: string;
@@ -19,7 +23,7 @@ export interface ServerPaymentRecord {
   txnRef: string;
   orderId?: string;
   gateway?: 'Razorpay' | 'Manual';
-  mode?: 'razorpay' | 'test';
+  mode?: 'razorpay' | 'test' | 'manual';
   stage?: PaymentStage;
   bookingId: string;
   customerId?: string;
@@ -50,8 +54,11 @@ interface PendingOrderRecord {
   amountInr: number;
   amountPaise: number;
   currency: 'INR';
-  stage: PaymentStage;
-  mode: 'razorpay' | 'test';
+  stage: OrderStage;
+  /** For a booking request: the two parts of the amount. */
+  deposit?: number;
+  advance?: number;
+  mode: 'razorpay' | 'test' | 'manual';
   methodHint?: string;
   status: 'created' | 'paid';
   createdAt: string;
@@ -93,7 +100,14 @@ export class PaymentsService {
     private readonly store: StoreService,
     private readonly bookings: BookingsService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly messages?: MessagesService,
   ) {}
+
+  /** WhatsApp to KeyGo's phone at once, in the background (the customer never waits for it, a failure is only logged). */
+  private tellKeyGo(bookingId: string, paidNote: string) {
+    if (!this.messages) return;
+    void this.messages.bookingRequest(bookingId, paidNote).catch((e: Error) => this.log.warn(`Booking request message for ${bookingId} failed: ${e.message}`));
+  }
 
   private async credentials(): Promise<{ keyId: string; keySecret: string; webhookSecret: string; invoicePrefix: string }> {
     const saved = await this.store.setting<Json>(PAYMENTS_SETTINGS_KEY, {});
@@ -111,11 +125,26 @@ export class PaymentsService {
     };
   }
 
-  /** Never leaks secret keys; tells clients whether Razorpay keys are configured or test mode is active. */
+  /**
+   * Never leaks secret keys. mode: 'razorpay' when Razorpay keys are set; otherwise 'upi' when KeyGo's UPI ID is set
+   * (customers pay by UPI and type the transaction number, staff check it); otherwise 'test' (no money is taken).
+   */
   async publicConfig() {
     const { keyId, keySecret } = await this.credentials();
     const enabled = Boolean(keyId && keySecret);
-    return { gateway: 'Razorpay' as const, mode: enabled ? ('razorpay' as const) : ('test' as const), keyId: enabled ? keyId : null };
+    const upi = await this.upiAccount();
+    const mode = enabled ? ('razorpay' as const) : upi ? ('upi' as const) : ('test' as const);
+    return { gateway: 'Razorpay' as const, mode, keyId: enabled ? keyId : null, upiId: upi?.upiId ?? null, upiName: upi?.name ?? null };
+  }
+
+  /** KeyGo's UPI ID and the name shown in UPI apps (Settings → Payment settings), when set. */
+  private async upiAccount() {
+    const saved = await this.store.setting<Json>(PAYMENTS_SETTINGS_KEY, {});
+    if (saved.upi === false) return null;
+    const upiId = typeof saved.upiId === 'string' ? saved.upiId.trim() : '';
+    if (!/^[\w.-]{2,}@[a-zA-Z][\w.-]*$/.test(upiId)) return null;
+    const name = typeof saved.accountName === 'string' && saved.accountName.trim() ? saved.accountName.trim().slice(0, 60) : 'KeyGo';
+    return { upiId, name };
   }
 
   /** Strips secret credentials from `settings.payments` before sending to the admin portal. */
@@ -169,29 +198,45 @@ export class PaymentsService {
     return (payments ?? []).filter((p) => p.customerId === customerId || bookingIds.has(p.bookingId));
   }
 
-  private amountDueFor(row: Awaited<ReturnType<BookingsService['getBooking']>>): { amount: number; stage: PaymentStage } {
+  /** Rent already received for a booking (the advance and any balance payments). */
+  private async rentPaid(bookingId: string) {
+    const { payments } = await this.book();
+    return (payments ?? []).filter((p) => p.bookingId === bookingId && p.status === 'Received' && p.stage !== 'deposit').reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  }
+
+  /**
+   * What the customer pays next. A booking not yet requested: the deposit plus the advance. Once the deposit is
+   * paid: the rest of the rent (the trip total less the advance and anything else already paid).
+   */
+  private async amountDueFor(row: Awaited<ReturnType<BookingsService['getBooking']>>): Promise<{ amount: number; stage: OrderStage; deposit?: number; advance?: number }> {
     if (row.status === 'CANCELLED' || row.status === 'COMPLETED') return { amount: 0, stage: 'balance' };
     const api = bookingToApi(row);
-    const deposit = Number(api.depositAmount) || 0;
+    const deposit = Math.round(Number(api.depositAmount) || 0);
+    const advance = Math.round(Number(api.advanceAmount) || 0);
     const total = Number(api.totalAmount) || 0;
+    if ((row.status === 'QUOTED' || row.status === 'PENDING') && row.paymentStatus === 'UNPAID') {
+      if (requestOf(row.details)) return { amount: 0, stage: 'request' };
+      return { amount: deposit + advance, stage: 'request', deposit, advance };
+    }
     if (row.paymentStatus === 'UNPAID') {
       return deposit > 0 ? { amount: Math.round(deposit), stage: 'deposit' } : { amount: Math.round(total), stage: 'balance' };
     }
     if (row.paymentStatus === 'DEPOSIT_PAID') {
-      return { amount: Math.round(total), stage: 'balance' };
+      return { amount: Math.max(0, Math.round(total - (await this.rentPaid(row.id)))), stage: 'balance' };
     }
     return { amount: 0, stage: 'balance' };
   }
 
-  /** One staff notification per booking: a customer's booking request waits for their documents to be verified. */
-  private async askStaffToVerify(row: { id: string; customerName: unknown; customerId: string | null }) {
-    const id = `NTF-DOCS-${row.id}`;
+  /** A paid booking request waits for staff: they check the documents and confirm it (never confirmed by the payment alone). */
+  private async askStaffToConfirm(row: { id: string; customerName: unknown }, paidNote: string) {
+    const id = `NTF-REQ-${row.id}`;
     if (await this.store.get('notifications', id)) return;
+    this.tellKeyGo(row.id, paidNote.includes('test mode') ? 'Test mode: no money taken.' : `Paid${paidNote.replace(/^ and paid/, '')}.`);
     const time = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     await this.store.put('notifications', id, {
       type: 'booking',
-      title: 'Booking request: verify documents',
-      message: `${String(row.customerName)} asked to book ${row.id}. Verify their documents (Customers → Documents), then confirm it in Quotations.`,
+      title: 'Booking request to approve',
+      message: `${String(row.customerName)} asked to book ${row.id}${paidNote}. Check their documents (Customers → Documents), then confirm it in Bookings → Booking Requests.`,
       time,
       unread: true,
     });
@@ -202,19 +247,15 @@ export class PaymentsService {
   async createOrder(customerId: string, bookingId: string, methodHint?: string) {
     const row = await this.bookings.getBooking(bookingId);
     if (row.customerId !== customerId) throw new NotFoundException('Booking not found.');
-    const { amount, stage } = this.amountDueFor(row);
+    if ((row.status === 'QUOTED' || row.status === 'PENDING') && requestOf(row.details)) throw new BadRequestException('This booking request is already paid. KeyGo is checking it.');
+    const { amount, stage, deposit, advance } = await this.amountDueFor(row);
     if (amount <= 0) throw new BadRequestException('Nothing is due on this booking.');
     const live = !!(await this.publicConfig()).keyId;
-    // Never take money for a booking that cannot be confirmed (car taken, quote expired, documents, policies)
-    if (row.status === 'QUOTED' || row.status === 'PENDING') {
-      try {
-        await this.bookings.checkConfirmable(bookingId, { byCustomer: true });
-      } catch (e) {
-        // Waiting for document checks: tell staff once per booking (pressing again does not repeat it)
-        if ((e as Error).message === DOCS_AWAITING_CUSTOMER) await this.askStaffToVerify(row);
-        throw e;
-      }
-    }
+    // Never take money for a booking that cannot be accepted (car taken, quote expired, documents not sent, policies).
+    // Documents are verified by KeyGo after the payment.
+    // With KeyGo's UPI ID set and no Razorpay, a booking request is paid by UPI (never a no-money test order)
+    if (stage === 'request' && !live && (await this.upiAccount())) throw new BadRequestException('Please pay by UPI on the booking page and send the transaction number.');
+    if (row.status === 'QUOTED' || row.status === 'PENDING') await this.bookings.checkConfirmable(bookingId, { byCustomer: true, skipVerifiedDocuments: true });
     else if (!live) throw new BadRequestException('Online payment is not switched on yet. Please pay at the KeyGo counter.');
 
     const customer = await this.prisma.customer.findUnique({ where: { id: customerId } });
@@ -257,6 +298,7 @@ export class PaymentsService {
       amountPaise,
       currency: 'INR',
       stage,
+      ...(stage === 'request' ? { deposit, advance } : {}),
       mode,
       methodHint,
       status: 'created',
@@ -274,7 +316,9 @@ export class PaymentsService {
       currency: 'INR' as const,
       bookingId,
       stage,
-      description: stage === 'deposit' ? `Security deposit · ${bookingId}` : `Rental balance · ${bookingId}`,
+      deposit,
+      advance,
+      description: stage === 'request' ? `Deposit + advance · ${bookingId}` : stage === 'deposit' ? `Security deposit · ${bookingId}` : `Rental balance · ${bookingId}`,
       customer: {
         name: customerName,
         email: customer?.email ?? '',
@@ -326,16 +370,32 @@ export class PaymentsService {
    * (car taken meanwhile…), the money stays recorded and staff are told to refund or rebook.
    */
   async finalizeOrderPayment(order: PendingOrderRecord, txnRef: string, method: PaymentMethod) {
+    return this.bookings.underCarLock(() => this.finalizeOrderPaymentLocked(order, txnRef, method));
+  }
+
+  private async finalizeOrderPaymentLocked(order: PendingOrderRecord, txnRef: string, method: PaymentMethod) {
     if (order.mode === 'test') {
       const row = await this.bookings.getBooking(order.bookingId);
-      const booking =
-        row.status === 'QUOTED' || row.status === 'PENDING'
-          ? await this.bookings.confirmQuote(order.bookingId, { byCustomer: true, markPaid: false })
-          : bookingToApi(row);
+      let booking = bookingToApi(row);
+      let waiting = false;
+      if (row.status === 'QUOTED' || row.status === 'PENDING') {
+        // No money moves in test mode: the request is saved and confirms once KeyGo has verified the documents
+        if (!requestOf(row.details)) {
+          const request: BookingRequest = {
+            method: 'Test', ref: txnRef, amount: 0, deposit: order.deposit ?? 0, advance: order.advance ?? 0,
+            paidAt: new Date().toISOString(), verified: true, verifiedBy: 'Test mode (no payment taken)',
+          };
+          booking = await this.bookings.setServerDetails(order.bookingId, { request }, { status: 'PENDING' });
+          await this.prisma.vehicleHold.deleteMany({ where: { customerId: order.customerId, vehicleId: row.vehicleId } });
+        }
+        // Pending until KeyGo approves it (staff confirm; the customer is told then)
+        waiting = true;
+        await this.askStaffToConfirm(row, ' (test mode, no money taken)');
+      }
       await this.store.put('paymentOrders', order.orderId, { ...order, status: 'paid' } as unknown as Json);
       this.realtime?.notifyStaff('bookings', 'vehicles', 'notifications');
       this.realtime?.notifyCustomer(order.customerId, 'bookings', 'notifications');
-      return { booking, payment: undefined, testMode: true as const };
+      return { booking, payment: undefined, testMode: true as const, waiting };
     }
 
     const recorded = await this.store.withLock(FINANCE_BOOK_KEY, () => this.recordReceivedPayment(order, txnRef, method));
@@ -343,10 +403,23 @@ export class PaymentsService {
     const payment = recorded.payment;
 
     let savedBooking: Json;
+    let waiting = false;
     try {
       const row = await this.bookings.getBooking(order.bookingId);
       savedBooking = bookingToApi(row);
-      if (row.status === 'QUOTED' || row.status === 'PENDING') {
+      if ((row.status === 'QUOTED' || row.status === 'PENDING') && order.stage === 'request') {
+        // Paid online: the payment is verified by Razorpay; the booking stays pending until staff confirm it
+        const now = new Date().toISOString();
+        const request: BookingRequest = {
+          method: 'Razorpay', ref: txnRef, amount: order.amountInr, deposit: order.deposit ?? 0, advance: order.advance ?? 0,
+          paidAt: now, verified: true, verifiedBy: 'Razorpay', verifiedAt: now, receipts: recorded.receipts,
+        };
+        savedBooking = await this.bookings.setServerDetails(order.bookingId, { request }, { status: 'PENDING' });
+        await this.prisma.vehicleHold.deleteMany({ where: { customerId: order.customerId, vehicleId: row.vehicleId } });
+        // Paid, but pending until KeyGo approves it (staff confirm; the customer is told then)
+        waiting = true;
+        await this.askStaffToConfirm(row, ` and paid ₹${order.amountInr.toLocaleString('en-IN')} online (Razorpay ${txnRef})`);
+      } else if (row.status === 'QUOTED' || row.status === 'PENDING') {
         savedBooking = await this.bookings.confirmQuote(order.bookingId, { byCustomer: true, markPaid: true });
         if (order.stage === 'balance') savedBooking = await this.bookings.patchBooking(order.bookingId, { paymentStatus: 'Paid' });
       } else if (row.paymentStatus === 'UNPAID') {
@@ -366,7 +439,7 @@ export class PaymentsService {
     }
 
     const amountLabel = `₹${order.amountInr.toLocaleString('en-IN')}`;
-    const stageLabel = order.stage === 'deposit' ? 'security deposit' : 'rental balance';
+    const stageLabel = order.stage === 'request' ? 'deposit + advance' : order.stage === 'deposit' ? 'security deposit' : 'rental balance';
     await this.store.notify({
       type: 'booking',
       title: 'Online payment received',
@@ -383,65 +456,192 @@ export class PaymentsService {
     this.realtime?.notifyCustomer(order.customerId, 'bookings', 'notifications');
     this.realtime?.notifyAllCustomers('vehicles');
 
-    return { booking: savedBooking, payment };
+    return { booking: savedBooking, payment, waiting };
   }
 
-  /** Writes the receipt and ledger line for a real payment, once (called under the finance book lock). */
-  private async recordReceivedPayment(order: PendingOrderRecord, txnRef: string, method: PaymentMethod): Promise<{ payment: ServerPaymentRecord; fresh: boolean }> {
+  /**
+   * Writes the receipt and ledger line for a real payment, once (called under the finance book lock). A booking
+   * request is written as two receipts: the deposit (held, not income) and the advance (rental income), so the
+   * deposit refund and the rent still due both come out right.
+   */
+  private async recordReceivedPayment(
+    order: PendingOrderRecord,
+    txnRef: string,
+    method: PaymentMethod,
+    gateway: 'Razorpay' | 'Manual' = 'Razorpay',
+  ): Promise<{ payment: ServerPaymentRecord; receipts: string[]; fresh: boolean }> {
     const currentBook = await this.book();
     const existingPayment = (currentBook.payments ?? []).find((p) => p.txnRef === txnRef || (p.orderId && p.orderId === order.orderId && p.status === 'Received'));
-    if (existingPayment) return { payment: existingPayment, fresh: false };
+    if (existingPayment) return { payment: existingPayment, receipts: [existingPayment.receiptNo], fresh: false };
     const row = await this.bookings.getBooking(order.bookingId);
     const savedBooking = bookingToApi(row);
 
     const { invoicePrefix } = await this.credentials();
     const date = todayIst();
-    const seq = String((currentBook.payments?.length ?? 0) + 1).padStart(4, '0');
-    const paymentId = `PAY-${randomBytes(4).toString('hex').toUpperCase()}`;
-    const ledgerId = `LED-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const parts: { stage: PaymentStage; amount: number; ref: string; note: string }[] =
+      order.stage === 'request'
+        ? [
+            { stage: 'deposit' as const, amount: order.deposit ?? 0, ref: txnRef, note: ' (deposit)' },
+            { stage: 'balance' as const, amount: order.advance ?? 0, ref: (order.deposit ?? 0) > 0 ? `${txnRef}-ADV` : txnRef, note: ' (advance)' },
+          ].filter((p) => p.amount > 0)
+        : [{ stage: order.stage, amount: order.amountInr, ref: txnRef, note: order.stage === 'deposit' ? ' (deposit)' : '' }];
 
-    const ledgerCategory = order.stage === 'deposit' ? 'Security deposit' : 'Rental income';
-    const ledgerEntry: Json = {
-      id: ledgerId,
-      date,
-      category: ledgerCategory,
-      direction: 'in',
-      amount: order.amountInr,
-      vehicleId: String(savedBooking.vehicleId ?? ''),
-      reference: `${order.bookingId} · ${txnRef}${order.stage === 'deposit' ? ' (deposit)' : ''}`,
-      session: true,
-    };
-
-    const payment: ServerPaymentRecord = {
-      id: paymentId,
-      receiptNo: `${invoicePrefix}${seq}`,
-      txnRef,
-      orderId: order.orderId,
-      gateway: 'Razorpay',
-      mode: order.mode,
-      stage: order.stage,
-      bookingId: order.bookingId,
-      customerId: order.customerId,
-      customerName: order.customerName,
-      method,
-      amount: order.amountInr,
-      date,
-      status: 'Received',
-      ledgerRef: ledgerId,
-      session: true,
-    };
+    const payments: ServerPaymentRecord[] = [];
+    const ledger: Json[] = [];
+    parts.forEach((part, i) => {
+      const ledgerId = `LED-${randomBytes(4).toString('hex').toUpperCase()}`;
+      ledger.push({
+        id: ledgerId,
+        date,
+        category: part.stage === 'deposit' ? 'Security deposit' : 'Rental income',
+        direction: 'in',
+        amount: part.amount,
+        vehicleId: String(savedBooking.vehicleId ?? ''),
+        reference: `${order.bookingId} · ${txnRef}${part.note}`,
+        session: true,
+      });
+      payments.push({
+        id: `PAY-${randomBytes(4).toString('hex').toUpperCase()}`,
+        receiptNo: `${invoicePrefix}${String((currentBook.payments?.length ?? 0) + 1 + i).padStart(4, '0')}`,
+        txnRef: part.ref,
+        orderId: order.orderId,
+        gateway,
+        mode: order.mode,
+        stage: part.stage,
+        bookingId: order.bookingId,
+        customerId: order.customerId,
+        customerName: order.customerName,
+        method,
+        amount: part.amount,
+        date,
+        status: 'Received',
+        ledgerRef: ledgerId,
+        session: true,
+      });
+    });
 
     await this.store.saveSetting(
       FINANCE_BOOK_KEY,
       {
         ...currentBook,
-        payments: [payment, ...(currentBook.payments ?? [])],
-        ledgerExtras: [ledgerEntry, ...(currentBook.ledgerExtras ?? [])],
+        payments: [...payments.slice().reverse(), ...(currentBook.payments ?? [])],
+        ledgerExtras: [...ledger.slice().reverse(), ...(currentBook.ledgerExtras ?? [])],
       },
-      'payment-gateway',
+      gateway === 'Manual' ? 'payment-verified' : 'payment-gateway',
     );
     await this.store.put('paymentOrders', order.orderId, { ...order, status: 'paid' } as unknown as Json);
-    return { payment, fresh: true };
+    return { payment: payments[0], receipts: payments.map((p) => p.receiptNo), fresh: true };
+  }
+
+  // ---------------------------------------------------------------- booking request paid by UPI (staff check it)
+
+  /** KeyGo's UPI details for a booking request: the amount, a UPI link that opens the customer's UPI app, and its QR code. */
+  async upiDetails(customerId: string, bookingId: string) {
+    const upi = await this.upiAccount();
+    if (!upi) throw new BadRequestException('UPI payment is not set up yet. Please contact KeyGo.');
+    const row = await this.bookings.getBooking(bookingId);
+    if (row.customerId !== customerId) throw new NotFoundException('Booking not found.');
+    const due = await this.amountDueFor(row);
+    if (due.stage !== 'request' || due.amount <= 0) throw new BadRequestException('Nothing is due on this booking now.');
+    const link = `upi://pay?pa=${encodeURIComponent(upi.upiId)}&pn=${encodeURIComponent(upi.name)}&am=${due.amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`KeyGo ${bookingId}`)}`;
+    const qr = await toDataURL(link, { margin: 1, width: 360, errorCorrectionLevel: 'M' });
+    return { upiId: upi.upiId, upiName: upi.name, amount: due.amount, deposit: due.deposit ?? 0, advance: due.advance ?? 0, link, qr };
+  }
+
+  /**
+   * The customer paid the deposit and advance by UPI and sends the 12-digit transaction number. The booking becomes a
+   * booking request; staff check the money reached KeyGo and press Verify payment (nothing is recorded in Billing yet).
+   */
+  async submitUpiRequest(customerId: string, bookingId: string, utrRaw: unknown) {
+    return this.bookings.underCarLock(() => this.submitUpiRequestLocked(customerId, bookingId, utrRaw));
+  }
+
+  private async submitUpiRequestLocked(customerId: string, bookingId: string, utrRaw: unknown) {
+    if (!(await this.upiAccount())) throw new BadRequestException('UPI payment is not set up yet. Please contact KeyGo.');
+    const row = await this.bookings.getBooking(bookingId);
+    if (row.customerId !== customerId) throw new NotFoundException('Booking not found.');
+    if (row.status !== 'QUOTED' && row.status !== 'PENDING') throw new BadRequestException('This booking is not waiting for a payment.');
+    if (requestOf(row.details)) throw new BadRequestException('You have already sent the payment details for this booking. KeyGo is checking them.');
+    const utr = String(utrRaw ?? '').replace(/\s+/g, '');
+    if (!/^\d{12}$/.test(utr)) throw new BadRequestException('Enter the 12-digit UPI transaction number (UTR / UPI Ref No.) shown in your UPI app after paying.');
+    const { payments } = await this.book();
+    const usedInBilling = (payments ?? []).some((p) => p.txnRef === utr || p.txnRef === `${utr}-ADV`);
+    const usedOnRequest = await this.prisma.booking.count({ where: { id: { not: bookingId }, details: { path: ['request', 'ref'], equals: utr } } });
+    if (usedInBilling || usedOnRequest) throw new BadRequestException('This transaction number was already used for another booking. Check the number in your UPI app.');
+    await this.bookings.checkConfirmable(bookingId, { byCustomer: true, skipVerifiedDocuments: true });
+    const due = await this.amountDueFor(row);
+    if (due.stage !== 'request' || due.amount <= 0) throw new BadRequestException('Nothing is due on this booking now.');
+    const request: BookingRequest = { method: 'UPI', ref: utr, amount: due.amount, deposit: due.deposit ?? 0, advance: due.advance ?? 0, paidAt: new Date().toISOString(), verified: false };
+    const saved = await this.bookings.setServerDetails(bookingId, { request }, { status: 'PENDING' });
+    await this.prisma.vehicleHold.deleteMany({ where: { customerId, vehicleId: row.vehicleId } });
+    const amount = `₹${due.amount.toLocaleString('en-IN')}`;
+    const time = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    await this.store.put('notifications', `NTF-REQ-${bookingId}`, {
+      type: 'booking',
+      title: 'Booking request: check payment and documents',
+      message: `${String(row.customerName)} asked to book ${bookingId} and paid ${amount} by UPI (transaction ${utr}). Check the money reached KeyGo's account, verify their documents, then press Verify payment on their Documents page.`,
+      time,
+      unread: true,
+    });
+    this.tellKeyGo(bookingId, `Paid ${amount} by UPI (transaction ${utr}) — check it reached KeyGo's account.`);
+    await this.store.notify({
+      type: 'booking',
+      customerId,
+      title: 'Booking request sent',
+      message: `We got your payment details for ${bookingId} (${amount}, UPI ${utr}). KeyGo will check your payment and documents, then confirm your booking.`,
+    });
+    this.realtime?.notifyStaff('bookings', 'notifications');
+    this.realtime?.notifyCustomer(customerId, 'bookings', 'notifications');
+    return saved;
+  }
+
+  /**
+   * Staff checked that the UPI payment reached KeyGo: the deposit and advance are recorded in Billing and the booking
+   * confirms. Refused, with nothing recorded, while the documents are not verified or the car is no longer free.
+   */
+  async verifyRequestPayment(bookingId: string, by: string) {
+    return this.bookings.underCarLock(() => this.verifyRequestPaymentLocked(bookingId, by));
+  }
+
+  private async verifyRequestPaymentLocked(bookingId: string, by: string) {
+    const row = await this.bookings.getBooking(bookingId);
+    const request = requestOf(row.details);
+    if ((row.status !== 'QUOTED' && row.status !== 'PENDING') || !request) throw new BadRequestException('This booking has no payment waiting to be verified.');
+    if (request.verified) return { booking: await this.bookings.confirmQuote(bookingId, { markPaid: request.method !== 'Test' }), receipts: request.receipts ?? [] };
+    // Documents verified, car still free, booking policies: checked before anything is recorded
+    await this.bookings.checkConfirmable(bookingId);
+    const order: PendingOrderRecord = {
+      id: `upi-${bookingId}`,
+      orderId: `upi-${bookingId}`,
+      bookingId,
+      customerId: row.customerId ?? '',
+      customerName: String(row.customerName),
+      amountInr: request.amount,
+      amountPaise: request.amount * 100,
+      currency: 'INR',
+      stage: 'request',
+      deposit: request.deposit,
+      advance: request.advance,
+      mode: 'manual',
+      status: 'created',
+      createdAt: new Date().toISOString(),
+    };
+    const recorded = await this.store.withLock(FINANCE_BOOK_KEY, () => this.recordReceivedPayment(order, request.ref, 'UPI', 'Manual'));
+    const now = new Date().toISOString();
+    await this.bookings.setServerDetails(bookingId, { request: { ...request, verified: true, verifiedBy: by, verifiedAt: now, receipts: recorded.receipts } });
+    const booking = await this.bookings.confirmQuote(bookingId, { markPaid: true });
+    if (row.customerId) {
+      await this.store.notify({
+        type: 'booking',
+        customerId: row.customerId,
+        title: 'Payment received',
+        message: `We received ₹${request.amount.toLocaleString('en-IN')} for ${bookingId} (UPI ${request.ref}). Receipt${recorded.receipts.length > 1 ? 's' : ''} ${recorded.receipts.join(', ')}.`,
+      });
+    }
+    this.realtime?.notifyStaff('bookings', 'vehicles', 'records', 'notifications', 'settings');
+    if (row.customerId) this.realtime?.notifyCustomer(row.customerId, 'bookings', 'notifications');
+    this.realtime?.notifyAllCustomers('vehicles');
+    return { booking, receipts: recorded.receipts };
   }
 
   /** Issues a short-lived signed URL for Mobile `expo-web-browser` Razorpay Checkout. */
@@ -495,7 +695,7 @@ export class PaymentsService {
 .err{color:#b42318;font-size:13px;margin-top:10px}
 .tag{display:inline-block;background:#fef3c7;color:#92400e;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;margin-bottom:10px}</style></head>
 <body><div class="card"><span class="tag">Razorpay Test Mode (no API keys set)</span><h2 style="margin:4px 0">Pay ₹${escapeHtml(order.amountInr.toLocaleString('en-IN'))}</h2>
-<p style="color:#555;font-size:14px">Booking ${escapeHtml(order.bookingId)} · ${order.stage === 'deposit' ? 'Refundable security deposit' : 'Rental balance'}</p>
+<p style="color:#555;font-size:14px">Booking ${escapeHtml(order.bookingId)} · ${order.stage === 'request' ? 'Refundable deposit + advance' : order.stage === 'deposit' ? 'Refundable security deposit' : 'Rental balance'}</p>
 <button id="payBtn" class="btn" type="button">Complete Test Payment</button><div id="err" class="err"></div>
 <a class="ghost" href="${escapeHtml(cancelUrl)}">Cancel and go back</a></div>
 <script>
@@ -519,7 +719,7 @@ document.getElementById('payBtn').onclick = async function() {
       amount: order.amountPaise,
       currency: 'INR',
       name: 'KeyGo Car Rentals',
-      description: order.stage === 'deposit' ? `Security deposit · ${order.bookingId}` : `Rental balance · ${order.bookingId}`,
+      description: order.stage === 'request' ? `Deposit + advance · ${order.bookingId}` : order.stage === 'deposit' ? `Security deposit · ${order.bookingId}` : `Rental balance · ${order.bookingId}`,
       order_id: order.orderId,
       prefill: {
         name: order.customerName,

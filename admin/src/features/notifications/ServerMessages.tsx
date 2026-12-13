@@ -8,7 +8,7 @@ import { api } from '../../lib/api';
 import { ListToolbar, Pager, useListControls } from './listControls';
 
 /** Level 12: the server's messages — wording, channels and timing for each, the delivery log, tests and "send now". */
-export type MessageKind = 'booking_confirmed' | 'pickup_reminder' | 'return_reminder' | 'overdue' | 'payment_due' | 'balance_due' | 'emi_due' | 'fleet_alerts' | 'daily_summary' | 'custom';
+export type MessageKind = 'booking_confirmed' | 'booking_request' | 'pickup_reminder' | 'return_reminder' | 'overdue' | 'payment_due' | 'balance_due' | 'emi_due' | 'fleet_alerts' | 'daily_summary' | 'custom';
 export interface MessageRule {
   enabled: boolean;
   app: boolean;
@@ -102,7 +102,9 @@ const timingText = (k: MessageKind, r: MessageRule) =>
                   ? `Every day at ${r.at ?? '21:00'}`
                 : k === 'custom'
                   ? 'When staff send one'
-                  : 'When confirmed';
+                  : k === 'booking_request'
+                    ? 'When a customer sends a request'
+                    : 'When confirmed';
 
 // ---------------------------------------------------------------- Templates tab: wording and channels
 

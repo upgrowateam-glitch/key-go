@@ -225,6 +225,12 @@ export class IdentityService implements OnModuleInit {
 
   // ---------------------------------------------------------------- open, review, remove
 
+  /** Whose document this is (no file content, not audited). */
+  async ownerOf(id: string) {
+    const d = await this.prisma.identityDocument.findUnique({ where: { id }, select: { ownerType: true, ownerId: true } });
+    return d ?? null;
+  }
+
   private async doc(id: string) {
     const d = await this.prisma.identityDocument.findUnique({ where: { id }, include: { file: true } });
     if (!d) throw new NotFoundException('Document not found.');

@@ -198,7 +198,7 @@ export default function CustomersScreen({ openCreate }: { openCreate?: boolean }
     { key: 'phone', label: 'Phone', flex: 1.2, minWidth: 120, value: (r) => r.customer.phone },
     { key: 'city', label: 'City', flex: 0.9, minWidth: 90, value: (r) => r.customer.city || '—' },
     { key: 'dl', label: 'Driving licence', flex: 1.7, minWidth: 170, render: (r) => <LicenceCell row={r} compact /> },
-    { key: 'id', label: 'ID card', flex: 1, minWidth: 95, render: (r) => <StatusBadge status={r.customer.idCardStatus} /> },
+    { key: 'id', label: 'Aadhaar', flex: 1, minWidth: 95, render: (r) => <StatusBadge status={r.customer.idCardStatus} /> },
     { key: 'face', label: 'Face match', flex: 1, minWidth: 95, render: (r) => <StatusBadge status={r.customer.faceVerification} /> },
     { key: 'bookings', label: 'Bookings', flex: 0.7, minWidth: 70, align: 'right', value: (r) => r.bookings },
     { key: 'spent', label: 'Spent', flex: 0.9, minWidth: 90, align: 'right', value: (r) => formatINR(r.spent) },
@@ -226,7 +226,7 @@ export default function CustomersScreen({ openCreate }: { openCreate?: boolean }
 
       <Grid cols={cols(2, 4, 4)} style={{ marginTop: 12 }}>
         <StatTile label="Customers" value={customers.length} hint={`${cities.length - 1} cities`} emphasis icon={(c) => <Users size={16} color={c} />} />
-        <StatTile label="KYC verified" value={stats.verified} hint="ID card + face match" tone="success" icon={(c) => <ShieldCheck size={16} color={c} />} />
+        <StatTile label="KYC verified" value={stats.verified} hint="Aadhaar + face match" tone="success" icon={(c) => <ShieldCheck size={16} color={c} />} />
         <StatTile label="KYC to review" value={stats.pending} hint="Pending or incomplete" tone="warning" icon={(c) => <ScanFace size={16} color={c} />} />
         <StatTile label="Licence alerts" value={stats.licenceIssues} hint="Expired or expiring in 60 days" tone="danger" icon={(c) => <TriangleAlert size={16} color={c} />} />
       </Grid>

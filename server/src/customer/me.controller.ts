@@ -7,7 +7,7 @@ import { dateTime, daysBetween, isIsoDate, todayIst } from '../common/dates';
 /** What a customer is told when a car is taken: never another customer's booking or name. */
 const CAR_TAKEN = 'Sorry, this car is already booked for these dates. Choose other dates or another car.';
 import { rethrowDbError } from '../common/prisma-errors';
-import { BookingsService } from '../domain/bookings.service';
+import { BookingsService, CAR_HELD } from '../domain/bookings.service';
 import { DEFAULT_LOYALTY_TIERS, DEFAULT_PENALTIES, SETTING_LOYALTY_TIERS, SETTING_PENALTIES } from '../domain/defaults';
 import { CUSTOMER_SELF_EDITABLE, bookingToApi, currentRate, customerFromApi, customerToApi, ratesToApi, type Json } from '../domain/mappers';
 import { computeQuote, type Term } from '../domain/pricing';
@@ -186,7 +186,11 @@ export class MeController {
     // Tell the customer now (not at payment) when the car is already booked then
     const from = dateTime(body.pickupDate, body.pickupTime);
     const to = dateTime(body.returnDate, body.returnTime);
-    if (from && to && (await this.bookings.findClashes(vehicle.id, from, to)).length) throw new ConflictException(CAR_TAKEN);
+    if (from && to) {
+      const block = await this.bookings.customerBlock(vehicle.id, from, to, me.sub);
+      if (block === 'held') throw new ConflictException(CAR_HELD);
+      if (block) throw new ConflictException(CAR_TAKEN);
+    }
     const customer = await this.profile(me);
     const days = Math.max(1, daysBetween(body.pickupDate, body.returnDate) || 1);
     const q = computeQuote(rates, days, body.term, 0, rules.taxRate);
@@ -231,6 +235,8 @@ export class MeController {
   async confirm(@CurrentUser() me: AuthPayload, @Param('id') id: string) {
     const b = await this.ownBooking(me, id);
     if (b.status !== 'QUOTED' && b.status !== 'PENDING') throw new BadRequestException('Only a quote can be confirmed.');
+    // With UPI or Razorpay set up, a booking is requested by paying the deposit and advance (never confirmed unpaid)
+    if ((await this.payments.publicConfig()).mode !== 'test') throw new BadRequestException('Pay the deposit and advance to request this booking.');
     let saved;
     try {
       saved = await this.bookings.confirmQuote(id, { byCustomer: true });

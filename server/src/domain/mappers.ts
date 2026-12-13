@@ -207,8 +207,14 @@ const BOOKING_KEYS = [
   'id', 'customerId', 'customerName', 'customerPhone', 'vehicleId', 'pickupLocation', 'pickupDate', 'returnDate', 'days', 'term',
   'purpose', 'classification', 'baseRatePerDay', 'subtotal', 'discount', 'tax', 'totalAmount', 'depositAmount', 'status',
   'paymentStatus', 'reminderScheduledFor', 'reminderSent', 'startOdometerKm', 'endOdometerKm', 'damageCharges', 'fuelCharges',
-  'tollCharges', 'fineCharges', 'completedAt',
+  'tollCharges', 'fineCharges', 'completedAt', 'advanceAmount',
 ] as const;
+
+/** The advance for a booking: its stored percentage of the trip total (0 for bookings made before advances). */
+export const advanceOf = (totalRupees: number, details: Json) => {
+  const pct = Number(details.advancePercent);
+  return Number.isFinite(pct) && pct > 0 ? Math.round((totalRupees * pct) / 100) : 0;
+};
 
 export function bookingToApi(b: Booking): Json {
   const d = asObject(b.details);
@@ -234,6 +240,7 @@ export function bookingToApi(b: Booking): Json {
     tax: rupees(b.taxPaise),
     totalAmount: rupees(b.totalPaise),
     depositAmount: rupees(b.depositPaise),
+    advanceAmount: advanceOf(rupees(b.totalPaise) ?? 0, d),
     status: bookingStatusEnum.fromDb(b.status),
     paymentStatus: paymentStatusEnum.fromDb(b.paymentStatus),
     createdAt: (d.createdAt as string) || isoDate(b.createdAt),

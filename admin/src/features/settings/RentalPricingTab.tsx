@@ -48,6 +48,7 @@ function VehicleRates() {
     { key: 'weekly', label: 'Week (7 days)', minWidth: 120, align: 'right', value: (v) => `${formatINR(effectiveRates(v).weekly)}${v.customRates?.weekly ? ' ★' : ''}` },
     { key: 'monthly', label: 'Month (30 days)', minWidth: 130, align: 'right', value: (v) => `${formatINR(effectiveRates(v).monthly)}${v.customRates?.monthly ? ' ★' : ''}` },
     { key: 'deposit', label: 'Deposit', minWidth: 100, align: 'right', value: (v) => `${formatINR(effectiveRates(v).deposit)}${v.customRates?.deposit ? ' ★' : ''}` },
+    { key: 'advance', label: 'Advance', minWidth: 90, align: 'right', value: (v) => `${effectiveRates(v).advancePercent ?? 10}%${v.customRates?.advancePercent !== undefined ? ' ★' : ''}` },
     { key: 'actions', label: 'Action', minWidth: 110, align: 'right', render: (v) => <Button label="Edit rate" size="sm" variant="outline" icon={(c) => <Pencil size={12} color={c} />} onPress={() => setEditing(v)} /> },
   ];
 
@@ -80,16 +81,18 @@ function RateSheet({ vehicle, onClose, onSave }: { vehicle: Vehicle; onClose: ()
   const [weekly, setWeekly] = useState(own.weekly ? String(own.weekly) : '');
   const [monthly, setMonthly] = useState(own.monthly ? String(own.monthly) : '');
   const [deposit, setDeposit] = useState(own.deposit ? String(own.deposit) : '');
+  const [advance, setAdvance] = useState(own.advancePercent !== undefined ? String(own.advancePercent) : '');
+  const advanceError = advance.trim() && !/^(100|\d{1,2})$/.test(advance.trim()) ? '0 to 100, or leave empty' : undefined;
   const [touched, setTouched] = useState(false);
   const error = !/^[1-9]\d{0,6}$/.test(rate.trim()) ? 'Enter a whole rupee amount above 0' : undefined;
   const optional = (v: string) => (v.trim() && !/^[1-9]\d{0,7}$/.test(v.trim()) ? 'Whole rupees, or leave empty' : undefined);
   // What the automatic prices would be with the daily rate typed above
   const auto = effectiveRates({ ...vehicle, pricePerDay: Number(rate) || vehicle.pricePerDay, rates: undefined, customRates: {} });
-  const bad = !!error || !!optional(weekly) || !!optional(monthly) || !!optional(deposit);
+  const bad = !!error || !!optional(weekly) || !!optional(monthly) || !!optional(deposit) || !!advanceError;
   const num = (v: string) => (v.trim() ? Number(v) : undefined);
   const submit = () => {
     setTouched(true);
-    if (!bad) onSave(Number(rate), { weekly: num(weekly), monthly: num(monthly), deposit: num(deposit) });
+    if (!bad) onSave(Number(rate), { weekly: num(weekly), monthly: num(monthly), deposit: num(deposit), advancePercent: num(advance) });
   };
   return (
     <FormSheet
@@ -109,7 +112,18 @@ function RateSheet({ vehicle, onClose, onSave }: { vehicle: Vehicle; onClose: ()
         <Field label="Price for 7 days (₹)" value={weekly} onChangeText={setWeekly} keyboardType="number-pad" placeholder={`Automatic: ${auto.weekly}`} error={touched ? optional(weekly) : undefined} />
         <Field label="Price for 30 days (₹)" value={monthly} onChangeText={setMonthly} keyboardType="number-pad" placeholder={`Automatic: ${auto.monthly}`} error={touched ? optional(monthly) : undefined} />
       </FormRow>
-      <Field label="Security deposit (₹)" value={deposit} onChangeText={setDeposit} keyboardType="number-pad" placeholder={`Automatic for ${vehicle.type}: ${auto.deposit}`} error={touched ? optional(deposit) : undefined} />
+      <FormRow>
+        <Field label="Security deposit (₹)" value={deposit} onChangeText={setDeposit} keyboardType="number-pad" placeholder={`Automatic for ${vehicle.type}: ${auto.deposit}`} error={touched ? optional(deposit) : undefined} />
+        <Field
+          label="Advance (% of trip total)"
+          value={advance}
+          onChangeText={setAdvance}
+          keyboardType="number-pad"
+          placeholder={`Automatic: ${auto.advancePercent ?? 10}%`}
+          error={touched ? advanceError : undefined}
+          hint="Paid with the deposit when the customer books. 0 = no advance."
+        />
+      </FormRow>
     </FormSheet>
   );
 }
@@ -121,6 +135,7 @@ interface RulesForm {
   minDays: Record<RentalTerm, string>;
   deposit: Record<string, string>;
   tax: string;
+  advance: string;
 }
 
 const toForm = (s: PricingSettings): RulesForm => ({
@@ -128,6 +143,7 @@ const toForm = (s: PricingSettings): RulesForm => ({
   minDays: Object.fromEntries(TERMS.map((t) => [t, String(s.minDays[t])])) as Record<RentalTerm, string>,
   deposit: Object.fromEntries(typeNames().map((c) => [c, String(s.depositByCategory[c] ?? 5000)])),
   tax: String(Math.round(s.taxRate * 100)),
+  advance: String(s.advancePercent ?? 10),
 });
 
 function PricingRules({ settings, save }: { settings: PricingSettings; save: (s: PricingSettings) => void }) {
@@ -142,6 +158,7 @@ function PricingRules({ settings, save }: { settings: PricingSettings; save: (s:
   const minDayError = (v: string) => (!/^[1-9]\d{0,2}$/.test(v.trim()) ? 'At least 1' : undefined);
   const invalid =
     !!percentError(form.tax) ||
+    !/^(100|\d{1,2})$/.test(form.advance.trim()) ||
     TERMS.some((t) => percentError(form.discount[t]) || minDayError(form.minDays[t])) ||
     typeNames().some((c) => amountError(form.deposit[c] ?? ''));
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(settings));
@@ -152,6 +169,7 @@ function PricingRules({ settings, save }: { settings: PricingSettings; save: (s:
       minDays: Object.fromEntries(TERMS.map((t) => [t, Number(form.minDays[t])])) as Record<RentalTerm, number>,
       depositByCategory: Object.fromEntries(typeNames().map((c) => [c, Number(form.deposit[c] ?? 5000)])),
       taxRate: Number(form.tax) / 100,
+      advancePercent: Number(form.advance),
     });
     setTouched(false);
     showToast('Pricing rules saved. New prices apply everywhere, including the customer app.');
@@ -163,7 +181,7 @@ function PricingRules({ settings, save }: { settings: PricingSettings; save: (s:
   };
 
   return (
-    <Section title="Pricing rules" subtitle="Discounts, tax, deposits and minimum rental length">
+    <Section title="Pricing rules" subtitle="Discounts, tax, deposits, advance and minimum rental length">
       <Text style={styles.meta}>Used by the server, this portal and the customer app for every new quote. Cars with their own weekly or monthly price (★) keep it. Existing bookings keep their price.</Text>
       <FormScope onSubmit={saveRules} disabled={!dirty}>
       <Card style={{ marginTop: 8 }}>
@@ -199,7 +217,17 @@ function PricingRules({ settings, save }: { settings: PricingSettings; save: (s:
             />
           ))}
         </FormRow>
-        <Field label="Tax rate %" value={form.tax} keyboardType="number-pad" onChangeText={(tax) => setForm((f) => ({ ...f, tax }))} error={touched ? percentError(form.tax) : undefined} />
+        <FormRow>
+          <Field label="Tax rate %" value={form.tax} keyboardType="number-pad" onChangeText={(tax) => setForm((f) => ({ ...f, tax }))} error={touched ? percentError(form.tax) : undefined} />
+          <Field
+            label="Advance % of trip total"
+            value={form.advance}
+            keyboardType="number-pad"
+            onChangeText={(advance) => setForm((f) => ({ ...f, advance }))}
+            error={touched && !/^(100|\d{1,2})$/.test(form.advance.trim()) ? '0 to 100' : undefined}
+            hint="Customers pay the deposit plus this advance when they book. Cars with their own advance (★) keep it."
+          />
+        </FormRow>
         <FormActions
           dirty={dirty}
           onSave={saveRules}

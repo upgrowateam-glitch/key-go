@@ -8,6 +8,7 @@ import { fetchCustomer } from '../../../services/identity';
 import { useThemeColors } from '../../../theme';
 import type { Customer } from '../../../types';
 import { AutoChecksPanel } from '../../identity/AutoChecksPanel';
+import { RequestPaymentPanel } from '../../bookings/RequestPaymentPanel';
 import { FaceCheckPanel } from '../../identity/FaceCheckPanel';
 import { IdentityHistory } from '../../identity/IdentityHistory';
 import { IdentityPanel } from '../../identity/IdentityPanel';
@@ -44,7 +45,7 @@ export function DocumentsTab({ customer: c }: { customer: Customer }) {
           <Icon size={26} color={tone} />
           <View style={{ flex: 1 }}>
             <Text style={{ color: tone, fontSize: 18, fontWeight: '800' }}>{kyc === 'Verified' ? 'Verified customer' : kyc}</Text>
-            <Text style={{ color: colors.muted, fontSize: 12 }}>Verified = ID card and driving licence verified, licence valid, face matched with the ID photo.</Text>
+            <Text style={{ color: colors.muted, fontSize: 12 }}>Verified = Aadhaar and driving licence verified, licence valid, face matched with the Aadhaar photo.</Text>
           </View>
         </View>
         {c.kycMissing?.length ? (
@@ -58,7 +59,7 @@ export function DocumentsTab({ customer: c }: { customer: Customer }) {
         ) : null}
         <KeyValueGrid
           items={[
-            { label: 'ID card', value: <StatusBadge status={c.idCardStatus} /> },
+            { label: 'Aadhaar', value: <StatusBadge status={c.idCardStatus} /> },
             { label: 'Driving licence', value: <StatusBadge status={c.dlStatus ?? 'Not uploaded'} /> },
             { label: 'Face check', value: <StatusBadge status={c.faceVerification} /> },
             { label: 'Licence number', value: c.dlNumber ? maskLicence(c.dlNumber) : 'Not entered' },
@@ -81,12 +82,16 @@ export function DocumentsTab({ customer: c }: { customer: Customer }) {
         </Section>
       ) : null}
 
-      <Section title="Face check" subtitle="Compare the customer photo or selfie with the ID card photo">
+      <Section title="Face check" subtitle="Compare the customer photo or selfie with the Aadhaar photo">
         <FaceCheckPanel customer={c} state={state} onChanged={refresh} />
       </Section>
 
       <Section title="Documents" subtitle="Customers can also add these from the app (Profile → My Documents)">
         <IdentityPanel ownerType="customer" ownerId={c.id} ownerName={c.name} slots={CUSTOMER_SLOTS} state={state} onChanged={refresh} />
+      </Section>
+
+      <Section title="Booking requests and payment" subtitle="After the documents are verified, check the customer's payment and press Verify payment: the booking confirms by itself">
+        <RequestPaymentPanel customer={c} />
       </Section>
 
       {state.data?.canOpen ? (
