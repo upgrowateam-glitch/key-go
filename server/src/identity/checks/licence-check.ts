@@ -81,5 +81,15 @@ export function checkLicenceNumber(raw: string, today = new Date()): LicenceNumb
   return { number, ok: !problems.length, state, rto, year, problems };
 }
 
-/** The government page where anyone can check a licence (number and date of birth). */
-export const PARIVAHAN_DL_URL = 'https://parivahan.gov.in/rcdlstatus/?pur_cd=101';
+/**
+ * The government Sarathi site, opened on the licence's state, where anyone can look up a licence: menu Others →
+ * DL Search, then the licence number and date of birth. (The old parivahan.gov.in/rcdlstatus page was removed, and
+ * Sarathi only allows DL Search from its own menu, so the link opens the state's home page.)
+ */
+export function sarathiUrl(stateCode?: string) {
+  const code = (stateCode ?? '').toUpperCase();
+  // Sarathi uses the current codes: Telangana TG, Odisha OD, Uttarakhand UK, Chhattisgarh CG
+  const current: Record<string, string> = { TS: 'TG', OR: 'OD', UA: 'UK', CT: 'CG' };
+  const st = current[code] ?? code;
+  return STATE_CODES[code] ? `https://sarathi.parivahan.gov.in/sarathiservice/sarathiHomePublic.do?stCd=${st}` : 'https://sarathi.parivahan.gov.in/sarathiservice/stateSelection.do';
+}

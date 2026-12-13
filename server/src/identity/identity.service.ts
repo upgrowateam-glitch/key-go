@@ -253,14 +253,14 @@ export class IdentityService implements OnModuleInit {
    * Decrypts a document for the automatic checks on this server. Not recorded as an opening: no person sees it,
    * and only the results of the checks are kept.
    */
-  async contentForCheck(id: string): Promise<{ content: Buffer; mimeType: string } | null> {
+  async contentForCheck(id: string): Promise<{ content: Buffer; mimeType: string; fileId: string } | null> {
     if (this.keyProblem) return null;
     const d = await this.prisma.identityDocument.findUnique({ where: { id }, include: { file: true } });
     if (!d) return null;
     const full = join(this.root, d.file.path);
     if (!existsSync(full)) return null;
     const content = d.file.encrypted ? decryptFile(readFileSync(full), d.file.wrappedKey ?? '') : readFileSync(full);
-    return { content, mimeType: d.file.mimeType };
+    return { content, mimeType: d.file.mimeType, fileId: d.file.id };
   }
 
   async review(id: string, status: 'Verified' | 'Rejected', reason: string | undefined, actor: Actor) {

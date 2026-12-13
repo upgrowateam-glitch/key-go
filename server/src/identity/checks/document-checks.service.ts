@@ -8,7 +8,7 @@ import { IdentityService } from '../identity.service';
 import { readLicence, readText } from '../ocr';
 import { compareDob, compareNames, looksLikeSecureQr, mobileMatches, readSecureQr, type AadhaarQr } from './aadhaar-qr';
 import { faceMatchAvailable, readFace, similarityOf, toRgb, verdictOf, type FaceVerdict } from './faces';
-import { checkLicenceNumber, PARIVAHAN_DL_URL } from './licence-check';
+import { checkLicenceNumber, sarathiUrl } from './licence-check';
 import { eAadhaarPasswords, qrInPdf, qrInPhoto } from './qr-read';
 
 const log = new Logger('DocumentChecks');
@@ -56,6 +56,8 @@ async function withTime<T>(job: Promise<T>, ms: number, fallback: T): Promise<T>
 export class DocumentChecksService implements OnModuleInit {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly running = new Set<string>();
+  /** Photo files already searched without finding a QR (file id → when), so a re-check does not search them again. */
+  private readonly noQr = new Map<string, number>();
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -105,7 +107,8 @@ export class DocumentChecksService implements OnModuleInit {
       const r = rows.find((x) => x.kind === kind);
       return r ? { status: r.status, checkedAt: r.checkedAt.toISOString(), ...(r.result as Record<string, unknown>) } : undefined;
     };
-    return { running: this.isRunning(customerId), aadhaar: get('aadhaar_qr'), licence: get('licence'), face: get('face'), parivahanUrl: PARIVAHAN_DL_URL };
+    const licence = get('licence');
+    return { running: this.isRunning(customerId), aadhaar: get('aadhaar_qr'), licence, face: get('face'), parivahanUrl: sarathiUrl((licence as { stateCode?: string } | undefined)?.stateCode) };
   }
 
   /** The photo stored inside the Aadhaar QR, as a PNG (read again from the document; recorded as an opening). */
@@ -129,7 +132,7 @@ export class DocumentChecksService implements OnModuleInit {
     const person = await this.person(customerId);
     const passwords = person ? eAadhaarPasswords([person.firstName, `${person.firstName}${person.lastName}`], person.dob) : [];
     const job = (async () => {
-      const texts = file.mimetype === 'application/pdf' || file.buffer.subarray(0, 4).toString() === '%PDF' ? await qrInPdf(file.buffer, passwords) : { texts: await qrInPhoto(file.buffer) };
+      const texts = file.mimetype === 'application/pdf' || file.buffer.subarray(0, 4).toString() === '%PDF' ? await qrInPdf(file.buffer, passwords) : { texts: await qrInPhoto(file.buffer, 12_000) };
       if ('locked' in texts && texts.locked) return 'locked' as const;
       const secure = texts.texts.find(looksLikeSecureQr);
       if (secure) {
@@ -231,7 +234,14 @@ export class DocumentChecksService implements OnModuleInit {
     for (const doc of ids) {
       const file = await this.identity.contentForCheck(doc.id);
       if (!file) continue;
-      const read = file.mimeType === 'application/pdf' ? await qrInPdf(file.content, passwords) : { texts: await qrInPhoto(file.content) };
+      const pdf = file.mimeType === 'application/pdf';
+      // a photo with no QR stays without one: skip it on re-checks (a PDF depends on the password guesses, so it is tried again)
+      const known = !pdf && this.noQr.has(file.fileId);
+      const read = pdf ? await qrInPdf(file.content, passwords) : { texts: known ? [] : await qrInPhoto(file.content) };
+      if (!pdf && !known && !read.texts.length) {
+        if (this.noQr.size > 500) this.noQr.delete(this.noQr.keys().next().value!);
+        this.noQr.set(file.fileId, Date.now());
+      }
       if (read.locked) {
         other = { status: 'locked', doc };
         continue;
@@ -265,7 +275,11 @@ export class DocumentChecksService implements OnModuleInit {
     const numberFrom = read.dlNumber ? 'photo' : person.dlNumber ? 'profile' : undefined;
     const check = number ? checkLicenceNumber(number) : null;
     const compact = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/[\s-]/g, '');
-    const expiry = read.dlExpiry ?? person.dlExpiry ?? undefined;
+    // a date read from the photo that is not after the year of issue is the issue date, not the valid-till date
+    const photoExpiry = read.dlExpiry && !(check?.year && Number(read.dlExpiry.slice(0, 4)) <= check.year) ? read.dlExpiry : undefined;
+    // what staff typed on the profile comes first; the photo is only read by a machine
+    const expiry = person.dlExpiry ?? photoExpiry;
+    const photoDiffers = !!person.dlExpiry && !!photoExpiry && photoExpiry !== person.dlExpiry;
     const today = new Date().toISOString().slice(0, 10);
     // the last return date of the customer's open bookings
     const open = await this.prisma.booking.findFirst({
@@ -287,12 +301,14 @@ export class DocumentChecksService implements OnModuleInit {
       rto: check?.rto,
       issueYear: check?.year,
       expiry,
-      expiryFrom: read.dlExpiry ? 'photo' : person.dlExpiry ? 'profile' : undefined,
+      expiryFrom: person.dlExpiry ? 'profile' : photoExpiry ? 'photo' : undefined,
+      expiryOnPhoto: photoDiffers ? photoExpiry : undefined,
       returnDay: returnDay ?? undefined,
       bookingNo: open?.id,
       problems,
       pdf: pdf || undefined,
       dob: person.dob ?? undefined,
+      stateCode: check?.number.slice(0, 2),
     });
   }
 

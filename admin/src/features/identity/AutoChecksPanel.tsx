@@ -221,7 +221,8 @@ export function AutoChecksPanel({ customerId, state, onChanged }: { customerId: 
             <View style={{ gap: 3 }}>
               {licence.number ? line(`Number: ${licence.number}${licence.numberFrom === 'photo' ? ' (read from the photo – compare with the card)' : ' (from the profile)'}`) : null}
               {licence.state ? line(`Issued in ${licence.state}${licence.rto ? `, RTO ${licence.rto}` : ''}${licence.issueYear ? `, ${licence.issueYear}` : ''}`) : null}
-              {licence.expiry ? line(`Valid till ${formatDate(licence.expiry)}${licence.expiryFrom === 'photo' ? ' (read from the photo)' : ''}`) : line('Valid-till date not found: read it on the card', 'warning')}
+              {licence.expiry ? line(`Valid till ${formatDate(licence.expiry)}${licence.expiryFrom === 'photo' ? ' (read from the photo – compare with the card)' : ' (from the profile)'}`) : line('Valid-till date not found: read it on the card and type it on the profile', 'warning')}
+              {licence.expiryOnPhoto ? line(`The photo seems to say valid till ${formatDate(licence.expiryOnPhoto)}: check which is right`, 'warning') : null}
               {licence.returnDay ? line(`Car due back ${formatDate(licence.returnDay)}${licence.bookingNo ? ` (${licence.bookingNo})` : ''}`) : null}
               {licence.problems.map((p) => (
                 <React.Fragment key={p}>{line(p, 'danger')}</React.Fragment>
@@ -234,13 +235,13 @@ export function AutoChecksPanel({ customerId, state, onChanged }: { customerId: 
                 padding: 10,
                 gap: 6,
               }}>
-              <Text style={{ color: colors.txt, fontSize: 13, fontWeight: '800' }}>Check it on Parivahan (free, 1 minute)</Text>
+              <Text style={{ color: colors.txt, fontSize: 13, fontWeight: '800' }}>Check it on the government Sarathi site (free, 2 minutes)</Text>
               <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>
-                1. Open Parivahan, enter the licence number and date of birth.
-                {'\n'}2. Status must be ACTIVE.{'\n'}3. Valid till (non-transport) must be after the return date.{'\n'}4. Class must include LMV (car).{'\n'}5. The name must match the customer.
+                1. Press &quot;Open Sarathi&quot; ({licence.state ? `the ${licence.state} page opens` : 'choose the state'}).
+                {'\n'}2. In the top menu choose Others → DL Search.{'\n'}3. Paste the licence number and date of birth, type the captcha and search.{'\n'}4. Status must be ACTIVE, valid till (non-transport) after the return date, class includes LMV (car), and the name must match.
               </Text>
               <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-                <Button label="Check on Parivahan" size="sm" icon={(c) => <ExternalLink size={13} color={c} />} onPress={() => Linking.openURL(checks.parivahanUrl)} />
+                <Button label="Open Sarathi" size="sm" icon={(c) => <ExternalLink size={13} color={c} />} onPress={() => Linking.openURL(checks.parivahanUrl)} />
                 {licence.number ? <Button label="Copy number" size="sm" variant="outline" icon={(c) => <Copy size={13} color={c} />} onPress={() => copy('Licence number', licence.number!.replace(/\s/g, ''))} /> : null}
                 {licence.dob ? (
                   <Button label="Copy date of birth" size="sm" variant="outline" icon={(c) => <Copy size={13} color={c} />} onPress={() => copy('Date of birth', licence.dob!.split('-').reverse().join('-'))} />

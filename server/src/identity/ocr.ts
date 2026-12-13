@@ -81,11 +81,10 @@ export function readLicence(text: string): { dlNumber?: string; dlExpiry?: strin
     if (old) dlNumber = `${old[1]}${old[2]} ${old[3]}`;
   }
   const dates = datesIn(upper);
-  let dlExpiry: string | undefined;
-  // the date written after a "valid" label, else the latest date on the card (issue dates and birth come earlier)
-  const valid = /VALID|VALIDITY|EXPIR/.exec(upper);
-  if (valid) dlExpiry = dates.find((d) => d.at > valid.index)?.iso;
-  if (!dlExpiry && dates.length) dlExpiry = dates.map((d) => d.iso).sort().at(-1);
+  // the valid-till date is the latest date on a licence: birth and issue dates come earlier. (The date written after
+  // a "valid" label is not used: on new cards that label sits next to the issue date.) Transport validity (TR) is
+  // shorter than the car validity (NT), so the latest is the one for cars.
+  let dlExpiry = dates.length ? dates.map((d) => d.iso).sort().at(-1) : undefined;
   if (dlExpiry && dlExpiry < '2000-01-01') dlExpiry = undefined;
   return { dlNumber, dlExpiry };
 }

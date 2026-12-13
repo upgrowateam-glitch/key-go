@@ -51,6 +51,9 @@ export interface DocumentChecks {
     issueYear?: number;
     expiry?: string;
     expiryFrom?: 'photo' | 'profile';
+    /** A different valid-till date read from the photo (the profile one is shown). */
+    expiryOnPhoto?: string;
+    stateCode?: string;
     returnDay?: string;
     bookingNo?: string;
     problems: string[];

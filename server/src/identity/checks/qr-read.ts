@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 
 /**
  * Finds QR codes in a document photo or PDF on KeyGo's server (ZXing, open source). Aadhaar's Secure QR is dense,
@@ -31,32 +31,70 @@ function reader() {
   return zxing;
 }
 
-async function scan(png: Buffer): Promise<string[]> {
+type Binarizer = 'LocalAverage' | 'GlobalHistogram';
+
+async function scan(png: Buffer, binarizer: Binarizer = 'LocalAverage', tryDenoise = false): Promise<string[]> {
   const z = await reader();
-  const found = await z.readBarcodes(new Uint8Array(png), { formats: ['QRCode'], tryHarder: true, tryRotate: true, tryInvert: false, tryDownscale: true, maxNumberOfSymbols: 4 });
+  const found = await z.readBarcodes(new Uint8Array(png), { formats: ['QRCode'], tryHarder: true, tryRotate: true, tryInvert: false, tryDownscale: true, binarizer, tryDenoise, maxNumberOfSymbols: 4 });
   return found.filter((r) => r.isValid && r.text).map((r) => r.text);
 }
 
-/** The QR texts in a photo (several attempts, stops at the first that finds something). */
-export async function qrInPhoto(image: Buffer): Promise<string[]> {
+/**
+ * The QR texts in a photo. Aadhaar's QR is very dense, and a phone photo of a card has glare, blur and a tilt, so it
+ * is tried many ways: the whole photo (sharper, black and white, other light thresholds), then each part of the
+ * photo enlarged (the QR fills only a part of the card). Stops at the first attempt that reads something.
+ */
+export async function qrInPhoto(image: Buffer, budgetMs = 20_000): Promise<string[]> {
+  const started = Date.now();
   const base = () => sharp(image, { failOn: 'none' }).rotate();
-  const meta = await base().metadata();
-  const long = Math.max(meta.width ?? 0, meta.height ?? 0);
-  const tries: (() => Promise<Buffer>)[] = [
-    () => base().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).png().toBuffer(),
-    () => base().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).greyscale().normalise().sharpen().png().toBuffer(),
-    // a small QR in a big photo reads better a bit larger
-    ...(long && long < 2400 ? [() => base().resize({ width: Math.min(3200, long * 2), height: Math.min(3200, long * 2), fit: 'inside' }).greyscale().normalise().png().toBuffer()] : []),
-    () => base().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).greyscale().normalise().threshold(140).png().toBuffer(),
+  const upright = await base().png().toBuffer({ resolveWithObject: true });
+  const W = upright.info.width;
+  const H = upright.info.height;
+  const fit = (s: Sharp, max: number) => s.resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true });
+  const grey = (s: Sharp) => s.greyscale().normalise();
+
+  const tries: { make: () => Promise<Buffer>; binarizer?: Binarizer; denoise?: boolean }[] = [
+    { make: () => fit(base(), 2400).png().toBuffer() },
+    { make: () => fit(grey(base()), 2400).sharpen().png().toBuffer() },
+    { make: () => fit(grey(base()), 2400).png().toBuffer(), binarizer: 'GlobalHistogram' },
+    { make: () => fit(grey(base()), 2400).png().toBuffer(), denoise: true },
+    // a small QR in a big photo reads better larger
+    ...(Math.max(W, H) < 2400 ? [{ make: () => grey(base()).resize({ width: Math.min(3600, W * 2), height: Math.min(3600, H * 2), fit: 'inside' as const }).sharpen().png().toBuffer() }] : []),
   ];
+  // parts of the photo: halves and overlapping quarters, each enlarged
+  const parts: [number, number, number, number][] = [
+    [0, 0, 0.6, 1],
+    [0.4, 0, 0.6, 1],
+    [0, 0, 1, 0.6],
+    [0, 0.4, 1, 0.6],
+    [0, 0, 0.6, 0.6],
+    [0.4, 0, 0.6, 0.6],
+    [0, 0.4, 0.6, 0.6],
+    [0.4, 0.4, 0.6, 0.6],
+  ];
+  for (const [x, y, w, h] of parts) {
+    const region = { left: Math.floor(W * x), top: Math.floor(H * y), width: Math.max(1, Math.floor(W * w)), height: Math.max(1, Math.floor(H * h)) };
+    const crop = () => grey(sharp(upright.data).extract(region));
+    const size = Math.min(2400, Math.max(region.width, region.height) * 2);
+    tries.push({ make: () => crop().resize({ width: size, height: size, fit: 'inside' }).sharpen().png().toBuffer() });
+    tries.push({ make: () => crop().resize({ width: size, height: size, fit: 'inside' }).png().toBuffer(), binarizer: 'GlobalHistogram' });
+  }
+
+  let attempts = 0;
   for (const t of tries) {
+    if (Date.now() - started > budgetMs) break;
+    attempts++;
     try {
-      const texts = await scan(await t());
-      if (texts.length) return texts;
+      const texts = await scan(await t.make(), t.binarizer, t.denoise);
+      if (texts.length) {
+        log.log(`QR read on attempt ${attempts} (${W}×${H} photo, ${Date.now() - started} ms, ${texts.map((s) => s.length).join('/')} characters)`);
+        return texts;
+      }
     } catch (e) {
       log.warn(`QR attempt failed: ${(e as Error).message}`);
     }
   }
+  log.log(`No QR found in a ${W}×${H} photo after ${attempts} attempts (${Date.now() - started} ms)`);
   return [];
 }
 
