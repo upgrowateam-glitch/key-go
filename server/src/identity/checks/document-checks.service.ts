@@ -32,7 +32,10 @@ interface Doc {
   kind: string;
 }
 
-type QrFind = { status: 'found'; qr: AadhaarQr; doc: Doc } | { status: 'old_qr' | 'locked' | 'not_found' | 'unreadable'; doc?: Doc };
+type QrFind = { status: 'found'; qr: AadhaarQr; doc: Doc } | { status: 'old_qr' | 'other_qr' | 'locked' | 'not_found' | 'unreadable'; doc?: Doc };
+
+/** What kind of text a QR held, without its content (for the log). */
+const shapeOf = (t: string) => `${t.length} characters, ${/^\d+$/.test(t.trim()) ? 'digits only' : /^https?:/i.test(t) ? 'a web address' : t.trim().startsWith('<') ? 'XML' : 'text'}`;
 
 const isoDay = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
@@ -143,7 +146,12 @@ export class DocumentChecksService implements OnModuleInit {
           return 'not_found' as const;
         }
       }
-      return texts.texts.some((t) => t.includes('<?xml') || t.includes('PrintLetterBarcodeData')) ? ('old_qr' as const) : ('not_found' as const);
+      if (texts.texts.some((t) => t.includes('<?xml') || t.includes('PrintLetterBarcodeData'))) return 'old_qr' as const;
+      if (texts.texts.length) {
+        log.log(`QR found but not an Aadhaar Secure QR (${texts.texts.map(shapeOf).join('; ')})`);
+        return 'other_qr' as const;
+      }
+      return 'not_found' as const;
     })().catch((e: unknown) => {
       log.warn(`Quick QR check failed: ${(e as Error).message}`);
       return 'not_found' as const;
@@ -257,6 +265,10 @@ export class DocumentChecksService implements OnModuleInit {
         }
       }
       if (read.texts.some((t) => t.includes('<?xml') || t.includes('PrintLetterBarcodeData')) && other.status === 'not_found') other = { status: 'old_qr', doc };
+      else if (read.texts.length && other.status === 'not_found') {
+        log.log(`QR found on ${doc.kind} but not an Aadhaar Secure QR (${read.texts.map(shapeOf).join('; ')})`);
+        other = { status: 'other_qr', doc };
+      }
     }
     return other;
   }

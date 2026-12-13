@@ -16,6 +16,9 @@ type ShapeKey = (typeof SHAPES)[number]['key'];
 
 const MAX_SIDE = 2000;
 const QUALITY = 0.88;
+/** ID papers keep more detail: Aadhaar's QR code is very dense and becomes unreadable when shrunk. */
+export const DOCUMENT_MAX_SIDE = 4000;
+const SAFE_BYTES = 9 * 1024 * 1024;
 
 function loadImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
@@ -26,8 +29,8 @@ function loadImage(src: string) {
   });
 }
 
-/** Rotates the whole image, cuts out the chosen area, scales it down to at most 2000 px and saves it as a JPG. */
-async function render(src: string, rotation: number, area: Area, name: string): Promise<File> {
+/** Rotates the whole image, cuts out the chosen area, scales it down to at most `maxSide` px and saves it as a JPG. */
+async function render(src: string, rotation: number, area: Area, name: string, maxSide = MAX_SIDE): Promise<File> {
   const img = await loadImage(src);
   const rad = (rotation * Math.PI) / 180;
   const sin = Math.abs(Math.sin(rad));
@@ -44,7 +47,7 @@ async function render(src: string, rotation: number, area: Area, name: string): 
   t.rotate(rad);
   t.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
 
-  const scale = Math.min(1, MAX_SIDE / Math.max(area.width, area.height));
+  const scale = Math.min(1, maxSide / Math.max(area.width, area.height));
   const out = document.createElement('canvas');
   out.width = Math.max(1, Math.round(area.width * scale));
   out.height = Math.max(1, Math.round(area.height * scale));
@@ -55,7 +58,11 @@ async function render(src: string, rotation: number, area: Area, name: string): 
   o.imageSmoothingQuality = 'high';
   o.drawImage(turned, area.x, area.y, area.width, area.height, 0, 0, out.width, out.height);
 
-  const blob = await new Promise<Blob | null>((r) => out.toBlob(r, 'image/jpeg', QUALITY));
+  const save = (q: number) => new Promise<Blob | null>((r) => out.toBlob(r, 'image/jpeg', q));
+  let blob = await save(maxSide > MAX_SIDE ? 0.92 : QUALITY);
+  // Large ID photos must stay under the 10 MB upload limit.
+  for (const q of [0.85, 0.75]) if (blob && blob.size > SAFE_BYTES) blob = await save(q);
+  if (blob && blob.size > SAFE_BYTES && maxSide > MAX_SIDE) return render(src, rotation, area, name, Math.round(maxSide * 0.75));
   if (!blob) throw new Error('Your browser could not save this photo.');
   return new File([blob], `${name.replace(/\.[^.]+$/, '') || 'photo'}.jpg`, { type: 'image/jpeg' });
 }
@@ -68,6 +75,7 @@ export function PhotoEditor({
   file,
   title,
   defaultShape = 'app',
+  maxSide = MAX_SIDE,
   onCancel,
   onDone,
 }: {
@@ -75,6 +83,8 @@ export function PhotoEditor({
   title: string;
   /** Car photos start on "Fits the app"; documents on the photo's own shape. */
   defaultShape?: ShapeKey;
+  /** Longest side of the saved photo (ID papers: DOCUMENT_MAX_SIDE). */
+  maxSide?: number;
   onCancel: () => void;
   onDone: (edited: File) => void | Promise<void>;
 }) {
@@ -122,7 +132,7 @@ export function PhotoEditor({
     setBusy(true);
     setError('');
     try {
-      await onDone(await render(src, rotation, area, file.name));
+      await onDone(await render(src, rotation, area, file.name, maxSide));
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);

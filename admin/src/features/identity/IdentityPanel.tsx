@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Linking, Text, View } from 'react-native';
 import QRCode from 'qrcode';
 import { Camera, CheckCircle2, Eye, FileText, ImagePlus, Lock, Smartphone, Trash2, XCircle } from 'lucide-react-native';
 import { Badge, Button, Card, ConfirmDialog, Field, FormSheet, Grid, StatusBadge } from '../../components/kit';
-import { PhotoEditor } from '../../components/portal/PhotoEditor';
+import { DOCUMENT_MAX_SIDE, PhotoEditor } from '../../components/portal/PhotoEditor';
 import { WebcamCapture } from '../../components/portal/WebcamCapture';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -181,6 +181,7 @@ export function IdentityPanel({ ownerType, ownerId, ownerName, slots, state, onC
           file={editing.file}
           title={`${editing.slot.label} · ${ownerName}`}
           defaultShape="original"
+          maxSide={editing.slot.photoOnly ? undefined : DOCUMENT_MAX_SIDE}
           onCancel={() => setEditing(null)}
           onDone={(edited) => {
             const slot = editing.slot;

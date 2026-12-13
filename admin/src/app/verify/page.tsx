@@ -5,7 +5,7 @@ import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useSearchParams } from 'next/navigation';
 import { Camera, CheckCircle2, CircleAlert, FileUp, ShieldCheck, Timer } from 'lucide-react-native';
 import { Button, StatusBadge } from '../../components/kit';
-import { PhotoEditor } from '../../components/portal/PhotoEditor';
+import { DOCUMENT_MAX_SIDE, PhotoEditor } from '../../components/portal/PhotoEditor';
 import { KeyGoLogo } from '../../components/ui/KeyGoLogo';
 import type { ApiError } from '../../lib/api';
 import { formatBytes, pickFile, PHOTO_MAX_INPUT_BYTES } from '../../lib/filePicker';
@@ -20,7 +20,8 @@ type Slot = IdentityLinkInfo['slots'][number];
 const QR_NOTE: Record<QuickQr, { ok: boolean; text: string }> = {
   found: { ok: true, text: 'Aadhaar QR code read. Thank you!' },
   found_unsigned: { ok: false, text: 'We read the QR code but could not confirm it. KeyGo staff will check your card.' },
-  not_found: { ok: false, text: 'We could not read an Aadhaar QR code in this photo. If this is your Aadhaar, please also add a close, sharp photo of the side with the big QR code, or your e-Aadhaar PDF. Other ID cards are checked by KeyGo staff.' },
+  not_found: { ok: false, text: 'We could not read an Aadhaar QR code in this photo. If this is your Aadhaar, take a close, sharp photo of the big QR code and crop close around it, or upload your e-Aadhaar PDF. Other ID cards are checked by KeyGo staff.' },
+  other_qr: { ok: false, text: 'This QR code is not an Aadhaar QR code. If this is your Aadhaar, upload the side with the big QR code, or your e-Aadhaar PDF.' },
   old_qr: { ok: false, text: 'This is an older Aadhaar QR code. KeyGo staff will check your card. An e-Aadhaar PDF from the UIDAI website can be checked faster.' },
   locked: { ok: false, text: 'This PDF is locked with a password we could not open. Please upload a photo of your Aadhaar instead.' },
 };
@@ -161,7 +162,7 @@ function VerifyPage() {
                 {s.kind === 'selfie' ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>Take it now with your camera: face the camera in good light, no cap or sunglasses.</Text> : null}
                 {ID_KINDS.includes(s.kind) && info.ownerType === 'customer' ? (
                   <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>
-                    {s.kind === 'id_front' ? 'Aadhaar: the side with your photo, or your e-Aadhaar PDF from the UIDAI website.' : 'Aadhaar: the side with the big QR code. Keep the QR sharp and fully in the photo.'}
+                    {s.kind === 'id_front' ? 'Aadhaar: the side with your photo, or your e-Aadhaar PDF from the UIDAI website (best).' : 'Aadhaar: the side with the big QR code. Hold the phone close, then crop close around the QR code.'}
                   </Text>
                 ) : null}
               </View>
@@ -188,6 +189,7 @@ function VerifyPage() {
           file={editing.file}
           title={editing.slot.label}
           defaultShape="original"
+          maxSide={editing.slot.photoOnly ? undefined : DOCUMENT_MAX_SIDE}
           onCancel={() => setEditing(null)}
           onDone={(edited) => {
             const slot = editing.slot;

@@ -29,7 +29,12 @@ const AADHAAR: Record<string, Look> = {
   not_found: {
     tone: 'warning',
     label: 'No Aadhaar QR found',
-    help: 'The QR code could not be read from the photos. Ask for a closer, sharper photo of the side with the big QR code, or the e-Aadhaar PDF. Not an Aadhaar (passport, voter ID)? Check it by hand.',
+    help: 'The QR code could not be read from the photos. Ask for a close photo of the big QR code cropped around it, or the e-Aadhaar PDF (best). Photos uploaded before 13 Dec 2026 were saved smaller: upload them again. Not an Aadhaar (passport, voter ID)? Check it by hand.',
+  },
+  other_qr: {
+    tone: 'warning',
+    label: 'Not an Aadhaar QR',
+    help: 'A QR code was found, but it is not the Aadhaar Secure QR. Ask for the side of the Aadhaar with the big QR code, or the e-Aadhaar PDF.',
   },
   old_qr: {
     tone: 'warning',

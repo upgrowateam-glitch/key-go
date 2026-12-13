@@ -22,7 +22,7 @@ export interface DocumentChecks {
   running: boolean;
   parivahanUrl: string;
   aadhaar?: {
-    /** genuine, failed, unverified, not_found, old_qr, locked, unreadable */
+    /** genuine, failed, unverified, not_found, other_qr, old_qr, locked, unreadable */
     status: string;
     checkedAt: string;
     documentKind?: string;
@@ -168,8 +168,8 @@ export interface IdentityLinkInfo {
 
 export const fetchIdentityLink = (token: string) => api<IdentityLinkInfo>(`/public/id-links/${enc(token)}`, { auth: false });
 
-/** found / found_unsigned / not_found / old_qr / locked: could KeyGo read the Aadhaar QR on an ID side just uploaded? */
-export type QuickQr = 'found' | 'found_unsigned' | 'not_found' | 'old_qr' | 'locked';
+/** found / found_unsigned / not_found / other_qr / old_qr / locked: could KeyGo read the Aadhaar QR on an ID side just uploaded? */
+export type QuickQr = 'found' | 'found_unsigned' | 'not_found' | 'other_qr' | 'old_qr' | 'locked';
 
 export async function uploadViaIdentityLink(token: string, kind: string, file: File): Promise<{ kind: string; label: string; status: string; check?: { qr: QuickQr } }> {
   const form = new FormData();
