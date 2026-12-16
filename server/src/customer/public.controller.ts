@@ -22,7 +22,8 @@ export class PublicController {
   @Get('vehicles')
   @ApiOperation({ summary: 'The rentable fleet with prices' })
   vehicles() {
-    return this.bookings.listVehicles({ status: { not: 'SOLD' } });
+    // Cars without a daily price yet (e.g. just added or imported) are not shown to customers
+    return this.bookings.listVehicles({ status: { not: 'SOLD' }, rates: { some: { dailyPaise: { gt: 0 } } } });
   }
 
   @Get('catalog')

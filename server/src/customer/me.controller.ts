@@ -92,7 +92,8 @@ export class MeController {
   async workspace(@CurrentUser() me: AuthPayload) {
     const [customer, vehicles, bookings, loyaltyTiers, penalties] = await Promise.all([
       this.profile(me),
-      this.bookings.listVehicles({ status: { not: 'SOLD' } }),
+      // Cars without a daily price yet (e.g. just added or imported) are not shown to customers
+      this.bookings.listVehicles({ status: { not: 'SOLD' }, rates: { some: { dailyPaise: { gt: 0 } } } }),
       this.bookings.listBookings({ customerId: me.sub }),
       this.store.setting(SETTING_LOYALTY_TIERS, DEFAULT_LOYALTY_TIERS),
       this.store.setting(SETTING_PENALTIES, DEFAULT_PENALTIES),

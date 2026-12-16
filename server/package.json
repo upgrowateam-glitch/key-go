@@ -15,6 +15,7 @@
     "db:seed": "ts-node --transpile-only prisma/seed.ts",
     "db:remove-sample": "ts-node --transpile-only prisma/remove-sample-data.ts",
     "data:clear": "ts-node --transpile-only prisma/clear-all-data.ts",
+    "import:rentdocs": "ts-node --transpile-only prisma/import-rentdocs.ts",
     "create-owner": "ts-node --transpile-only prisma/create-owner.ts",
     "keys:verify": "ts-node --transpile-only prisma/verify-encryption.ts"
   },
