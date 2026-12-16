@@ -6,21 +6,17 @@ import {
   CalendarCheck,
   Car,
   ChartColumn,
-  ChartPie,
   ClipboardList,
-  ClockCheck,
   CreditCard,
   FileCheck,
   Gift,
   IndianRupee,
-  Landmark,
   LayoutDashboard,
   Megaphone,
   Settings,
   ShieldCheck,
   Ticket,
   Timer,
-  TrendingUp,
   UserCog,
   Users,
   Wallet,
@@ -73,9 +69,8 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: Users,
     items: [
       item('Customers', Users, '/customers'),
-      // Opens Staff Directory (the first tab); Drivers, assignments and pay are tabs on the same page
+      // Opens Staff Directory (the first tab); Drivers, assignments, attendance and pay are tabs on the same page
       item('Staff Management', UserCog, '/people'),
-      item('Attendance & Duty Punch', ClockCheck, '/people', { tab: 'attendance' }),
     ],
   },
   {
@@ -90,10 +85,7 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: IndianRupee,
     items: [
       item('Transactions & Payments', ArrowLeftRight, '/finance', { tab: 'payments-and-refunds' }),
-      item('Income & Expenses', TrendingUp, '/finance', { tab: 'overview' }),
-      item('Loan & EMI', Landmark, '/finance', { tab: 'loan-emi' }),
       item('Salary & Commission', Wallet, '/people', { tab: 'payroll' }),
-      item('Profit & Loss', ChartPie, '/finance', { tab: 'profit-and-loss' }),
       item('FASTag Management', CreditCard, '/fastag'),
     ],
   },
