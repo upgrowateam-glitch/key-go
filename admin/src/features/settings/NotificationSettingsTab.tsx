@@ -1,6 +1,7 @@
 import { useRouter } from '@/shims/expo-router';
 import { Settings2 } from 'lucide-react-native';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { ThemedText as Text } from '../../components/kit';
 import { Button, Card, Section } from '../../components/kit';
 import { MessageTemplatesSection } from '../notifications/ServerMessages';
 

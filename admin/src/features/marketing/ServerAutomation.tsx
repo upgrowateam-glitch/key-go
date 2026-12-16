@@ -1,6 +1,7 @@
 import { BellRing, CheckCircle2, MessageCircle, Play } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { ThemedText as Text } from '../../components/kit';
 import { Badge, Button, Card, ChipGroup, DataTable, EmptyState, Field, FormRow, FormScope, FormSheet, Grid, Section, StatTile, ToggleRow, type Column } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';

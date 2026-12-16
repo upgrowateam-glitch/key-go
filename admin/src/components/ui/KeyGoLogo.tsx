@@ -1,7 +1,13 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { mix, useThemeColors } from '../../theme';
+import { buildTheme, mix, useThemeSettings } from '../../theme';
+
+/** The logo keeps its light-theme colours in dark mode too (brand green tile, yellow Go). */
+function useLogoColors() {
+  const { seed } = useThemeSettings();
+  return useMemo(() => buildTheme(seed, 'light'), [seed]);
+}
 
 interface KeyGoMarkProps {
   size?: number;
@@ -12,7 +18,7 @@ interface KeyGoMarkProps {
 // Key bow + shaft + tooth, with a forward chevron as the tip ("Go").
 // Geometry matches scripts/generate_keygo_assets.py (100x100 viewBox).
 export const KeyGoMark: React.FC<KeyGoMarkProps> = ({ size = 32, tile = true }) => {
-  const colors = useThemeColors();
+  const colors = useLogoColors();
   const inset = tile ? 'translate(11 11) scale(0.78)' : undefined;
   const keyColor = tile ? colors.highlight : colors.primaryText;
   return (
@@ -70,7 +76,7 @@ export const KeyGoLogo: React.FC<KeyGoLogoProps> = ({
   textColor,
   accentColor,
 }) => {
-  const colors = useThemeColors();
+  const colors = useLogoColors();
   return (
     <View style={styles.container}>
       <KeyGoMark size={size} />

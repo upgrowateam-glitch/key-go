@@ -25,8 +25,6 @@ import {
   RotateCcw,
   Route,
   Settings,
-  Shapes,
-  ShieldCheck,
   Ticket,
   Timer,
   TrendingUp,
@@ -72,7 +70,7 @@ export const SIDEBAR: SidebarGroup[] = [
     ],
   },
   {
-    title: 'Rental Operations',
+    title: 'Rental Management',
     icon: CalendarCheck,
     items: [
       item('Bookings & Reservations', CalendarCheck, '/bookings'),
@@ -140,10 +138,8 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: Settings,
     items: [
       item('WhatsApp & SMS', MessageCircle, '/notifications', { tab: 'whatsapp-and-sms-settings' }),
-      item('Integrations', Workflow, '/settings', { tab: 'integrations' }),
+      // Integrations, Master Data and Roles & Permissions are tabs inside Settings
       item('Settings', Settings, '/settings'),
-      item('Master Data', Shapes, '/settings', { tab: 'master-data' }),
-      item('Roles & Permissions', ShieldCheck, '/settings', { tab: 'users-and-roles' }),
     ],
   },
 ];

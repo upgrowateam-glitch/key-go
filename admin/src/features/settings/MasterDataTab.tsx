@@ -14,7 +14,7 @@ const listsStore = createStore<MasterLists>(MASTER_KEY, DEFAULT_LISTS);
 
 type ListKey = keyof MasterLists;
 const LISTS: { key: ListKey; title: string; hint: string; icon: (c: string) => React.ReactNode; example: string }[] = [
-  { key: 'vehicleTypes', title: 'Car types', hint: 'Body type shown to customers, e.g. SUV. Each type has its own deposit in Rental pricing.', icon: (c) => <Car size={18} color={c} />, example: 'e.g. Pickup' },
+  { key: 'vehicleTypes', title: 'Car types', hint: 'Body type, e.g. SUV. Deposit per type is in Rental pricing.', icon: (c) => <Car size={18} color={c} />, example: 'e.g. Pickup' },
   { key: 'categories', title: 'Car categories', hint: 'Your price class, e.g. Economy or Premium.', icon: (c) => <Shapes size={18} color={c} />, example: 'e.g. Self-drive Premium' },
   { key: 'fuelTypes', title: 'Fuel types', hint: 'Fuel options when adding a car.', icon: (c) => <Fuel size={18} color={c} />, example: 'e.g. LPG' },
 ];
@@ -159,16 +159,19 @@ function ListCard({
                 accessibilityState={{ checked: i.active }}
                 accessibilityLabel={`${i.name} ${i.active ? 'on' : 'off'}`}
                 onPress={() => onToggle(i.name)}
-                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: i.active ? withAlpha(colors.success, 0.14) : withAlpha(colors.muted, 0.12) }}>
+                style={{ width: 52, alignItems: 'center', paddingVertical: 5, borderRadius: 14, backgroundColor: i.active ? withAlpha(colors.success, 0.14) : withAlpha(colors.muted, 0.12) }}>
                 <Text style={{ fontSize: 12, fontWeight: '800', color: i.active ? colors.success : colors.muted }}>{i.active ? 'On' : 'Off'}</Text>
               </Pressable>
-              {used ? (
-                <Badge label="In use" tone="neutral" />
-              ) : (
-                <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${i.name}`} onPress={() => onRemove(i.name)} hitSlop={8} style={{ padding: 4 }}>
-                  <Trash2 size={16} color={colors.danger} />
-                </Pressable>
-              )}
+              {/* Same width for "In use" and the delete button, so the On/Off buttons line up in one column */}
+              <View style={{ width: 64, alignItems: 'center', justifyContent: 'center' }}>
+                {used ? (
+                  <Badge label="In use" tone="neutral" />
+                ) : (
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${i.name}`} onPress={() => onRemove(i.name)} hitSlop={8} style={{ padding: 4 }}>
+                    <Trash2 size={16} color={colors.danger} />
+                  </Pressable>
+                )}
+              </View>
             </View>
           );
         })}
