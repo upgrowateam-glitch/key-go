@@ -21,3 +21,6 @@ Thumbs.db
 # Local tooling state and ad-hoc backups
 .claude/settings.local.json
 *.zip
+
+# Route history road and map files (made on the VPS by deploy/gps-roads/prepare.sh)
+deploy/gps-roads/data/

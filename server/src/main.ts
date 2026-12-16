@@ -28,7 +28,7 @@ async function bootstrap() {
     .map((o) => o.trim())
     .filter(Boolean);
   // The renewed sign-in token travels in a response header the browser apps must be allowed to read
-  app.enableCors({ origin: origins.length ? origins : true, credentials: true, exposedHeaders: [RENEWED_TOKEN_HEADER] });
+  app.enableCors({ origin: origins.length ? origins : true, credentials: true, exposedHeaders: [RENEWED_TOKEN_HEADER, 'Content-Range', 'Content-Length', 'ETag'] });
 
   // Request bodies are validated against the DTO classes; unknown fields are dropped.
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, transformOptions: { enableImplicitConversion: true } }));

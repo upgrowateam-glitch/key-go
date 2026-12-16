@@ -28,6 +28,8 @@ interface IntegrationHealth {
     message: string;
     urls: { web: string | null; ingest: string | null };
   };
+  /** Route history: KeyGo's own road snapping (OSRM) and map file (older servers do not send it) */
+  routeHistory?: { roadSnapping: 'running' | 'not set up' | 'not answering'; ownMap: 'on server' | 'file missing' | 'not set up' };
   fastagProvider: { status: 'manual_ready'; taggedVehicles: number; manualEntries: number; tollsThisMonth: number; lastStatementImport: string | null; lowBalance: number; message: string };
   messaging: {
     whatsappStatus: string;
@@ -139,7 +141,7 @@ export default function IntegrationsTab() {
       key: 'gps',
       title: 'GPS tracking',
       subtitle: 'Traccar GPS server (on the KeyGo VPS)',
-      detail: gps.message,
+      detail: `${gps.message}${data.routeHistory ? ` Route history: road snapping ${data.routeHistory.roadSnapping} · own map ${data.routeHistory.ownMap}.` : ''}`,
       badge:
         gps.status === 'unconfigured'
           ? 'Not set up'

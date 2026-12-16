@@ -8,6 +8,9 @@
   - Real GPS devices that use their own protocol (e.g. Teltonika on 5027) are added here later, together
     with opening that port on the VPS firewall.
   - Data is kept in the keygo-traccar-data volume.
+  - Route history: points are kept for 6 months (183 days), then Traccar deletes them itself. The filters drop
+    broken fixes, 0,0 points and repeats, and points under 10 m from the last one (a parked car), but always keep
+    one point every 5 minutes so the car still shows as reporting. About 15-40 MB per car per month.
 -->
 <properties>
     <entry key='config.default'>./conf/default.xml</entry>
@@ -23,4 +26,13 @@
     <entry key='protocols.enable'>osmand</entry>
     <entry key='osmand.address'>127.0.0.1</entry>
     <entry key='osmand.port'>4181</entry>
+
+    <entry key='database.historyDays'>183</entry>
+
+    <entry key='filter.enable'>true</entry>
+    <entry key='filter.invalid'>true</entry>
+    <entry key='filter.zero'>true</entry>
+    <entry key='filter.duplicate'>true</entry>
+    <entry key='filter.distance'>10</entry>
+    <entry key='filter.skipLimit'>300</entry>
 </properties>

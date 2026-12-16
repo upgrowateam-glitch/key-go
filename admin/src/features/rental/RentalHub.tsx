@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from '@/shims/expo-router';
-import { Bell, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, Send, XCircle } from 'lucide-react-native';
+import { Route as RouteIcon, Bell, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileSignature, KeyRound, Printer, Receipt, RefreshCw, Send, XCircle } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import {
@@ -60,6 +60,7 @@ export default function RentalHubScreen() {
   const { session } = useStaffSession();
   const canEditBookings = canAccess(session, 'bookings', 'edit');
   const canApproveFuel = canAccess(session, 'fuelApproval', 'edit');
+  const canSeeRoutes = canAccess(session, 'routeHistory');
   const [fuelAmount, setFuelAmount] = useState('');
   const [fuelReason, setFuelReason] = useState('');
   const [deciding, setDeciding] = useState(false);
@@ -609,8 +610,17 @@ export default function RentalHubScreen() {
                   title="FASTag tolls"
                   detail={`${tolls.length} entries · ${formatINR(tolls.reduce((s, l) => s + l.amount, 0))}${unbilledTolls ? ` · ${formatINR(unbilledTolls)} unbilled` : ''}`}
                   action={isOps ? <Button label="FASTag" size="sm" variant="ghost" onPress={() => router.push('/fastag' as any)} /> : null}
-                  last
+                  last={!(canSeeRoutes && (booking.status === 'Active' || booking.status === 'Completed'))}
                 />
+                {canSeeRoutes && (booking.status === 'Active' || booking.status === 'Completed') ? (
+                  <RecordRow
+                    icon={<RouteIcon size={16} color={colors.primaryText} />}
+                    title="Trip route"
+                    detail={booking.status === 'Active' ? 'Where the car has gone since handover (GPS)' : 'Where the car went during this rental (GPS)'}
+                    action={<Button label="View route" size="sm" variant="outline" onPress={() => router.push(`/tracking?tab=route-history&booking=${enc}` as any)} />}
+                    last
+                  />
+                ) : null}
               </Card>
             </Section>
           </View>

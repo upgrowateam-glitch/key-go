@@ -49,6 +49,7 @@ After changing `.env`: `cd /opt/keygo/deploy && docker compose up -d api`.
 - [ ] Open `https://<GPS_DOMAIN>` and sign in with the Traccar account in `.env`.
 - [ ] For each car, follow **Settings → Integrations → How to add a GPS device** (phone app or tracker → device in the GPS server → **GPS device ID** on the car).
 - [ ] Integrations shows **Live (n)** with every linked car reporting.
+- [ ] Route history (optional, free): follow `deploy/gps-roads/README.md`. Integrations then shows **road snapping running · own map on server**. GPS points are kept 6 months.
 - [ ] Hardware trackers that use their own protocol (GT06, Teltonika, H02…): send the model to your developer first. Its port has to be switched on and opened on the VPS.
 
 ## 6. FASTag

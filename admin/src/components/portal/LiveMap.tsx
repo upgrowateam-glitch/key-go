@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import React, { useEffect, useRef } from 'react';
 import type { Map as LeafletMap, LayerGroup } from 'leaflet';
 import { useThemeColors } from '../../theme';
+import { addBaseMap } from '../../lib/mapTiles';
 
 export interface LiveMarker {
   id: string;
@@ -21,7 +22,7 @@ export interface LiveMarker {
 const DEFAULT_CENTER: [number, number] = [11.87, 75.37];
 
 /**
- * A real street map (OpenStreetMap) with one dot per car. Leaflet needs the browser, so it is loaded only after
+ * A real street map (OpenStreetMap: KeyGo's own copy when set up, see lib/mapTiles) with one dot per car. Leaflet needs the browser, so it is loaded only after
  * the page is on screen. The map fits all cars, and keeps the user's zoom while positions refresh.
  */
 export function LiveMap({ markers, height = 360 }: { markers: LiveMarker[]; height?: number }) {
@@ -38,10 +39,7 @@ export function LiveMap({ markers, height = 360 }: { markers: LiveMarker[]; heig
       if (cancelled || !box.current) return;
       if (!map.current) {
         map.current = L.map(box.current, { zoomControl: true, attributionControl: true }).setView(DEFAULT_CENTER, 9);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19,
-          attribution: '&copy; OpenStreetMap contributors',
-        }).addTo(map.current);
+        void addBaseMap(L, map.current);
         layer.current = L.layerGroup().addTo(map.current);
       }
       layer.current!.clearLayers();

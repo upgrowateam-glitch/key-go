@@ -411,3 +411,14 @@ model AuditLog {
   @@index([at])
   @@map("audit_log")
 }
+
+/// Road-snapped GPS routes already worked out for a finished period, so road snapping runs once. Small: lines are
+/// simplified before saving, the table is capped and rows older than the GPS history (6 months) are removed.
+model GpsRouteCache {
+  key       String   @id
+  segments  Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("gps_route_cache")
+}

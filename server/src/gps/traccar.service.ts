@@ -48,8 +48,8 @@ export class TraccarService {
     return !!this.url && !!this.auth;
   }
 
-  private async get<T>(path: string): Promise<T> {
-    const res = await fetch(`${this.url}${path}`, { headers: { Authorization: this.auth, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+  private async get<T>(path: string, timeoutMs = 8000): Promise<T> {
+    const res = await fetch(`${this.url}${path}`, { headers: { Authorization: this.auth, Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
     if (res.status === 401) throw new Error('Traccar refused the sign-in. Check TRACCAR_EMAIL and TRACCAR_PASSWORD.');
     if (!res.ok) throw new Error(`Traccar answered ${res.status}.`);
     return (await res.json()) as T;
@@ -86,4 +86,80 @@ export class TraccarService {
       throw e;
     }
   }
+
+  /** Traccar's own number for a device, from the identifier staff type on the car (null when no such device). */
+  async deviceNumber(identifier: string): Promise<number | null> {
+    const key = identifier.trim().toLowerCase();
+    if (!key) return null;
+    const devices = await this.get<{ id: number; uniqueId: string }[]>('/api/devices');
+    return devices.find((d) => d.uniqueId.trim().toLowerCase() === key)?.id ?? null;
+  }
+
+  /**
+   * Stored history from Traccar's reports, exactly as recorded: every saved point (route), each drive (trips) and
+   * each time the car stood still (stops). Times are real instants.
+   */
+  async history(device: number, from: Date, to: Date) {
+    const q = `deviceId=${device}&from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`;
+    const [route, trips, stops] = await Promise.all([
+      this.get<TraccarPoint[]>(`/api/reports/route?${q}`, 30_000),
+      this.get<TraccarTrip[]>(`/api/reports/trips?${q}`, 30_000),
+      this.get<TraccarStop[]>(`/api/reports/stops?${q}`, 30_000),
+    ]);
+    const kmh = (knots: unknown) => Math.round((Number(knots) || 0) * KNOTS_TO_KMH);
+    return {
+      points: route
+        .filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && (p.valid ?? true))
+        .map((p) => ({ lat: p.latitude, lng: p.longitude, at: p.fixTime, speedKmh: kmh(p.speed) }))
+        .sort((a, b) => a.at.localeCompare(b.at)),
+      trips: trips.map((t) => ({
+        start: t.startTime,
+        end: t.endTime,
+        km: Math.round((Number(t.distance) || 0) / 100) / 10,
+        minutes: Math.round((Number(t.duration) || 0) / 60000),
+        maxSpeedKmh: kmh(t.maxSpeed),
+        avgSpeedKmh: kmh(t.averageSpeed),
+        from: { lat: t.startLat, lng: t.startLon, address: t.startAddress ?? null },
+        to: { lat: t.endLat, lng: t.endLon, address: t.endAddress ?? null },
+      })),
+      stops: stops.map((s) => ({
+        start: s.startTime,
+        end: s.endTime,
+        minutes: Math.round((Number(s.duration) || 0) / 60000),
+        lat: s.latitude,
+        lng: s.longitude,
+        address: s.address ?? null,
+      })),
+    };
+  }
+}
+
+interface TraccarPoint {
+  latitude: number;
+  longitude: number;
+  fixTime: string;
+  speed: number;
+  valid?: boolean;
+}
+interface TraccarTrip {
+  startTime: string;
+  endTime: string;
+  distance: number;
+  duration: number;
+  maxSpeed: number;
+  averageSpeed: number;
+  startLat: number;
+  startLon: number;
+  endLat: number;
+  endLon: number;
+  startAddress?: string | null;
+  endAddress?: string | null;
+}
+interface TraccarStop {
+  startTime: string;
+  endTime: string;
+  duration: number;
+  latitude: number;
+  longitude: number;
+  address?: string | null;
 }

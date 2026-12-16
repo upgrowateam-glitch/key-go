@@ -59,6 +59,10 @@ services:
       TRACCAR_PASSWORD: ${TRACCAR_PASSWORD:-}
       GPS_DOMAIN: ${GPS_DOMAIN:-}
       GPS_INGEST_DOMAIN: ${GPS_INGEST_DOMAIN:-}
+      # Route history: KeyGo's own road-snapping server (the osrm service below; empty = lines drawn as recorded)
+      # and KeyGo's own Kerala map file (missing file = the admin uses the public OpenStreetMap map, as before)
+      OSRM_URL: ${OSRM_URL:-}
+      MAP_TILES_FILE: /maps/kerala.pmtiles
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
@@ -66,6 +70,7 @@ services:
       MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
     volumes:
       - keygo-storage:/app/storage
+      - ./gps-roads/data/maps:/maps:ro
     labels:
       - traefik.enable=true
       - traefik.http.routers.keygo-api.rule=Host(`${API_DOMAIN}`)
@@ -127,6 +132,20 @@ services:
       - traefik.http.routers.keygo-gps-in.tls.certresolver=letsencrypt
       - traefik.http.routers.keygo-gps-in.service=keygo-gps-in
       - traefik.http.services.keygo-gps-in.loadbalancer.server.port=4181
+
+  # Road snapping for route history (OSRM, open source). Starts only when asked for: it needs the road files that
+  # gps-roads/prepare.sh makes first. Local only (127.0.0.1:4190), capped at 1 GB of memory. See gps-roads/README.md.
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:v6.0.0
+    container_name: keygo-osrm
+    profiles: ['roads']
+    network_mode: host
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    command: osrm-routed --algorithm mld --ip 127.0.0.1 --port 4190 --max-matching-size 100 /data/kerala.osrm
+    volumes:
+      - ./gps-roads/data/osrm:/data:ro
 
 volumes:
   # KeyGo database files; survives container restarts and rebuilds

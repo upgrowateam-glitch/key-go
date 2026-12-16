@@ -36,7 +36,7 @@ function Sidebar({ session, onNavigate }: { session: StaffSession; onNavigate?: 
   // Items whose page this role may open; groups left empty are hidden
   const groups = useMemo(
     () =>
-      SIDEBAR.map((g) => ({ ...g, items: g.items.filter((i) => { const sec = sectionForPath(i.path); return sec ? canOpen(session, sec) : true; }) })).filter((g) => g.items.length > 0),
+      SIDEBAR.map((g) => ({ ...g, items: g.items.filter((i) => { const sec = sectionForPath(i.path); if (!sec || !canOpen(session, sec)) return !sec; const tab = sec.tabs.find((t) => t.slug === i.params?.tab); return !tab?.area || canAccess(session, tab.area); }) })).filter((g) => g.items.length > 0),
     [session]
   );
   const active = activeSidebarItem(

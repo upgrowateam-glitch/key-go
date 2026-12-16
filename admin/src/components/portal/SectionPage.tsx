@@ -5,6 +5,8 @@ import { ScrollView, View } from 'react-native';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { PageHeader, PageTabs, SimulatedNote, MAX_CONTENT_WIDTH } from '../kit';
 import { findSection } from '../../config/navigation';
+import { canAccess } from '../../services/auth';
+import { useStaffSession } from './PortalShell';
 import { useResponsive } from '../../hooks/useResponsive';
 
 interface SectionPageProps {
@@ -22,14 +24,17 @@ function SectionTabs({ section: id, tabs, actions, pendingIntegration }: Section
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const { session } = useStaffSession();
   const section = findSection(id)!;
-  const labels = section.tabs.map((t) => t.label);
-  const activeSlug = section.tabs.find((t) => t.slug === params.get('tab'))?.slug ?? section.tabs[0].slug;
-  const active = section.tabs.find((t) => t.slug === activeSlug)!;
+  // Tabs tied to their own permission area show only to people who may view that area
+  const shown = section.tabs.filter((t) => !t.area || canAccess(session, t.area));
+  const labels = shown.map((t) => t.label);
+  const activeSlug = shown.find((t) => t.slug === params.get('tab'))?.slug ?? shown[0].slug;
+  const active = shown.find((t) => t.slug === activeSlug)!;
   const Tab = tabs[activeSlug];
 
   const change = (label: string) => {
-    const slug = section.tabs.find((t) => t.label === label)!.slug;
+    const slug = shown.find((t) => t.label === label)!.slug;
     router.replace(`${pathname}?tab=${slug}`);
   };
 

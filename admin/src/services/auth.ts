@@ -14,6 +14,7 @@ export type Area =
   | 'inspections'
   | 'maintenance'
   | 'tracking'
+  | 'routeHistory'
   | 'fastag'
   | 'people'
   | 'finance'

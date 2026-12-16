@@ -16,6 +16,7 @@ export const AREAS = [
   'inspections',
   'maintenance',
   'tracking',
+  'routeHistory',
   'fastag',
   'people',
   'finance',
@@ -40,6 +41,7 @@ export const AREA_LABELS: Record<Area, string> = {
   inspections: 'Vehicle inspections',
   maintenance: 'Maintenance',
   tracking: 'Rental tracking',
+  routeHistory: 'GPS route history (where cars went)',
   fastag: 'FASTag & tolls',
   people: 'Drivers & staff',
   finance: 'Finance',
@@ -65,6 +67,8 @@ export const DEFAULT_PERMISSIONS: Record<StaffRoleLabel, PermissionMap> = {
     settings: 'view',
     users: 'none',
     fuelApproval: 'none',
+    // Where cars (and so customers) went: looked at, never changed
+    routeHistory: 'view',
   },
   // Staff can upload a customer's documents and see their status, but not open them or decide on them
   Staff: {

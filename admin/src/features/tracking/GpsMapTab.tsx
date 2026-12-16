@@ -6,6 +6,8 @@ import { Badge, Button, Card, Column, DataTable, EmptyState, Section, SegmentedC
 import { LiveMap, type LiveMarker } from '../../components/portal/LiveMap';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
+import { useStaffSession } from '../../components/portal/PortalShell';
+import { canAccess } from '../../services/auth';
 import { isOverdue } from '../../lib/lifecycle';
 import { ago, useGpsFeed, type CarPosition } from '../../services/gps';
 import type { Vehicle } from '../../types';
@@ -23,6 +25,8 @@ export default function GpsMapTab() {
   const { feed, error, reload } = useGpsFeed();
   const [filter, setFilter] = useState<Filter>('All vehicles');
   const [query, setQuery] = useState('');
+  const { session } = useStaffSession();
+  const canSeeRoutes = canAccess(session, 'routeHistory');
 
   const tracked = useMemo(() => vehicles.filter((v) => v.status !== 'Sold'), [vehicles]);
   const rentalByVehicle = useMemo(() => new Map(bookings.filter((b) => b.status === 'Active').map((b) => [b.vehicleId, b])), [bookings]);
@@ -96,6 +100,17 @@ export default function GpsMapTab() {
     },
     { key: 'speed', label: 'Speed', flex: 0.7, minWidth: 90, align: 'right', value: (v) => (live(v)?.speedKmh === undefined || live(v)?.speedKmh === null ? '—' : `${live(v)!.speedKmh} km/h`) },
     { key: 'updated', label: 'Last report', flex: 0.9, minWidth: 110, value: (v) => (live(v) ? ago(live(v)!.at) : '—') },
+    ...(canSeeRoutes
+      ? [
+          {
+            key: 'route',
+            label: 'Route',
+            flex: 0.7,
+            minWidth: 100,
+            render: (v: Vehicle) => (v.gpsDeviceId ? <Button label="Route" size="sm" variant="ghost" onPress={() => router.push(`/tracking?tab=route-history&vehicle=${encodeURIComponent(v.id)}` as never)} /> : null),
+          } satisfies Column<Vehicle>,
+        ]
+      : []),
   ];
 
   if (error || (feed && !feed.connected)) {

@@ -1,10 +1,12 @@
 import { Controller, Get, Optional } from '@nestjs/common';
+import { existsSync } from 'fs';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Can } from '../auth/auth.decorators';
 import { PaymentsService } from '../domain/payments.service';
 import { StoreService } from '../domain/store.service';
 import { TraccarService } from '../gps/traccar.service';
+import { OsrmService } from '../gps/osrm.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { SmsService } from '../messaging/sms.service';
@@ -29,6 +31,7 @@ export class IntegrationsController {
     private readonly store: StoreService,
     private readonly sms: SmsService,
     private readonly messages: MessagesService,
+    private readonly osrm: OsrmService,
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
@@ -93,6 +96,11 @@ export class IntegrationsController {
       }
     }
 
+    // Route history: KeyGo's own road-snapping server (OSRM) and map file
+    const roads = !this.osrm.configured ? 'not set up' : (await this.osrm.healthy()) ? 'running' : 'not answering';
+    const mapFile = this.config.get<string>('MAP_TILES_FILE') ? (existsSync(this.config.get<string>('MAP_TILES_FILE')!) ? 'on server' : 'file missing') : 'not set up';
+    const routeHistory = { roadSnapping: roads, ownMap: mapFile };
+
     // FASTag: tolls come from the bank statement upload (and single entries); balances are kept by the server
     const tolls = await this.store.list('fastagLogs');
     const month = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 7);
@@ -115,6 +123,7 @@ export class IntegrationsController {
 
     return {
       checkedAt: new Date().toISOString(),
+      routeHistory,
       api: {
         status: 'connected' as const,
         uptimeSec: Math.round(process.uptime()),
