@@ -117,7 +117,7 @@ function Overview({ extras }: { extras: FleetExtras }) {
 
   return (
     <Screen>
-      <PageHeader title="Vehicle Documents" subtitle="Insurance, PUC, registration, fitness and tax papers for every vehicle" />
+      <PageHeader title="Vehicle Documents" subtitle="RC, insurance and PUC of every vehicle" />
       <View style={{ marginTop: 12, marginBottom: 12 }}>
         <ChipGroup options={FILTERS} value={filter} onChange={setFilter} scroll={isPhone} />
       </View>

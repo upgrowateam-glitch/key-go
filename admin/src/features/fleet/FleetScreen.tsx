@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { Bell, Car, CarFront, CircleCheck, KeyRound, Plus, Shapes, Tag, Wrench } from 'lucide-react-native';
+import { Car, CarFront, ChevronRight, CircleCheck, FileText, KeyRound, Plus, Printer, QrCode, Shapes, Tag, Wrench } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -25,7 +25,8 @@ import { findSection } from '../../config/navigation';
 import { useApp } from '../../context/AppContext';
 import { useResponsive } from '../../hooks/useResponsive';
 import { formatDate, formatINR, formatKm } from '../../lib/format';
-import { categoryOf, loadFleetExtras, readFleetExtras, vehicleCategories } from '../../services/fleet';
+import { categoryOf, DOC_SHORT, documentsOf, loadFleetExtras, readFleetExtras, vehicleCategories, type VehicleDocument } from '../../services/fleet';
+import { DocsQrSheet, printAllStickers } from './DocsQr';
 import { allNames, masterLists } from '../../lib/catalog';
 import { useResource } from '../../services/mockClient';
 import { useThemeColors, useThemedStyles, withAlpha, type ThemeColors } from '../../theme';
@@ -55,7 +56,7 @@ export default function FleetScreen() {
   const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { isPhone, cols } = useResponsive();
-  const { vehicles, today } = useApp();
+  const { vehicles, today, showToast } = useApp();
   const section = findSection('fleet')!;
   const extras = useResource(loadFleetExtras);
 
@@ -81,6 +82,19 @@ export default function FleetScreen() {
   const [sort, setSort] = useState<SortKey>('Name');
   const [view, setView] = useState<ViewMode>('Cards');
   const [formOpen, setFormOpen] = useState(false);
+  const [qrFor, setQrFor] = useState<Vehicle | null>(null);
+  const [printing, setPrinting] = useState(false);
+  const printAll = async () => {
+    setPrinting(true);
+    try {
+      const n = await printAllStickers(vehicles);
+      showToast(n ? `${n} QR stickers ready to print` : 'No cars to print');
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   const counts = useMemo(() => {
     const c: Record<VehicleStatus, number> = { Available: 0, Reserved: 0, 'On Rent': 0, Maintenance: 0, Sold: 0 };
@@ -124,7 +138,12 @@ export default function FleetScreen() {
     <PageHeader
       title={section.title}
       subtitle={section.description}
-      actions={<Button label="Add vehicle" icon={(c) => <Plus size={16} color={c} />} onPress={() => setFormOpen(true)} />}
+      actions={
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Button label={printing ? 'Preparing…' : 'Print QR stickers'} variant="outline" disabled={printing} icon={(c) => <Printer size={16} color={c} />} onPress={printAll} />
+          <Button label="Add vehicle" icon={(c) => <Plus size={16} color={c} />} onPress={() => setFormOpen(true)} />
+        </View>
+      }
     />
   );
 
@@ -307,14 +326,16 @@ export default function FleetScreen() {
           filtered.length === 0 ? (
             <Card>{emptyNode}</Card>
           ) : (
-            <Grid cols={cols(1, 2, 4)} gap={12}>
+            <Grid cols={cols(1, 2, 3)} gap={12}>
               {paged.rows.map((v) => (
                 <VehicleCard
                   key={v.id}
                   vehicle={v}
+                  docs={documentsOf(data, v.id)}
                   category={categoryOf(data, v.id)}
                   today={today}
                   onPress={() => openVehicle(v)}
+                  onQr={() => setQrFor(v)}
                 />
               ))}
             </Grid>
@@ -325,108 +346,116 @@ export default function FleetScreen() {
         <ListPager paged={paged} />
       </View>
 
+      {qrFor ? <DocsQrSheet vehicle={qrFor} onClose={() => setQrFor(null)} /> : null}
       {formOpen ? <VehicleForm onClose={() => setFormOpen(false)} onSaved={() => extras.setData(readFleetExtras())} /> : null}
     </Screen>
   );
 }
 
-function VehicleCard({ vehicle: v, category, today, onPress }: { vehicle: Vehicle; category: string; today: string; onPress: () => void }) {
+/** One car, like the old RentDocs list: photo, number plate, name, and its papers as four bars (RC, Insurance, PUC, Photo). */
+function VehicleCard({ vehicle: v, docs, category, today, onPress, onQr }: { vehicle: Vehicle; docs: VehicleDocument[]; category: string; today: string; onPress: () => void; onQr: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
-  const [alertsOpen, setAlertsOpen] = useState(false);
-  const ins = v.status === 'Sold' ? null : expiryFlag(v.insuranceExpiry, today);
-  const puc = v.status === 'Sold' ? null : expiryFlag(v.pucExpiry, today);
-  const alerts = [
-    ins ? { key: 'ins', text: `Insurance: ${ins.label}`, tone: ins.tone } : null,
-    puc ? { key: 'puc', text: `PUC: ${puc.label}`, tone: puc.tone } : null,
-  ].filter(Boolean) as { key: string; text: string; tone: Tone }[];
-  const hasDanger = alerts.some((a) => a.tone === 'danger');
+  const sold = v.status === 'Sold';
+  const expiryOf = (d: VehicleDocument) => (d.kind === 'insurance' ? v.insuranceExpiry : d.kind === 'puc' ? v.pucExpiry : d.expiry) ?? '';
+  const hasPhoto = !!v.photos && Object.keys(v.photos).length > 0;
+  const parts = [
+    ...docs.map((d) => {
+      const flag = sold ? null : expiryFlag(expiryOf(d), today);
+      const bad = d.status === 'Rejected' || flag?.tone === 'danger';
+      return { key: d.kind, label: DOC_SHORT[d.kind], done: d.files.length > 0, bad, flag };
+    }),
+    { key: 'photo', label: 'Photo', done: hasPhoto, bad: false, flag: null as ReturnType<typeof expiryFlag> },
+  ];
+  const done = parts.filter((p) => p.done).length;
+  const alerts = parts
+    .filter((p) => p.flag)
+    .map((p) => ({ key: p.key, text: `${p.label}: ${p.flag!.label.replace(/ in (\d+)d$/, ' in $1 days')}`, tone: p.flag!.tone }));
+  const rejected = parts.filter((p) => p.key !== 'photo' && docs.find((d) => d.kind === p.key)?.status === 'Rejected');
+  const all = done === parts.length;
 
   return (
-    <Card onPress={onPress} padded={false} style={styles.vehicleCard}>
-      <View style={[styles.photoStage, !v.imageAsset && { backgroundColor: colors.bg2 }]} accessibilityLabel={`${v.name}, ${v.vehicleNumber}, ${v.status}`}>
-        <View style={styles.photoBox}>
-          <VehiclePhoto source={v.imageAsset} style={{ width: '100%', height: '100%' }} radius={0} />
+    <Card onPress={onPress} style={styles.vehicleCard}>
+      <View style={styles.cardTop}>
+        <View style={[styles.thumb, { backgroundColor: colors.bg2 }]}>
+          {v.imageAsset ? (
+            <VehiclePhoto source={v.imageAsset} style={{ width: '100%', height: '100%' }} radius={12} accessibilityLabel={`Photo of ${v.vehicleNumber}`} />
+          ) : (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+              <CarFront size={26} color={colors.muted} />
+              <Text style={{ color: colors.muted, fontSize: 9.5, fontWeight: '700', letterSpacing: 0.4 }}>NO PHOTO</Text>
+            </View>
+          )}
         </View>
-        <View style={styles.photoBadges}>
-          <View style={styles.codePill}>
-            <Text style={styles.codeText}>{v.code ?? v.id}</Text>
-          </View>
-          <View style={styles.topRightBadges}>
-            {alerts.length ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={alerts.map((a) => a.text).join(', ')}
-                onHoverIn={() => setAlertsOpen(true)}
-                onHoverOut={() => setAlertsOpen(false)}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  setAlertsOpen((o) => !o);
-                }}
-                style={[
-                  styles.alertBellBtn,
-                  {
-                    backgroundColor: hasDanger ? withAlpha(colors.danger, 0.12) : withAlpha(colors.warning, 0.14),
-                    borderColor: hasDanger ? withAlpha(colors.danger, 0.35) : withAlpha(colors.warning, 0.4),
-                  },
-                ]}>
-                <Bell size={12.5} color={hasDanger ? colors.danger : colors.warning} strokeWidth={2.3} />
-                <View style={[styles.alertBellCount, { backgroundColor: hasDanger ? colors.danger : colors.warning }]}>
-                  <Text style={styles.alertBellCountText}>{alerts.length}</Text>
-                </View>
-              </Pressable>
-            ) : null}
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <View style={styles.plate}>
+              <Text style={styles.plateText} numberOfLines={1}>
+                {v.vehicleNumber}
+              </Text>
+            </View>
             <StatusBadge status={v.status} />
           </View>
+          <Text style={styles.cardTitle} numberOfLines={1}>
+            {[v.brand, v.name].filter(Boolean).join(' ')}
+          </Text>
+          <Text style={styles.cellSub} numberOfLines={1}>
+            {v.code ?? v.id} · {v.type} · {category}
+          </Text>
+          <Text style={[styles.rateLine, { color: v.pricePerDay > 0 ? colors.primaryText : colors.warning }]} numberOfLines={1}>
+            {v.pricePerDay > 0 ? `${formatINR(v.pricePerDay)} per day` : 'No price yet'}
+          </Text>
         </View>
-        {alertsOpen && alerts.length ? (
-          <View style={styles.alertPopover}>
-            {alerts.map((a) => (
-              <Badge key={a.key} label={a.text} tone={a.tone} />
-            ))}
-          </View>
-        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`QR document pass for ${v.vehicleNumber}`}
+          onPress={(e) => {
+            e.stopPropagation?.();
+            onQr();
+          }}
+          style={styles.qrBtn}>
+          <QrCode size={22} color={colors.primaryText} />
+          <Text style={[styles.qrText, { color: colors.primaryText }]}>QR</Text>
+        </Pressable>
       </View>
 
-      <View style={styles.cardBody}>
-        <View style={styles.titleRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.cardTitle} numberOfLines={1}>
-              {v.name}
-            </Text>
-            <Text style={styles.cellSub} numberOfLines={1}>
-              {v.vehicleNumber} · {v.type} · {category}
+      <View style={styles.docsBlock}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <FileText size={15} color={colors.muted} />
+          <Text style={[styles.cellTitle, { flex: 1 }]}>Documents</Text>
+          <View style={[styles.countPill, { backgroundColor: withAlpha(all ? colors.success : colors.warning, 0.14), borderColor: withAlpha(all ? colors.success : colors.warning, 0.4) }]}>
+            <View style={[styles.dot, { backgroundColor: all ? colors.success : colors.warning }]} />
+            <Text style={{ color: all ? colors.success : colors.warning, fontSize: 12, fontWeight: '800' }}>
+              {done}/{parts.length}
             </Text>
           </View>
-          <View style={{ alignItems: 'flex-end', flexShrink: 0 }}>
-            <Text style={[styles.rateValue, { color: colors.primaryText }]}>{formatINR(v.pricePerDay)}</Text>
-            <Text style={styles.rateUnit}>per day</Text>
-          </View>
+          <ChevronRight size={16} color={colors.muted} />
         </View>
-
-        <View style={styles.cardMetrics}>
-          <View style={styles.metricCol}>
-            <Text style={styles.metricLabel}>Odometer</Text>
-            <Text style={styles.metricVal} numberOfLines={1}>
-              {formatKm(v.odometerKm)}
-            </Text>
-          </View>
-          <View style={styles.metricCol}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={styles.metricLabel}>{v.fuel === 'Electric' ? 'Charge' : 'Fuel'}</Text>
-              <Text style={styles.metricVal}>{v.fuelLevelPercent}%</Text>
-            </View>
-            <View style={{ marginTop: 4 }}>
-              <ProgressBar value={v.fuelLevelPercent / 100} tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'} height={4} />
-            </View>
-          </View>
-          <View style={styles.metricCol}>
-            <Text style={styles.metricLabel}>Insurance</Text>
-            <Text style={styles.metricVal} numberOfLines={1}>
-              {formatDate(v.insuranceExpiry, false) || '—'}
-            </Text>
-          </View>
+        <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
+          {parts.map((p) => {
+            const tone = !p.done ? colors.line : p.bad ? colors.danger : colors.success;
+            return (
+              <View key={p.key} style={{ flex: 1, alignItems: 'center', gap: 5 }} accessibilityLabel={`${p.label}: ${p.done ? (p.bad ? 'needs attention' : 'uploaded') : 'missing'}`}>
+                <View style={[styles.bar, { backgroundColor: tone }]} />
+                <Text style={{ fontSize: 11, fontWeight: '700', color: p.done ? (p.bad ? colors.danger : colors.txt) : colors.muted }} numberOfLines={1}>
+                  {p.label}
+                </Text>
+              </View>
+            );
+          })}
         </View>
+        {alerts.map((a) => (
+          <View key={a.key} style={[styles.alertLine, { backgroundColor: withAlpha(a.tone === 'danger' ? colors.danger : colors.warning, 0.1), borderColor: withAlpha(a.tone === 'danger' ? colors.danger : colors.warning, 0.35) }]}>
+            <View style={[styles.dot, { backgroundColor: a.tone === 'danger' ? colors.danger : colors.warning }]} />
+            <Text style={{ color: a.tone === 'danger' ? colors.danger : colors.warning, fontSize: 12.5, fontWeight: '700' }}>{a.text}</Text>
+          </View>
+        ))}
+        {rejected.map((p) => (
+          <View key={`rej-${p.key}`} style={[styles.alertLine, { backgroundColor: withAlpha(colors.danger, 0.1), borderColor: withAlpha(colors.danger, 0.35) }]}>
+            <View style={[styles.dot, { backgroundColor: colors.danger }]} />
+            <Text style={{ color: colors.danger, fontSize: 12.5, fontWeight: '700' }}>{p.label}: rejected, upload a new file</Text>
+          </View>
+        ))}
       </View>
     </Card>
   );
@@ -440,87 +469,18 @@ const makeStyles = (colors: ThemeColors) =>
     filterLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 8 },
     resultsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, flexWrap: 'wrap' },
     resultText: { color: colors.muted, fontSize: 12.5, fontWeight: '500' },
-    vehicleCard: { overflow: 'hidden' },
-    photoStage: {
-      position: 'relative',
-      width: '100%',
-      height: 128,
-      backgroundColor: '#FFFFFF',
-      borderBottomWidth: 1,
-      borderBottomColor: colors.line,
-      paddingTop: 28,
-      paddingHorizontal: 10,
-      paddingBottom: 6,
-    },
-    photoBox: { width: '100%', height: '100%' },
-    photoBadges: {
-      position: 'absolute',
-      top: 8,
-      left: 8,
-      right: 8,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 6,
-      zIndex: 5,
-    },
-    topRightBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    alertBellBtn: {
-      height: 24,
-      minWidth: 26,
-      paddingHorizontal: 6,
-      borderRadius: 999,
-      borderWidth: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-    },
-    alertBellCount: {
-      minWidth: 14,
-      height: 14,
-      paddingHorizontal: 3.5,
-      borderRadius: 7,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    alertBellCountText: { color: '#FFFFFF', fontSize: 9.5, fontWeight: '800' },
-    alertPopover: {
-      position: 'absolute',
-      top: 36,
-      right: 8,
-      zIndex: 10,
-      padding: 8,
-      borderRadius: 10,
-      backgroundColor: withAlpha(colors.card, 0.97),
-      borderWidth: 1,
-      borderColor: colors.lineStrong,
-      gap: 5,
-      alignItems: 'flex-end',
-      boxShadow: `0px 8px 20px ${withAlpha(colors.shadow, 0.14)}`,
-    } as never,
-    codePill: {
-      paddingHorizontal: 7,
-      paddingVertical: 2.5,
-      borderRadius: 999,
-      backgroundColor: withAlpha(colors.card, 0.94),
-      borderWidth: 1,
-      borderColor: colors.line,
-    },
-    codeText: { color: colors.txt, fontSize: 10.5, fontWeight: '700', letterSpacing: 0.2 },
-    cardBody: { padding: 12, gap: 9 },
-    titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-    cardTitle: { color: colors.txt, fontSize: 14.5, fontWeight: '700', letterSpacing: -0.2 },
-    rateValue: { fontSize: 14, fontWeight: '800', letterSpacing: -0.2 },
-    rateUnit: { color: colors.muted, fontSize: 10.5, marginTop: 1 },
-    cardMetrics: {
-      flexDirection: 'row',
-      gap: 8,
-      paddingTop: 9,
-      borderTopWidth: 1,
-      borderTopColor: colors.line,
-    },
-    metricCol: { flex: 1, minWidth: 0 },
-    metricLabel: { color: colors.muted, fontSize: 10.5, fontWeight: '600', marginBottom: 2 },
-    metricVal: { color: colors.txt, fontSize: 11.5, fontWeight: '700' },
+    vehicleCard: { overflow: 'hidden', gap: 0 },
+    cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+    thumb: { width: 84, height: 84, borderRadius: 12, overflow: 'hidden' },
+    plate: { borderWidth: 1.5, borderColor: colors.txt, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2, backgroundColor: colors.card },
+    plateText: { color: colors.txt, fontSize: 13, fontWeight: '800', letterSpacing: 0.8 },
+    cardTitle: { color: colors.txt, fontSize: 15, fontWeight: '700', letterSpacing: -0.2 },
+    rateLine: { fontSize: 12.5, fontWeight: '700' },
+    qrBtn: { width: 56, height: 60, borderRadius: 14, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: withAlpha(colors.primary, 0.06) },
+    qrText: { fontSize: 11, fontWeight: '800' },
+    docsBlock: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.line, gap: 0 },
+    countPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, borderWidth: 1 },
+    dot: { width: 7, height: 7, borderRadius: 4 },
+    bar: { width: '100%', height: 6, borderRadius: 3 },
+    alertLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
   });

@@ -1,5 +1,5 @@
 import { useRouter } from '@/shims/expo-router';
-import { CalendarCheck, CalendarClock, Car, FileText, Fuel, Gauge, IndianRupee, LayoutGrid, MapPin, Pencil, Tag, Wrench, Zap } from 'lucide-react-native';
+import { CalendarCheck, CalendarClock, Car, FileText, Fuel, Gauge, IndianRupee, LayoutGrid, MapPin, Pencil, QrCode, Tag, Wrench, Zap } from 'lucide-react-native';
 import { useRouter as useNextRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -34,6 +34,7 @@ import { MaintenanceTab } from './tabs/MaintenanceTab';
 import { OverviewTab } from './tabs/OverviewTab';
 import { RentalHistoryTab } from './tabs/RentalHistoryTab';
 import { VehicleForm } from './VehicleForm';
+import { DocsQrSheet } from './DocsQr';
 import { HeroStat, VehicleTabs } from './ui';
 
 const TABS = [
@@ -69,6 +70,7 @@ function VehicleDetail() {
   const { vehicles, bookings, updateVehicleStatus } = useApp();
   const extras = useResource(loadFleetExtras);
   const [editing, setEditing] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<VehicleStatus | null>(null);
 
   const active = TABS.find((t) => t.slug === search.get('tab')) ?? TABS[0];
@@ -107,10 +109,14 @@ function VehicleDetail() {
         back
         actions={
           isSold || !extras.data ? undefined : (
-            <Button label="Edit vehicle" variant="outline" icon={(c) => <Pencil size={14} color={c} />} onPress={() => setEditing(true)} />
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              <Button label="QR pass" variant="outline" icon={(c) => <QrCode size={14} color={c} />} onPress={() => setQrOpen(true)} />
+              <Button label="Edit vehicle" variant="outline" icon={(c) => <Pencil size={14} color={c} />} onPress={() => setEditing(true)} />
+            </View>
           )
         }
       />
+      {qrOpen ? <DocsQrSheet vehicle={v} onClose={() => setQrOpen(false)} /> : null}
 
       <Card padded={false} style={{ overflow: 'hidden', marginTop: 16 }}>
         <View style={[styles.heroRow, isPhone && { flexDirection: 'column' }]}>

@@ -594,6 +594,12 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (before) {
       body = { ...body, fastagBalance: before.fastagBalance ?? 0, fastagLowAlerted: before.fastagLowAlerted, fastagBalanceLog: before.fastagBalanceLog };
     }
+    // The QR document pass code belongs to the server (made and replaced only by its own route)
+    {
+      const { docsToken: _sent, ...rest } = body;
+      const kept = (existing?.details as Json | null)?.docsToken;
+      body = typeof kept === 'string' ? { ...rest, docsToken: kept } : rest;
+    }
     // The fleet code is given by the server and never changes
     body = { ...body, code: before?.code ?? vehicleCode(await this.nextCodeNumber()) };
 

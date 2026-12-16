@@ -103,7 +103,8 @@ function photoGallery(id: string, details: Json) {
 
 export function vehicleToApi(v: VehicleWithRates, rules: PricingRules = DEFAULT_PRICING): Json {
   const type = v.type;
-  const details = asObject(v.details);
+  // The QR document pass code is only given out by its own staff route, never with the car (the car list is public)
+  const { docsToken: _pass, ...details } = asObject(v.details);
   const stored = ratesToApi(currentRate(v.rates));
   const rates = stored && effectiveRates(stored.daily, stored.driverPerDay, type, customRatesOf(details), rules);
   return {
