@@ -12,7 +12,6 @@ import {
   CreditCard,
   FileCheck,
   Gift,
-  IdCard,
   IndianRupee,
   Landmark,
   LayoutDashboard,
@@ -74,8 +73,8 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: Users,
     items: [
       item('Customers', Users, '/customers'),
-      item('Drivers', IdCard, '/people', { tab: 'drivers' }),
-      item('Staff Management', UserCog, '/people', { tab: 'staff-directory' }),
+      // Opens Staff Directory (the first tab); Drivers, assignments and pay are tabs on the same page
+      item('Staff Management', UserCog, '/people'),
       item('Attendance & Duty Punch', ClockCheck, '/people', { tab: 'attendance' }),
     ],
   },
