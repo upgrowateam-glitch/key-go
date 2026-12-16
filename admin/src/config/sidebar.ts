@@ -11,16 +11,12 @@ import {
   ClockCheck,
   CreditCard,
   FileCheck,
-  FileText,
   Gift,
   IdCard,
   IndianRupee,
   Landmark,
   LayoutDashboard,
-  MapPinned,
   Megaphone,
-  RotateCcw,
-  Route,
   Settings,
   ShieldCheck,
   Ticket,
@@ -61,9 +57,6 @@ export const SIDEBAR: SidebarGroup[] = [
     items: [
       item('Vehicles', Car, '/fleet'),
       item('Vehicle Sales', BadgeIndianRupee, '/fleet', { status: 'Sold' }),
-      item('GPS Tracking', MapPinned, '/tracking', { tab: 'gps-map' }),
-      item('Route History', Route, '/tracking', { tab: 'route-history' }),
-      item('FASTag Management', CreditCard, '/fastag'),
     ],
   },
   {
@@ -71,11 +64,9 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: CalendarCheck,
     items: [
       item('Bookings & Reservations', CalendarCheck, '/bookings'),
-      item('Booking Requests', FileText, '/bookings', { tab: 'quotes' }),
       item('Rental Agreements', FileCheck, '/agreements'),
       item('Vehicle Inspections', ClipboardList, '/inspections'),
-      item('Active Rentals', Timer, '/tracking', { tab: 'active-rentals' }),
-      item('Returns & Overdue', RotateCcw, '/tracking', { tab: 'overdue-rentals' }),
+      item('Rentals', Timer, '/tracking'),
     ],
   },
   {
@@ -104,6 +95,7 @@ export const SIDEBAR: SidebarGroup[] = [
       item('Loan & EMI', Landmark, '/finance', { tab: 'loan-emi' }),
       item('Salary & Commission', Wallet, '/people', { tab: 'payroll' }),
       item('Profit & Loss', ChartPie, '/finance', { tab: 'profit-and-loss' }),
+      item('FASTag Management', CreditCard, '/fastag'),
     ],
   },
   {
