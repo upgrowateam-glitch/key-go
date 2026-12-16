@@ -82,6 +82,8 @@ export interface Vehicle {
   pucExpiry: string;
   odometerKm: number;
   fuelLevelPercent: number;
+  /** When the fuel gauge was really read (pickup/return inspection); before that the level is only the 100% starting value. */
+  fuelCheckedAt?: string;
   fuelHistory: FuelEntry[];
   /** Labels of photos on file (e.g. "Front", "Interior"); images are placeholders in the UI phase. */
   photoLabels: string[];

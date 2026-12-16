@@ -25,6 +25,7 @@ import type { VehicleCategory } from '../../../services/fleet';
 import { useThemeColors, useThemedStyles } from '../../../theme';
 import { Vehicle } from '../../../types';
 import { makeStyles } from '../detailStyles';
+import { fuelKnown, odometerText } from '../shared';
 import { InfoTile, SectionHeader } from '../ui';
 import { VehiclePhotos } from './VehiclePhotos';
 
@@ -48,11 +49,9 @@ export function OverviewTab({ v, category }: { v: Vehicle; category: VehicleCate
         </View>
       </Card>
       <Card>
-        <SectionHeader icon={Wallet} title="Purchase & usage" subtitle="Ownership, devices and papers" tone="success" />
+        <SectionHeader icon={Wallet} title="Usage" subtitle="Odometer, loan, devices and papers" tone="success" />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          <InfoTile icon={CalendarDays} label="Purchase date" value={formatDate(v.purchaseDate)} />
-          <InfoTile icon={IndianRupee} label="Purchase cost" value={formatINR(v.purchaseCost)} tone="success" />
-          <InfoTile icon={Gauge} label="Odometer" value={formatKm(v.odometerKm)} tone="info" />
+          <InfoTile icon={Gauge} label="Odometer" value={odometerText(v)} tone="info" />
           <InfoTile
             icon={Landmark}
             label="Financing"
@@ -75,9 +74,9 @@ export function OverviewTab({ v, category }: { v: Vehicle; category: VehicleCate
               <Fuel size={13} color={v.fuelLevelPercent < 25 ? colors.warning : colors.muted} />
               <Text style={styles.kLabel}>{v.fuel === 'Electric' ? 'Battery charge' : 'Fuel level'}</Text>
             </View>
-            <Text style={styles.kValueSm}>{v.fuelLevelPercent}%</Text>
+            <Text style={styles.kValueSm}>{fuelKnown(v) ? `${v.fuelLevelPercent}%` : 'Not checked yet'}</Text>
           </View>
-          <ProgressBar value={v.fuelLevelPercent / 100} tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'} />
+          {fuelKnown(v) ? <ProgressBar value={v.fuelLevelPercent / 100} tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'} /> : null}
         </View>
       </Card>
       <VehiclePhotos v={v} />

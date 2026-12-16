@@ -32,8 +32,7 @@ import { useResource } from '../../services/mockClient';
 import { useThemeColors, useThemedStyles, withAlpha, type ThemeColors } from '../../theme';
 import { Vehicle, VehicleStatus } from '../../types';
 import { ListPager, usePaged } from './ListPager';
-import { expiryFlag, VehicleThumb } from './shared';
-import { VehicleForm } from './VehicleForm';
+import { expiryFlag, fuelKnown, odometerText, VehicleThumb } from './shared';
 import { FilterBar, FilterOptions, type ActiveFilter } from './FilterBar';
 
 const VIEW_MODES = ['Cards', 'Table'] as const;
@@ -81,7 +80,6 @@ export default function FleetScreen() {
   const BRANCH_FILTERS = useMemo(() => ['All branches', ...Array.from(new Set(vehicles.map((v) => v.branch ?? 'No branch')))], [vehicles]);
   const [sort, setSort] = useState<SortKey>('Name');
   const [view, setView] = useState<ViewMode>('Cards');
-  const [formOpen, setFormOpen] = useState(false);
   const [qrFor, setQrFor] = useState<Vehicle | null>(null);
   const [printing, setPrinting] = useState(false);
   const printAll = async () => {
@@ -141,7 +139,7 @@ export default function FleetScreen() {
       actions={
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           <Button label={printing ? 'Preparing…' : 'Print QR stickers'} variant="outline" disabled={printing} icon={(c) => <Printer size={16} color={c} />} onPress={printAll} />
-          <Button label="Add vehicle" icon={(c) => <Plus size={16} color={c} />} onPress={() => setFormOpen(true)} />
+          <Button label="Add vehicle" icon={(c) => <Plus size={16} color={c} />} onPress={() => router.push('/fleet/new' as any)} />
         </View>
       }
     />
@@ -191,18 +189,21 @@ export default function FleetScreen() {
       ),
     },
     { key: 'status', label: 'Status', flex: 1, minWidth: 120, render: (v) => <StatusBadge status={v.status} /> },
-    { key: 'odo', label: 'Odometer', flex: 1, minWidth: 110, align: 'right', value: (v) => formatKm(v.odometerKm) },
+    { key: 'odo', label: 'Odometer', flex: 1, minWidth: 110, align: 'right', render: (v) => <Text style={v.odometerKm > 0 ? styles.cellText : styles.cellSub}>{odometerText(v)}</Text> },
     {
       key: 'fuel',
       label: 'Fuel / charge',
       flex: 1,
       minWidth: 120,
-      render: (v) => (
-        <View style={{ width: '100%', gap: 4 }}>
-          <Text style={styles.cellText}>{v.fuelLevelPercent}%</Text>
-          <ProgressBar value={v.fuelLevelPercent / 100} tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'} height={5} />
-        </View>
-      ),
+      render: (v) =>
+        fuelKnown(v) ? (
+          <View style={{ width: '100%', gap: 4 }}>
+            <Text style={styles.cellText}>{v.fuelLevelPercent}%</Text>
+            <ProgressBar value={v.fuelLevelPercent / 100} tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'} height={5} />
+          </View>
+        ) : (
+          <Text style={styles.cellSub}>Not checked</Text>
+        ),
     },
     {
       key: 'insurance',
@@ -237,7 +238,7 @@ export default function FleetScreen() {
         vehicles.length ? (
           <Button label="Reset filters" variant="outline" size="sm" onPress={resetFilters} />
         ) : (
-          <Button label="Add vehicle" size="sm" onPress={() => setFormOpen(true)} />
+          <Button label="Add vehicle" size="sm" onPress={() => router.push('/fleet/new' as any)} />
         )
       }
     />
@@ -288,7 +289,7 @@ export default function FleetScreen() {
       <View style={{ marginTop: 4, zIndex: 20 }}>
         <FilterBar
           query={query}
-          onQuery={setQuery}
+          onQuery={(t) => setQuery(t.toUpperCase())}
           placeholder="Search vehicles..."
           active={activeFilters}
           onClearAll={resetFilters}
@@ -347,7 +348,6 @@ export default function FleetScreen() {
       </View>
 
       {qrFor ? <DocsQrSheet vehicle={qrFor} onClose={() => setQrFor(null)} /> : null}
-      {formOpen ? <VehicleForm onClose={() => setFormOpen(false)} onSaved={() => extras.setData(readFleetExtras())} /> : null}
     </Screen>
   );
 }

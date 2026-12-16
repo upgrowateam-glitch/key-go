@@ -25,6 +25,7 @@ import { useResource } from '../../services/mockClient';
 import { useThemeColors, useThemedStyles } from '../../theme';
 import { VehicleStatus } from '../../types';
 import { makeStyles } from './detailStyles';
+import { fuelKnown, odometerText } from './shared';
 import { DocumentsTab } from './tabs/DocumentsTab';
 import { FastagTab } from './tabs/FastagTab';
 import { FinancialsTab } from './tabs/FinancialsTab';
@@ -33,7 +34,6 @@ import { GpsTab } from './tabs/GpsTab';
 import { MaintenanceTab } from './tabs/MaintenanceTab';
 import { OverviewTab } from './tabs/OverviewTab';
 import { RentalHistoryTab } from './tabs/RentalHistoryTab';
-import { VehicleForm } from './VehicleForm';
 import { DocsQrSheet } from './DocsQr';
 import { HeroStat, VehicleTabs } from './ui';
 
@@ -69,7 +69,6 @@ function VehicleDetail() {
   const { isPhone, isDesktop } = useResponsive();
   const { vehicles, bookings, updateVehicleStatus } = useApp();
   const extras = useResource(loadFleetExtras);
-  const [editing, setEditing] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<VehicleStatus | null>(null);
 
@@ -111,7 +110,7 @@ function VehicleDetail() {
           isSold || !extras.data ? undefined : (
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
               <Button label="QR pass" variant="outline" icon={(c) => <QrCode size={14} color={c} />} onPress={() => setQrOpen(true)} />
-              <Button label="Edit vehicle" variant="outline" icon={(c) => <Pencil size={14} color={c} />} onPress={() => setEditing(true)} />
+              <Button label="Edit vehicle" variant="outline" icon={(c) => <Pencil size={14} color={c} />} onPress={() => router.push(`/fleet/${encodeURIComponent(v.id)}/edit` as any)} />
             </View>
           )
         }
@@ -154,12 +153,12 @@ function VehicleDetail() {
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               <HeroStat icon={IndianRupee} label="Daily rate" value={formatINR(v.pricePerDay)} tone="success" />
-              <HeroStat icon={Gauge} label="Odometer" value={formatKm(v.odometerKm)} tone="info" />
+              <HeroStat icon={Gauge} label="Odometer" value={odometerText(v)} tone="info" />
               <HeroStat
                 icon={v.fuel === 'Electric' ? Zap : Fuel}
                 label={v.fuel === 'Electric' ? 'Charge' : 'Fuel'}
-                value={`${v.fuelLevelPercent}%`}
-                tone={v.fuelLevelPercent < 25 ? 'warning' : 'primary'}
+                value={fuelKnown(v) ? `${v.fuelLevelPercent}%` : 'Not checked'}
+                tone={fuelKnown(v) && v.fuelLevelPercent < 25 ? 'warning' : 'primary'}
               />
               <HeroStat icon={CalendarCheck} label="Bookings" value={String(history.length)} tone="violet" />
             </View>
@@ -215,9 +214,6 @@ function VehicleDetail() {
         )}
       </View>
 
-      {editing && extras.data ? (
-        <VehicleForm vehicle={v} category={categoryOf(extras.data, v.id)} onClose={() => setEditing(false)} onSaved={refreshExtras} />
-      ) : null}
       <ConfirmDialog
         visible={pendingStatus !== null}
         title={pendingStatus === 'Maintenance' ? `Put ${v.name} in maintenance?` : `Put ${v.name} back in service?`}

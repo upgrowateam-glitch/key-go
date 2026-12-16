@@ -42,16 +42,20 @@ export function SalePanel({ v }: { v: Vehicle }) {
             { label: 'Sale price', value: formatINR(s.salePrice) },
             { label: 'Buyer', value: s.buyerName },
             { label: 'Buyer phone', value: s.buyerPhone || '—' },
-            { label: 'Purchase cost', value: formatINR(v.purchaseCost) },
-            {
-              label: 'Sale vs purchase',
-              value: (
-                <View style={{ gap: 4 }}>
-                  <Text style={styles.kValue}>{formatINR(diff, { sign: true })}</Text>
-                  <Badge label={diff >= 0 ? 'Above purchase cost' : 'Below purchase cost'} tone={diff >= 0 ? 'success' : 'warning'} />
-                </View>
-              ),
-            },
+            ...(v.purchaseCost > 0
+              ? [
+                  { label: 'Purchase cost', value: formatINR(v.purchaseCost) },
+                  {
+                    label: 'Sale vs purchase',
+                    value: (
+                      <View style={{ gap: 4 }}>
+                        <Text style={styles.kValue}>{formatINR(diff, { sign: true })}</Text>
+                        <Badge label={diff >= 0 ? 'Above purchase cost' : 'Below purchase cost'} tone={diff >= 0 ? 'success' : 'warning'} />
+                      </View>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
         {s.notes ? <Text style={styles.body}>Notes: {s.notes}</Text> : null}
@@ -61,7 +65,8 @@ export function SalePanel({ v }: { v: Vehicle }) {
   }
 
   const p = num(price);
-  const diff = p > 0 ? p - v.purchaseCost : null;
+  // Purchase cost is no longer asked for new cars: compare only when one is on record
+  const diff = p > 0 && v.purchaseCost > 0 ? p - v.purchaseCost : null;
   const busy = v.status === 'On Rent' || v.status === 'Reserved';
   const outstanding = v.loanDetails ? Math.max(0, v.loanDetails.tenureMonths - v.loanDetails.paidMonths) * v.loanDetails.emiAmount : 0;
 
@@ -105,8 +110,7 @@ export function SalePanel({ v }: { v: Vehicle }) {
         <KeyValueGrid
           cols={2}
           items={[
-            { label: 'Purchase cost', value: formatINR(v.purchaseCost) },
-            { label: 'Purchased on', value: formatDate(v.purchaseDate) },
+            ...(v.purchaseCost > 0 ? [{ label: 'Purchase cost', value: formatINR(v.purchaseCost) }, { label: 'Purchased on', value: formatDate(v.purchaseDate) }] : []),
             ...(v.loanDetails ? [{ label: 'Loan outstanding (estimate)', value: formatINR(outstanding) }] : []),
           ]}
         />
@@ -156,13 +160,13 @@ export function SalePanel({ v }: { v: Vehicle }) {
 
         <Text style={styles.formHeading}>Summary</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-          <HeroStat icon={Wallet} label="Purchase cost" value={formatINR(v.purchaseCost)} />
+          {v.purchaseCost > 0 ? <HeroStat icon={Wallet} label="Purchase cost" value={formatINR(v.purchaseCost)} /> : null}
           <HeroStat icon={ReceiptText} label="Sale price" value={p > 0 ? formatINR(p) : '—'} tone="info" />
           <HeroStat
             icon={diff !== null && diff < 0 ? TrendingDown : TrendingUp}
             label="Difference"
             value={diff === null ? '—' : formatINR(diff, { sign: true })}
-            hint={diff === null ? 'Enter the sale price' : diff >= 0 ? 'Above purchase cost' : 'Below purchase cost'}
+            hint={diff === null ? (v.purchaseCost > 0 ? 'Enter the sale price' : 'No purchase cost on record') : diff >= 0 ? 'Above purchase cost' : 'Below purchase cost'}
             tone={diff === null ? 'primary' : diff >= 0 ? 'success' : 'danger'}
           />
         </View>

@@ -311,7 +311,13 @@ export class InspectionsService {
         { endOdometerKm: odometerKm, damageChargesPaise: newCost * 100, fuelChargesPaise: 0 },
       );
     }
-    await this.prisma.vehicle.update({ where: { id: row.vehicleId }, data: { odometerKm, fuelLevelPercent: fuelPercent } });
+    // The fuel gauge was really read now (until then a car shows "Not checked" instead of the 100% starting value)
+    const car = await this.prisma.vehicle.findUnique({ where: { id: row.vehicleId }, select: { details: true } });
+    const carDetails = car?.details && typeof car.details === 'object' && !Array.isArray(car.details) ? (car.details as Json) : {};
+    await this.prisma.vehicle.update({
+      where: { id: row.vehicleId },
+      data: { odometerKm, fuelLevelPercent: fuelPercent, details: { ...carDetails, fuelCheckedAt: new Date().toISOString() } as Prisma.InputJsonValue },
+    });
     await this.bookings.refreshVehicleStatus(row.vehicleId);
 
     if (row.customerId) {

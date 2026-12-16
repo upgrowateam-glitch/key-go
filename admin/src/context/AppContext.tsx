@@ -643,7 +643,7 @@ export const AppProvider: React.FC<{ children: ReactNode; seed: Workspace }> = (
       setInspectionsLocal([res.inspection, ...inspectionsRef.current.filter((i) => i.id !== res.inspection.id)]);
       takeServerBooking(res.booking);
       const v = vehiclesRef.current.find((x) => x.id === res.booking.vehicleId);
-      if (v) setVehiclesLocal(vehiclesRef.current.map((x) => (x.id === v.id ? { ...x, odometerKm: input.odometerKm, fuelLevelPercent: input.fuelPercent, status: type === 'Pickup' ? 'On Rent' : x.status } : x)));
+      if (v) setVehiclesLocal(vehiclesRef.current.map((x) => (x.id === v.id ? { ...x, odometerKm: input.odometerKm, fuelLevelPercent: input.fuelPercent, fuelCheckedAt: new Date().toISOString(), status: type === 'Pickup' ? 'On Rent' : x.status } : x)));
       showToast(type === 'Pickup' ? 'Pickup inspection saved · car handed over' : 'Return inspection saved · ready to settle');
       return res.inspection;
     } catch (e) {

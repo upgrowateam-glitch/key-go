@@ -32,11 +32,10 @@ export function FinancialsTab({ v }: { v: Vehicle }) {
 
   return (
     <View>
-      <Grid cols={cols(2, 2, 4)}>
+      <Grid cols={cols(1, 3, 3)}>
         <StatTile label="Income recorded" value={formatINRCompact(income)} tone="success" icon={(c) => <TrendingUp size={16} color={c} />} />
         <StatTile label="Expenses recorded" value={formatINRCompact(expense)} tone="warning" icon={(c) => <TrendingDown size={16} color={c} />} />
-        <StatTile label="Net" value={formatINRCompact(income - expense)} tone={income >= expense ? 'primary' : 'danger'} hint="Income − expenses, excl. purchase" />
-        <StatTile label="Purchase cost" value={formatINRCompact(v.purchaseCost)} tone="neutral" icon={(c) => <IndianRupee size={16} color={c} />} hint={formatDate(v.purchaseDate)} />
+        <StatTile label="Net" value={formatINRCompact(income - expense)} tone={income >= expense ? 'primary' : 'danger'} hint="Income − expenses" />
       </Grid>
 
       <Section title="Income & expenses" subtitle={`${own.length} entries for this vehicle`} style={{ marginTop: 8 }}>

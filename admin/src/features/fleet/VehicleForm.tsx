@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Button, ChipGroup, Field, PhoneField, FormRow, FormSheet, SegmentedControl, SimulatedNote, ToggleRow } from '../../components/kit';
+import { Button, Card, ChipGroup, Field, PhoneField, FormRow, FormScope, FormSheet, PageHeader, Screen, SegmentedControl, SimulatedNote } from '../../components/kit';
 import { useApp } from '../../context/AppContext';
 import { saveVehicleCategory, VehicleCategory } from '../../services/fleet';
 import { activeNames, masterLists } from '../../lib/catalog';
@@ -35,15 +35,7 @@ interface FormState {
   branch: string;
   transmission: (typeof TRANSMISSIONS)[number];
   seats: string;
-  purchaseDate: string;
-  purchaseCost: string;
   pricePerDay: string;
-  hasLoan: boolean;
-  bankName: string;
-  accountNo: string;
-  emi: string;
-  tenure: string;
-  paidMonths: string;
   gpsDeviceId: string;
   gpsProvider: string;
   gpsSim: string;
@@ -70,15 +62,7 @@ const initialForm = (today: string, v?: Vehicle, category?: VehicleCategory): Fo
   branch: v?.branch ?? NO_BRANCH,
   transmission: v?.transmission ?? 'Auto',
   seats: String(v?.seats ?? 5),
-  purchaseDate: v?.purchaseDate ?? today,
-  purchaseCost: v ? String(v.purchaseCost) : '',
   pricePerDay: v ? String(v.pricePerDay) : '',
-  hasLoan: !!v?.loanDetails,
-  bankName: v?.loanDetails?.bankName ?? '',
-  accountNo: v?.loanDetails?.accountNo ?? '',
-  emi: v?.loanDetails ? String(v.loanDetails.emiAmount) : '',
-  tenure: v?.loanDetails ? String(v.loanDetails.tenureMonths) : '',
-  paidMonths: String(v?.loanDetails?.paidMonths ?? 0),
   gpsDeviceId: v?.gpsDeviceId ?? '',
   gpsProvider: v?.gpsProvider ?? '',
   gpsSim: v?.gpsSim ?? '',
@@ -99,11 +83,14 @@ export function VehicleForm({
   category,
   onClose,
   onSaved,
+  asPage,
 }: {
   vehicle?: Vehicle;
   category?: VehicleCategory;
   onClose: () => void;
   onSaved: () => void;
+  /** Show as a full page instead of a pop-up. */
+  asPage?: boolean;
 }) {
   const styles = useThemedStyles(makeStyles);
   const { vehicles, addVehicle, updateVehicle, today, showToast } = useApp();
@@ -125,18 +112,12 @@ export function VehicleForm({
     if (!form.number.trim()) e.number = 'Enter the registration number';
     else if (!normaliseRegistration(form.number) && plate(form.number) !== plate(vehicle?.vehicleNumber ?? '')) e.number = 'Use the format KL 13 AB 1234 (or 22 BH 1234 AB)';
     else if (vehicles.some((v) => v.id !== vehicle?.id && plate(v.vehicleNumber) === plate(form.number))) e.number = 'A vehicle with this number already exists';
-    if (!ISO_DATE.test(form.purchaseDate)) e.purchaseDate = 'Use YYYY-MM-DD';
-    if (!(num(form.purchaseCost) > 0)) e.purchaseCost = 'Enter the purchase cost';
     if (!(num(form.pricePerDay) > 0)) e.pricePerDay = 'Enter the daily rental price';
+    // A slip of the keyboard (extra digits) would otherwise reach the server and fail there
+    else if (num(form.pricePerDay) > 100000) e.pricePerDay = 'That looks too high. Enter the price for one day (up to ₹1,00,000)';
     if (!(num(form.seats) > 0)) e.seats = 'Enter seats';
     if (form.odometer && !(num(form.odometer) >= 0)) e.odometer = 'Enter a number';
-    if (form.hasLoan) {
-      if (!form.bankName.trim()) e.bankName = 'Enter the lender';
-      if (!(num(form.emi) > 0)) e.emi = 'Enter the EMI';
-      if (!(num(form.tenure) > 0)) e.tenure = 'Enter tenure in months';
-      const paid = num(form.paidMonths || '0');
-      if (!(paid >= 0) || paid > num(form.tenure)) e.paidMonths = 'Must be between 0 and tenure';
-    }
+    else if (num(form.odometer || '0') > 2000000) e.odometer = 'That looks too high. Enter the km shown on the dashboard';
     if (form.insuranceExpiry && !ISO_DATE.test(form.insuranceExpiry)) e.insuranceExpiry = 'Use YYYY-MM-DD';
     if (form.pucExpiry && !ISO_DATE.test(form.pucExpiry)) e.pucExpiry = 'Use YYYY-MM-DD';
     setErrors(e);
@@ -157,17 +138,11 @@ export function VehicleForm({
       transmission: form.transmission,
       fuel: form.fuel,
       vehicleNumber: normaliseRegistration(form.number) ?? form.number.trim().toUpperCase(),
-      purchaseCost: Math.round(num(form.purchaseCost)),
-      purchaseDate: form.purchaseDate,
-      loanDetails: form.hasLoan
-        ? {
-            bankName: form.bankName.trim(),
-            accountNo: form.accountNo.trim() || 'Pending',
-            emiAmount: Math.round(num(form.emi)),
-            tenureMonths: Math.round(num(form.tenure)),
-            paidMonths: Math.round(num(form.paidMonths || '0')),
-          }
-        : undefined,
+      // Purchase cost and date are no longer asked; a car that already has them keeps them
+      purchaseCost: vehicle?.purchaseCost ?? 0,
+      purchaseDate: vehicle?.purchaseDate ?? '',
+      // The loan is no longer asked here; a car that already has loan details keeps them
+      loanDetails: vehicle?.loanDetails,
       // Left empty until the real device / tag is known (a made-up id would never match the GPS server)
       gpsDeviceId: form.gpsDeviceId.trim(),
       gpsProvider: form.gpsProvider.trim() || undefined,
@@ -206,9 +181,10 @@ export function VehicleForm({
   };
 
   return (
-    <FormSheet
-      visible
+    <PageFrame
+      asPage={asPage}
       title={vehicle ? `Edit ${vehicle.name}` : 'Add vehicle'}
+      subtitle={vehicle ? vehicle.vehicleNumber : 'A new car for the fleet'}
       onClose={onClose}
       onSubmit={submit}
       footer={
@@ -249,34 +225,6 @@ export function VehicleForm({
         />
       </FormRow>
 
-      <Text style={styles.formSection}>Purchase</Text>
-      <FormRow>
-        <Field label="Purchase date" required value={form.purchaseDate} onChangeText={(t) => set('purchaseDate', t)} placeholder="YYYY-MM-DD" error={errors.purchaseDate} />
-        <Field
-          label="Purchase cost (₹)"
-          required
-          value={form.purchaseCost}
-          onChangeText={(t) => set('purchaseCost', t)}
-          keyboardType="number-pad"
-          placeholder="e.g. 1500000"
-          error={errors.purchaseCost}
-        />
-      </FormRow>
-      <ToggleRow label="Vehicle is on a loan" description="Record the lender and EMI to track repayments" value={form.hasLoan} onValueChange={(v) => set('hasLoan', v)} />
-      {form.hasLoan ? (
-        <View style={{ marginTop: 12 }}>
-          <FormRow>
-            <Field label="Bank / lender" required value={form.bankName} onChangeText={(t) => set('bankName', t)} error={errors.bankName} />
-            <Field label="Loan account no." value={form.accountNo} onChangeText={(t) => set('accountNo', t)} placeholder="Optional" />
-          </FormRow>
-          <FormRow cols={3}>
-            <Field label="EMI (₹/month)" required value={form.emi} onChangeText={(t) => set('emi', t)} keyboardType="number-pad" error={errors.emi} />
-            <Field label="Tenure (months)" required value={form.tenure} onChangeText={(t) => set('tenure', t)} keyboardType="number-pad" error={errors.tenure} />
-            <Field label="EMIs already paid" value={form.paidMonths} onChangeText={(t) => set('paidMonths', t)} keyboardType="number-pad" error={errors.paidMonths} />
-          </FormRow>
-        </View>
-      ) : null}
-
       <Text style={styles.formSection}>GPS & FASTag</Text>
       <FormRow>
         <Field label="GPS device ID" value={form.gpsDeviceId} onChangeText={(t) => set('gpsDeviceId', t)} placeholder="IMEI or Traccar Client ID" hint="Must match the device in the GPS server. Leave empty if not fitted yet." />
@@ -306,12 +254,50 @@ export function VehicleForm({
       {vehicle ? null : (
         <SimulatedNote>GPS and FASTag provider integrations are pending. A new vehicle starts at the Indiranagar hub with a ₹0 FASTag balance.</SimulatedNote>
       )}
-    </FormSheet>
+    </PageFrame>
+  );
+}
+
+/** The form as a full page (Fleet → Add vehicle, Edit vehicle) or, where still used, as a pop-up sheet. */
+function PageFrame({
+  asPage,
+  title,
+  subtitle,
+  onClose,
+  onSubmit,
+  footer,
+  children,
+}: {
+  asPage?: boolean;
+  title: string;
+  subtitle: string;
+  onClose: () => void;
+  onSubmit: () => void;
+  footer: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  if (!asPage) {
+    return (
+      <FormSheet visible title={title} onClose={onClose} onSubmit={onSubmit} footer={footer}>
+        {children}
+      </FormSheet>
+    );
+  }
+  return (
+    <Screen>
+      <PageHeader eyebrow="Fleet" title={title} subtitle={subtitle} back={onClose} />
+      <Card style={{ marginTop: 16, maxWidth: 980, width: '100%' }}>
+        <FormScope onSubmit={onSubmit}>{children}</FormScope>
+        <View style={styles.pageFooter}>{footer}</View>
+      </Card>
+    </Screen>
   );
 }
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
+    pageFooter: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: colors.line, flexWrap: 'wrap' },
     // Each group of fields starts with a clear heading on a divider line
     formSection: {
       color: colors.primaryText,

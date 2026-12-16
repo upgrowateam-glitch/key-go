@@ -594,6 +594,13 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (before) {
       body = { ...body, fastagBalance: before.fastagBalance ?? 0, fastagLowAlerted: before.fastagLowAlerted, fastagBalanceLog: before.fastagBalanceLog };
     }
+    // When the fuel level was really read belongs to the server: kept from the stored car, set now if staff change the level
+    {
+      const { fuelCheckedAt: _sentFuel, ...rest } = body;
+      const keptFuel = (existing?.details as Json | null)?.fuelCheckedAt;
+      const fuelChanged = !!before && body.fuelLevelPercent !== undefined && Number(body.fuelLevelPercent) !== Number(before.fuelLevelPercent);
+      body = fuelChanged ? { ...rest, fuelCheckedAt: new Date().toISOString() } : typeof keptFuel === 'string' ? { ...rest, fuelCheckedAt: keptFuel } : rest;
+    }
     // The QR document pass code belongs to the server (made and replaced only by its own route)
     {
       const { docsToken: _sent, ...rest } = body;

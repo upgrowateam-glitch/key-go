@@ -1,11 +1,16 @@
 import React from 'react';
 import { View } from 'react-native';
 import { Tone, VehiclePhoto } from '../../components/kit';
-import { daysBetween } from '../../lib/format';
+import { daysBetween, formatKm } from '../../lib/format';
 import { useThemeColors } from '../../theme';
 import { Vehicle } from '../../types';
 
 export const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** True once the fuel level was really read at an inspection (new and imported cars only carry a 100% starting value). */
+export const fuelKnown = (v: Pick<Vehicle, 'fuelCheckedAt'>) => !!v.fuelCheckedAt;
+/** The odometer reading, or "Not recorded" while it is still the 0 km starting value. */
+export const odometerText = (v: Pick<Vehicle, 'odometerKm'>) => (v.odometerKm > 0 ? formatKm(v.odometerKm) : 'Not recorded');
 
 export const num = (s: string) => {
   const n = parseFloat(s.replace(/[^\d.]/g, ''));
