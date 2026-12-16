@@ -205,7 +205,7 @@ function Navbar({ session, onMenu, unread, notify }: { session: StaffSession; on
             <Text style={styles.menuMeta}>{session.role}</Text>
             <View style={styles.menuRule} />
             {canManage ? (
-              <TouchableOpacity accessibilityRole="button" style={styles.menuItem} onPress={() => { setMenuOpen(false); router.push('/settings?tab=users-and-roles'); }}>
+              <TouchableOpacity accessibilityRole="button" style={styles.menuItem} onPress={() => { setMenuOpen(false); router.push('/roles'); }}>
                 <Settings size={16} color={colors.txt} />
                 <Text style={styles.menuItemText}>Users & settings</Text>
               </TouchableOpacity>

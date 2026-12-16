@@ -21,7 +21,7 @@ class SendMessageDto {
   message: string;
 }
 
-/** Linking KeyGo's WhatsApp number (System → WhatsApp & SMS) and sending live WhatsApp reminders. */
+/** Linking KeyGo's WhatsApp number (System → Reminders & Notifications → WhatsApp & SMS Settings) and sending live WhatsApp reminders. */
 @ApiTags('admin')
 @ApiBearerAuth()
 @Controller('admin/whatsapp')

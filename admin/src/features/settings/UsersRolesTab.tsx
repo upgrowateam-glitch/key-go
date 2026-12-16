@@ -512,7 +512,7 @@ function AddUserSheet({
             whatsappReady ? (
               <ToggleRow label="Send the link on WhatsApp now" description="Sent automatically from KeyGo's WhatsApp number." value={sendOnWhatsApp} onValueChange={setSendOnWhatsApp} />
             ) : (
-              <Text style={[styles.meta, { marginTop: 6 }]}>KeyGo's WhatsApp isn't connected, so you'll get the link to send yourself. Connect it in System → WhatsApp & SMS to send automatically.</Text>
+              <Text style={[styles.meta, { marginTop: 6 }]}>KeyGo's WhatsApp isn't connected, so you'll get the link to send yourself. Connect it in System → Reminders & Notifications → WhatsApp & SMS Settings to send automatically.</Text>
             )
           ) : null}
         </View>

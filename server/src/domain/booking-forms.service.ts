@@ -115,7 +115,7 @@ export class BookingFormsService {
     ].join('\n');
   }
 
-  /** Sends the link from KeyGo's own WhatsApp number (linked in System → WhatsApp & SMS). */
+  /** Sends the link from KeyGo's own WhatsApp number (linked in System → Reminders & Notifications → WhatsApp & SMS Settings). */
   async sendOnWhatsApp(id: string, input: { phone?: unknown }, by: string) {
     const f = await this.mustGet(id);
     if (f.status !== 'Open') throw new BadRequestException('This link can no longer be used. Make a new one.');

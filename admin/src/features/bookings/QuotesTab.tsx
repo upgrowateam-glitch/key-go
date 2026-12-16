@@ -268,7 +268,7 @@ export function QuotesTab() {
       />
       <ListPager paged={paged} />
       <Text style={[styles.cardSub, { marginTop: 8 }]}>
-        Booking request: the customer has paid the deposit and advance. Verify their documents, then press Verify payment at the bottom of their Documents page; the booking confirms by itself. WhatsApp sends a quotation from KeyGo's linked number (System → WhatsApp & SMS).
+        Booking request: the customer has paid the deposit and advance. Verify their documents, then press Verify payment at the bottom of their Documents page; the booking confirms by itself. WhatsApp sends a quotation from KeyGo's linked number (System → Reminders & Notifications → WhatsApp & SMS Settings).
       </Text>
 
       <ConfirmDialog

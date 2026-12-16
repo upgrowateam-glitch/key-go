@@ -19,7 +19,7 @@ export function whatsappDigits(phone: string) {
 /**
  * Sends WhatsApp messages from KeyGo's own WhatsApp number using Baileys (WhatsApp Web).
  *
- * An Owner or Admin links the number once by scanning a QR code in System → WhatsApp & SMS, like adding a
+ * An Owner or Admin links the number once by scanning a QR code in System → Reminders & Notifications → WhatsApp & SMS Settings, like adding a
  * device in WhatsApp → Linked devices. The login is kept in FILE_STORAGE_DIR/whatsapp, so it survives restarts.
  */
 @Injectable()
@@ -142,7 +142,7 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
 
   /** Sends a text message. Throws a clear error when WhatsApp is not linked or the number has no WhatsApp. */
   async sendText(phone: string, text: string) {
-    if (!this.connected) throw new ServiceUnavailableException('KeyGo’s WhatsApp is not connected. Connect it in System → WhatsApp & SMS.');
+    if (!this.connected) throw new ServiceUnavailableException('KeyGo’s WhatsApp is not connected. Connect it in System → Reminders & Notifications → WhatsApp & SMS Settings.');
     const digits = whatsappDigits(phone);
     if (digits.length < 10) throw new ServiceUnavailableException('Enter a valid WhatsApp number.');
     const [found] = (await this.sock.onWhatsApp(digits)) ?? [];

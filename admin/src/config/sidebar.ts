@@ -21,10 +21,10 @@ import {
   LayoutDashboard,
   MapPinned,
   Megaphone,
-  MessageCircle,
   RotateCcw,
   Route,
   Settings,
+  ShieldCheck,
   Ticket,
   Timer,
   TrendingUp,
@@ -97,7 +97,6 @@ export const SIDEBAR: SidebarGroup[] = [
     items: [
       item('Maintenance', Wrench, '/maintenance'),
       item('Vehicle Documents', FolderOpen, '/documents'),
-      item('Reminders & Notifications', BellRing, '/notifications'),
     ],
   },
   {
@@ -137,9 +136,11 @@ export const SIDEBAR: SidebarGroup[] = [
     title: 'System',
     icon: Settings,
     items: [
-      item('WhatsApp & SMS', MessageCircle, '/notifications', { tab: 'whatsapp-and-sms-settings' }),
-      // Integrations, Master Data and Roles & Permissions are tabs inside Settings
+      // Reminders, templates, delivery history and the WhatsApp & SMS settings are tabs on this page
+      item('Reminders & Notifications', BellRing, '/notifications'),
+      // Integrations and Master Data are tabs inside Settings
       item('Settings', Settings, '/settings'),
+      item('Roles & Permissions', ShieldCheck, '/roles'),
     ],
   },
 ];

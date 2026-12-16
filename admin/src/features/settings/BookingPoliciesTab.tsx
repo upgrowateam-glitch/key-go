@@ -189,7 +189,7 @@ function BookingRulesForm({ rules, save }: { rules: BookingRulesSetting; save: (
             </FormRow>
             <ToggleRow
               label="Also send by WhatsApp"
-              description="From KeyGo's linked number (System → WhatsApp & SMS)"
+              description="From KeyGo's linked number (System → Reminders & Notifications → WhatsApp & SMS Settings)"
               value={form.reminder.whatsapp}
               onValueChange={(whatsapp) => setReminder({ whatsapp })}
             />
