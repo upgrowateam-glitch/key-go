@@ -5,7 +5,6 @@ import {
   BellRing,
   CalendarCheck,
   Car,
-  CarFront,
   ChartColumn,
   ChartPie,
   ClipboardList,
@@ -13,7 +12,6 @@ import {
   CreditCard,
   FileCheck,
   FileText,
-  FolderOpen,
   Gift,
   IdCard,
   IndianRupee,
@@ -29,7 +27,6 @@ import {
   Timer,
   TrendingUp,
   UserCog,
-  UserSearch,
   Users,
   Wallet,
   Workflow,
@@ -96,7 +93,6 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: Wrench,
     items: [
       item('Maintenance', Wrench, '/maintenance'),
-      item('Vehicle Documents', FolderOpen, '/documents'),
     ],
   },
   {
@@ -125,11 +121,6 @@ export const SIDEBAR: SidebarGroup[] = [
     icon: ChartColumn,
     items: [
       item('Reports & Analytics', ChartColumn, '/reports'),
-      item('Vehicle Reports', CarFront, '/reports', { tab: 'vehicle-wise' }),
-      item('Customer Reports', UserSearch, '/reports', { tab: 'customer-wise' }),
-      item('Financial Reports', IndianRupee, '/reports', { tab: 'income-and-expense' }),
-      item('Vehicle Utilization', Timer, '/reports', { tab: 'vehicle-utilization' }),
-      item('Staff & Payroll Reports', Users, '/reports', { tab: 'staff-attendance' }),
     ],
   },
   {

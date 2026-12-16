@@ -33,10 +33,7 @@ export function buildTheme(seed: ThemeSeed, mode: ThemeMode = 'light') {
   return mode === 'dark' ? buildDarkTheme(seed) : buildLightTheme(seed);
 }
 
-/**
- * Lightens a dark brand color as far as it can while white text on it still passes WCAG AA,
- * so buttons and badges stand out on the dark page instead of disappearing into it.
- */
+/** Lightens a dark brand color as far as it can while white text on it still passes WCAG AA (used for chart bars in dark mode). */
 function liftForDark(color: string) {
   let best = normalizeHex(color) ?? color;
   for (let t = 0.05; t <= 0.8; t += 0.05) {
@@ -58,9 +55,10 @@ function buildDarkTheme(seed: ThemeSeed): ReturnType<typeof buildLightTheme> {
   const txt = '#E6ECE8';
   const muted = '#9BA8A1';
 
+  // Brand fills (green buttons, highlighted cards, the sidebar) are exactly the light theme's colours
   const fill = (c: string) => {
     const on = readableOn(c);
-    return on === white ? { fill: liftForDark(c), on } : { fill: ensureContrast(c, on, 4.5), on };
+    return { fill: ensureContrast(c, on, 4.5), on };
   };
   const p = fill(seed.primary);
   const s = fill(seed.secondary);
@@ -75,8 +73,8 @@ function buildDarkTheme(seed: ThemeSeed): ReturnType<typeof buildLightTheme> {
   const secondaryText = ensureContrast(secondary, secondarySoft, 4.5);
   const warmText = ensureContrast(BRAND.accentWarm, card, 4.5);
 
-  // The sidebar and top bar keep the deep brand color, a little darker so they sit with the page
-  const nav = mix(seed.primary, base, 0.35);
+  // The sidebar and top bar keep the same deep brand colour as in light mode
+  const nav = primary;
   const onNav = readableOn(nav);
   const navActive = contrastRatio(BRAND.highlight, nav) >= 3 ? BRAND.highlight : onNav;
 
@@ -162,7 +160,8 @@ function buildDarkTheme(seed: ThemeSeed): ReturnType<typeof buildLightTheme> {
       neutral: status(neutral, soft(neutral), edge(neutral)),
     },
 
-    chart: [primary, secondary, BRAND.accentWarm, BRAND.highlight, info, violet],
+    // Chart bars only: the deep green is lifted so it shows against the dark cards
+    chart: [liftForDark(primary), secondary, BRAND.accentWarm, BRAND.highlight, info, violet],
 
     overlay: withAlpha('#000000', 0.6),
     shadow: '#000000',

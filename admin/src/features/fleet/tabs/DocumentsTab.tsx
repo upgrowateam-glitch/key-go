@@ -189,8 +189,9 @@ function DocCard({
   const styles = useThemedStyles(makeStyles);
   const flag = expiry && !isSold ? expiryFlag(expiry, today) : null;
   const n = doc.files.length;
+  // flex: 1 fills the grid cell, so the three cards are as tall as the tallest one
   return (
-    <Card>
+    <Card style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}>
         <View style={styles.iconBox}>{icon(colors.primaryText)}</View>
         <Text style={[styles.cardTitle, { marginBottom: 0, flex: 1 }]}>{doc.name}</Text>
@@ -232,7 +233,8 @@ function DocCard({
       </View>
 
       {!isSold ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        // marginTop auto keeps the buttons at the bottom of every card, in line across the row
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 'auto' }}>
           <Button label={n ? 'Add page' : 'Upload'} size="sm" variant={n ? 'outline' : 'primary'} disabled={busy} icon={(c) => <Plus size={14} color={c} />} onPress={onUpload} />
           <Button label={doc.kind === 'rc' ? 'Edit details' : 'Edit / renew'} size="sm" variant="ghost" icon={(c) => <Pencil size={14} color={c} />} onPress={onEdit} />
           {n && doc.status !== 'Verified' ? <Button label="Verify" size="sm" variant="ghost" icon={(c) => <CheckCircle2 size={14} color={c} />} onPress={() => onReview('Verified')} /> : null}
