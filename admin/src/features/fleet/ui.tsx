@@ -22,7 +22,7 @@ function tint(colors: ThemeColors, t: Tint) {
     case 'violet':
       return { fg: colors.violet, bg: colors.violetGlow };
     case 'highlight':
-      return { fg: colors.onHighlight, bg: colors.highlightSoft };
+      return { fg: colors.txt, bg: colors.highlightSoft };
     default:
       return { fg: colors.primaryText, bg: colors.primarySoft };
   }

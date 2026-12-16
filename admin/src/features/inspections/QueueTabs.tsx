@@ -130,8 +130,8 @@ export function PickupInspectionTab() {
       </Grid>
       {needAgreement > 0 ? (
         <Card tone="highlight" style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <FileSignature size={18} color={colors.onHighlight} />
-          <Text style={[styles.strong, { flex: 1, minWidth: 180, color: colors.onHighlight }]}>
+          <FileSignature size={18} color={colors.txt} />
+          <Text style={[styles.strong, { flex: 1, minWidth: 180, color: colors.txt }]}>
             {needAgreement} confirmed booking{needAgreement > 1 ? 's need' : ' needs'} a signed agreement before pickup inspection.
           </Text>
           <Button label="Open agreements" variant="outline" size="sm" onPress={() => router.push('/agreements')} />

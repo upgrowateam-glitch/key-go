@@ -1,4 +1,4 @@
-import { contrastRatio, ensureContrast, mix, readableOn, withAlpha } from './colorUtils';
+import { contrastRatio, ensureContrast, mix, normalizeHex, readableOn, withAlpha } from './colorUtils';
 
 /** The two colors an admin can change from Theme Settings. */
 export interface ThemeSeed {
@@ -22,11 +22,154 @@ export const BRAND = {
 
 const status = (text: string, bg: string, border: string) => ({ text, bg, border });
 
+/** Light (default) or dark, chosen with the switch in the top bar. */
+export type ThemeMode = 'light' | 'dark';
+
 /**
  * Builds every color token the UI uses from a seed.
  * Screens must read colors from here (via `useThemeColors`) — never hardcode palette values.
  */
-export function buildTheme(seed: ThemeSeed) {
+export function buildTheme(seed: ThemeSeed, mode: ThemeMode = 'light') {
+  return mode === 'dark' ? buildDarkTheme(seed) : buildLightTheme(seed);
+}
+
+/**
+ * Lightens a dark brand color as far as it can while white text on it still passes WCAG AA,
+ * so buttons and badges stand out on the dark page instead of disappearing into it.
+ */
+function liftForDark(color: string) {
+  let best = normalizeHex(color) ?? color;
+  for (let t = 0.05; t <= 0.8; t += 0.05) {
+    const candidate = mix(color, BRAND.white, t);
+    if (contrastRatio(candidate, BRAND.white) < 4.6) break;
+    best = candidate;
+  }
+  return best;
+}
+
+/** Dark mode: same tokens as the light theme, so every screen follows without changes. */
+function buildDarkTheme(seed: ThemeSeed): ReturnType<typeof buildLightTheme> {
+  const white = BRAND.white;
+  const base = mix(seed.primary, '#0A0F0D', 0.86);
+  const bg = base;
+  const bg2 = mix(base, white, 0.035);
+  const card = mix(base, white, 0.06);
+  const cardElevated = mix(base, white, 0.1);
+  const txt = '#E6ECE8';
+  const muted = '#9BA8A1';
+
+  const fill = (c: string) => {
+    const on = readableOn(c);
+    return on === white ? { fill: liftForDark(c), on } : { fill: ensureContrast(c, on, 4.5), on };
+  };
+  const p = fill(seed.primary);
+  const s = fill(seed.secondary);
+  const primary = p.fill;
+  const onPrimary = p.on;
+  const secondary = s.fill;
+  const onSecondaryText = s.on;
+
+  const primarySoft = mix(primary, card, 0.72);
+  const secondarySoft = mix(secondary, card, 0.72);
+  const primaryText = ensureContrast(primary, primarySoft, 4.5);
+  const secondaryText = ensureContrast(secondary, secondarySoft, 4.5);
+  const warmText = ensureContrast(BRAND.accentWarm, card, 4.5);
+
+  // The sidebar and top bar keep the deep brand color, a little darker so they sit with the page
+  const nav = mix(seed.primary, base, 0.35);
+  const onNav = readableOn(nav);
+  const navActive = contrastRatio(BRAND.highlight, nav) >= 3 ? BRAND.highlight : onNav;
+
+  const soft = (c: string) => mix(c, card, 0.82);
+  const edge = (c: string) => mix(c, card, 0.55);
+  const success = '#5BC98C';
+  const info = '#6AA8F0';
+  const warning = '#E3A33A';
+  const danger = '#EF6A60';
+  const violet = '#B394F0';
+  const neutral = '#B5C0BA';
+  // A dark yellow tint; text on it uses txt (light here, charcoal in the light theme)
+  const highlightSoft = mix(BRAND.highlight, card, 0.8);
+
+  return {
+    bg,
+    bg2,
+    card,
+    cardElevated,
+    line: withAlpha(white, 0.09),
+    lineStrong: withAlpha(white, 0.16),
+    txt,
+    muted,
+
+    primary,
+    onPrimary,
+    primaryText,
+    primarySoft,
+    primaryBorder: mix(primary, card, 0.4),
+
+    secondary,
+    onSecondary: onSecondaryText,
+    secondaryText,
+    secondarySoft,
+    secondaryBorder: mix(secondary, card, 0.45),
+
+    nav,
+    onNav,
+    navActive,
+    navInactive: withAlpha(onNav, 0.68),
+    navLine: withAlpha(onNav, 0.12),
+
+    photoStage: mix(seed.primary, '#070B09', 0.78),
+    photoStageGlow: mix(seed.primary, white, 0.22),
+
+    warm: BRAND.accentWarm,
+    warmText,
+    warmSoft: soft(BRAND.accentWarm),
+    highlight: BRAND.highlight,
+    onHighlight: BRAND.charcoal,
+    highlightSoft,
+
+    accent: primary,
+    accentText: primaryText,
+    accentDark: mix(primary, '#000000', 0.2),
+    accentGlow: primarySoft,
+    accentBorder: mix(primary, card, 0.4),
+    onAccent: onPrimary,
+    onAccentMuted: withAlpha(onPrimary, 0.8),
+    onLight: BRAND.charcoal,
+    accent2: secondary,
+    accent2Text: secondaryText,
+    accent2Glow: secondarySoft,
+    accent2Border: mix(secondary, card, 0.45),
+
+    success,
+    successGlow: soft(success),
+    info,
+    infoGlow: soft(info),
+    warning,
+    warningGlow: soft(warning),
+    danger,
+    dangerGlow: soft(danger),
+    violet,
+    violetGlow: soft(violet),
+
+    status: {
+      available: status(success, soft(success), edge(success)),
+      reserved: status(info, soft(info), edge(info)),
+      onRent: status(violet, soft(violet), edge(violet)),
+      maintenance: status(warning, soft(warning), edge(warning)),
+      sold: status(danger, soft(danger), edge(danger)),
+      neutral: status(neutral, soft(neutral), edge(neutral)),
+    },
+
+    chart: [primary, secondary, BRAND.accentWarm, BRAND.highlight, info, violet],
+
+    overlay: withAlpha('#000000', 0.6),
+    shadow: '#000000',
+  };
+}
+
+function buildLightTheme(seed: ThemeSeed) {
   const white = BRAND.white;
 
   // Fills: if neither white nor charcoal text reads well on the chosen color (e.g. mid-grey),
@@ -54,11 +197,11 @@ export function buildTheme(seed: ThemeSeed) {
     // --- surfaces & text ---
     bg,
     bg2,
-    card: white,
-    cardElevated: white,
+    card: white as string,
+    cardElevated: white as string,
     line: withAlpha(BRAND.charcoal, 0.08),
     lineStrong: withAlpha(BRAND.charcoal, 0.14),
-    txt: BRAND.charcoal,
+    txt: BRAND.charcoal as string,
     muted: '#647069',
 
     // --- primary (main actions & navigation) ---
@@ -137,7 +280,7 @@ export function buildTheme(seed: ThemeSeed) {
   };
 }
 
-export type ThemeColors = ReturnType<typeof buildTheme>;
+export type ThemeColors = ReturnType<typeof buildLightTheme>;
 
 export const KeyGoRadius = {
   sm: 10,

@@ -1,6 +1,6 @@
 
-import React, { createContext, ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
-import { buildTheme, DEFAULT_THEME_SEED, ThemeColors, ThemeSeed } from './palette';
+import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { buildTheme, DEFAULT_THEME_SEED, ThemeColors, ThemeMode, ThemeSeed } from './palette';
 import { normalizeHex } from './colorUtils';
 
 const STORAGE_KEY = 'keygo.theme.v1';
@@ -46,39 +46,82 @@ function writeSeed(next: ThemeSeed | null) {
   listeners.forEach((l) => l());
 }
 
+// Light / dark, remembered on this browser (each person picks their own). Light until they switch.
+const MODE_KEY = 'keygo.theme.mode';
+function loadMode(): ThemeMode {
+  try {
+    return globalThis.localStorage?.getItem(MODE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+let currentMode: ThemeMode = loadMode();
+const getModeSnapshot = () => currentMode;
+const getServerModeSnapshot = (): ThemeMode => 'light';
+function writeMode(next: ThemeMode) {
+  currentMode = next;
+  try {
+    globalThis.localStorage?.setItem(MODE_KEY, next);
+  } catch {
+    // Storage blocked — the mode still applies until the page is reloaded
+  }
+  listeners.forEach((l) => l());
+}
+
 interface ThemeContextValue {
   seed: ThemeSeed;
   colors: ThemeColors;
   isDefault: boolean;
   setSeed: (patch: Partial<ThemeSeed>) => void;
   resetTheme: () => void;
+  mode: ThemeMode;
+  setMode: (mode: ThemeMode) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
 export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const seed = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const mode = useSyncExternalStore(subscribe, getModeSnapshot, getServerModeSnapshot);
 
   const setSeed = useCallback((patch: Partial<ThemeSeed>) => {
     writeSeed({ ...currentSeed, ...patch });
   }, []);
 
   const resetTheme = useCallback(() => writeSeed(null), []);
+  const setMode = useCallback((next: ThemeMode) => writeMode(next), []);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       seed,
-      colors: buildTheme(seed),
+      colors: buildTheme(seed, mode),
       isDefault:
         seed.primary === DEFAULT_THEME_SEED.primary && seed.secondary === DEFAULT_THEME_SEED.secondary,
       setSeed,
       resetTheme,
+      mode,
+      setMode,
     }),
-    [seed, setSeed, resetTheme]
+    [seed, mode, setSeed, resetTheme, setMode]
   );
+
+  // The page behind the app, scrollbars and the browser's own pickers follow the mode too
+  useEffect(() => {
+    const root = globalThis.document?.documentElement;
+    if (!root) return;
+    root.style.background = value.colors.bg;
+    root.style.colorScheme = mode;
+    globalThis.document.body.style.background = value.colors.bg;
+  }, [value.colors.bg, mode]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 };
+
+/** Light or dark, and a way to switch (the top-bar button). */
+export function useThemeMode() {
+  const { mode, setMode } = useThemeSettings();
+  return { mode, setMode, toggle: () => setMode(mode === 'dark' ? 'light' : 'dark') };
+}
 
 export function useThemeSettings() {
   const ctx = useContext(ThemeContext);

@@ -445,7 +445,7 @@ export function CreateBookingTab() {
       <QuoteLine label="Deposit" value={quote ? formatINR(quote.deposit) : '—'} />
       {reminderDate ? (
         <View style={[styles.reminderChip, { marginTop: 12 }]}>
-          <Bell size={12} color={colors.onHighlight} />
+          <Bell size={12} color={colors.txt} />
           <Text style={styles.reminderText}>
             13 · Pickup reminder on {formatDate(reminderDate)}
             {daysBetween(today, reminderDate) < 0 ? ' · sent right away' : ''}

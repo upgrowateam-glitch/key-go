@@ -3,10 +3,10 @@
 import React, { ReactNode, Suspense, useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Bell, ChevronDown, ChevronRight, KeyRound, LogOut, Menu, MonitorSmartphone, Settings } from 'lucide-react-native';
+import { Bell, ChevronDown, ChevronRight, KeyRound, LogOut, Menu, MonitorSmartphone, Moon, Settings, Sun } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { AppProvider, useApp } from '../../context/AppContext';
-import { ThemeProvider, useThemeColors, useThemedStyles, withAlpha, type ThemeColors } from '../../theme';
+import { ThemeProvider, useThemeColors, useThemedStyles, useThemeMode, withAlpha, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 import { KeyGoLogo } from '../ui/KeyGoLogo';
 import { KeyGoToast } from '../ui/KeyGoToast';
@@ -183,6 +183,7 @@ function Navbar({ session, onMenu, unread, notify }: { session: StaffSession; on
   const router = useRouter();
   const { isPhone } = useResponsive();
   const { refresh } = useStaffSession();
+  const theme = useThemeMode();
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmEverywhere, setConfirmEverywhere] = useState(false);
@@ -277,6 +278,14 @@ function Navbar({ session, onMenu, unread, notify }: { session: StaffSession; on
             {isPhone ? session.name.split(' ')[0] : `${session.name} - ${session.role}`}
           </Text>
           <ChevronDown size={15} color={colors.onNav} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          accessibilityRole="switch"
+          accessibilityState={{ checked: theme.mode === 'dark' }}
+          accessibilityLabel={theme.mode === 'dark' ? 'Dark mode on. Switch to light mode' : 'Switch to dark mode'}
+          style={styles.iconBtn}
+          onPress={theme.toggle}>
+          {theme.mode === 'dark' ? <Sun size={18} color={colors.onNav} /> : <Moon size={18} color={colors.onNav} />}
         </TouchableOpacity>
         {unread !== undefined ? (
           <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Notifications, ${unread} unread`} style={styles.iconBtn} onPress={() => router.push('/notifications')}>

@@ -54,7 +54,7 @@ export function ReminderIndicator({ booking, compact }: { booking: Booking; comp
     <View
       style={styles.reminderChip}
       accessibilityLabel={`Pickup reminder scheduled for ${date}, two days before pickup`}>
-      <Bell size={12} color={colors.onHighlight} />
+      <Bell size={12} color={colors.txt} />
       {compact ? (
         <View>
           <Text style={styles.reminderText}>Reminder{dueToday ? ' · today' : ''}</Text>
@@ -241,8 +241,8 @@ export const makeStyles = (colors: ThemeColors) =>
       paddingVertical: 4,
       flexShrink: 1,
     },
-    reminderText: { color: colors.onHighlight, fontSize: 11, fontWeight: '700', flexShrink: 1 },
-    reminderSub: { color: colors.onHighlight, fontSize: 10, fontWeight: '600' },
+    reminderText: { color: colors.txt, fontSize: 11, fontWeight: '700', flexShrink: 1 },
+    reminderSub: { color: colors.txt, fontSize: 10, fontWeight: '600' },
     sendBtn: {
       width: 26,
       height: 26,

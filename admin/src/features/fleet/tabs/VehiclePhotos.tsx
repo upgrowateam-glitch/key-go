@@ -203,7 +203,7 @@ export function VehiclePhotos({ v }: { v: Vehicle }) {
               alignItems: 'center',
               justifyContent: 'center',
             }}>
-            <ImageIcon size={16} color={colors.onHighlight} />
+            <ImageIcon size={16} color={colors.txt} />
           </View>
           <View style={{ flex: 1, minWidth: 220 }}>
             <Text style={[styles.cardTitle, { marginBottom: 2 }]}>Vehicle photos</Text>

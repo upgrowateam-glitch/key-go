@@ -1,7 +1,7 @@
 import React, { ReactNode } from 'react';
 import { ScrollView, StyleProp, StyleSheet, Text, TouchableOpacity, View, ViewStyle } from 'react-native';
 import { Check, ChevronRight, Inbox } from 'lucide-react-native';
-import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
+import { readableOn, useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { useResponsive } from '../../hooks/useResponsive';
 import { initials } from '../../lib/format';
 import { Tone, toneColors } from './controls';
@@ -260,7 +260,7 @@ export function Avatar({ name, bg, size = 40 }: { name: string; bg?: string; siz
         alignItems: 'center',
         justifyContent: 'center',
       }}>
-      <Text style={{ color: colors.onLight, fontWeight: '800', fontSize: size * 0.36 }}>{initials(name)}</Text>
+      <Text style={{ color: bg ? readableOn(bg) : colors.txt, fontWeight: '800', fontSize: size * 0.36 }}>{initials(name)}</Text>
     </View>
   );
 }

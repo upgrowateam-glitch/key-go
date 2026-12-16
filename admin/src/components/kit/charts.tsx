@@ -155,7 +155,8 @@ export function DonutChart({
         {centerValue ? (
           <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
             <Text style={styles.donutValue}>{centerValue}</Text>
-            {centerLabel ? <Text style={styles.axisLabel}>{centerLabel}</Text> : null}
+            {/* axisLabel stretches (flex: 1) for chart axes; here it must not, or it pushes the number up onto the ring */}
+            {centerLabel ? <Text style={[styles.axisLabel, { flex: 0 }]}>{centerLabel}</Text> : null}
           </View>
         ) : null}
       </View>

@@ -511,7 +511,7 @@ export function toneColors(colors: ThemeColors, tone: Tone) {
     case 'primary':
       return { text: colors.primaryText, bg: colors.primarySoft, border: colors.primaryBorder };
     case 'highlight':
-      return { text: colors.onHighlight, bg: colors.highlightSoft, border: colors.highlight };
+      return { text: colors.txt, bg: colors.highlightSoft, border: colors.highlight };
     case 'warm':
       return { text: colors.warmText, bg: colors.warmSoft, border: colors.warm };
     default:

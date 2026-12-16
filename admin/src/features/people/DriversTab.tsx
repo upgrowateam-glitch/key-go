@@ -459,7 +459,7 @@ const makeStyles = (colors: ThemeColors) =>
       marginTop: 12,
     },
     estimateValue: {
-      color: colors.onHighlight,
+      color: colors.txt,
       fontSize: 20,
       fontWeight: '800',
       marginVertical: 2,
