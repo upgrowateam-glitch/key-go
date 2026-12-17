@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CheckCircle2, ChevronDown, ChevronUp, Eraser, PenLine, Signature as SignIcon, Undo2, Upload, X } from 'lucide-react-native';
+import { Camera, CheckCircle2, ChevronDown, ChevronUp, Eraser, PenLine, Signature as SignIcon, Undo2, Upload, X } from 'lucide-react-native';
+import { cutOutSignature, loadImage, wholePhoto } from './signatureCutout';
 import { boxShadow, useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 
 /**
@@ -23,8 +24,6 @@ const PEN = 2.2;
 const ERASER = 11;
 /** How far each new point follows the finger: below 1 smooths out the shake of a hand. */
 const FOLLOW = 0.55;
-/** The server takes pictures up to 400 000 characters; this leaves room. */
-const MAX_IMAGE = 380_000;
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -336,50 +335,19 @@ function TouchPad({ strokes, mode, ink, guide, onCommit }: PadProps) {
 
 // ---------------------------------------------------------------- uploading a picture of the signature
 
-/** Lets the customer choose a picture (browser only). */
-function chooseImage(): Promise<File | null> {
+/**
+ * Lets the customer take a photo with the camera (on phones the camera opens straight away) or choose a picture
+ * (browser only).
+ */
+function chooseImage(camera: boolean): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/webp';
+    input.accept = camera ? 'image/*' : 'image/png,image/jpeg,image/webp';
+    if (camera) input.setAttribute('capture', 'environment');
     input.onchange = () => resolve(input.files?.[0] ?? null);
     input.click();
   });
-}
-
-/** Makes the picture small enough to send (at most 900 × 400, a few hundred KB). Transparent PNGs stay PNG. */
-async function shrinkImage(file: File): Promise<string> {
-  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Please choose a PNG or JPG picture of your signature.');
-  if (file.size > 20 * 1024 * 1024) throw new Error('That picture is too big. Please choose one under 20 MB.');
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new window.Image();
-      i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error('That picture could not be opened. Please choose another one.'));
-      i.src = url;
-    });
-    let scale = Math.min(1, 900 / img.naturalWidth, 400 / img.naturalHeight);
-    let png = file.type === 'image/png';
-    for (let tries = 0; tries < 6; tries++) {
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(img.naturalWidth * scale));
-      c.height = Math.max(1, Math.round(img.naturalHeight * scale));
-      const ctx = c.getContext('2d')!;
-      if (!png) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, c.width, c.height);
-      }
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      const data = c.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85);
-      if (data.length <= MAX_IMAGE) return data;
-      if (png) png = false;
-      else scale *= 0.75;
-    }
-    throw new Error('That picture is too big. Please choose a smaller one.');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
 }
 
 // ---------------------------------------------------------------- the full-screen signing sheet
@@ -394,7 +362,10 @@ export function SignatureSheet({ visible, name, onClose, onDone }: { visible: bo
   const [mode, setMode] = useState<'pen' | 'eraser'>('pen');
   const [strokes, setStrokes] = useState<Stroke[]>([]);
   const [history, setHistory] = useState<Stroke[][]>([]);
-  const [image, setImage] = useState('');
+  // the signature cut out of the photo, and the whole photo (used when it cannot be cut out, or when chosen)
+  const [photo, setPhoto] = useState<{ cutout: string | null; whole: string } | null>(null);
+  const [useWhole, setUseWhole] = useState(false);
+  const image = photo ? (useWhole || !photo.cutout ? photo.whole : photo.cutout) : '';
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
 
@@ -415,13 +386,24 @@ export function SignatureSheet({ visible, name, onClose, onDone }: { visible: bo
     setStrokes([]);
     setMode('pen');
   };
-  const upload = async () => {
+  const upload = async (camera: boolean) => {
     setProblem('');
-    const file = await chooseImage();
+    const file = await chooseImage(camera);
     if (!file) return;
     setBusy(true);
     try {
-      setImage(await shrinkImage(file));
+      const img = await loadImage(file);
+      // let the "Finding your signature…" note show before the work starts
+      await new Promise((r) => setTimeout(r, 30));
+      let cutout: string | null = null;
+      try {
+        cutout = cutOutSignature(img);
+      } catch {
+        cutout = null;
+      }
+      setPhoto({ cutout, whole: wholePhoto(img, file.type === 'image/png') });
+      setUseWhole(false);
+      if (!cutout) setProblem("We couldn't find the signature on its own, so the whole photo is shown. For a better result, sign with a dark pen on plain white paper and take the photo again.");
     } catch (e) {
       setProblem((e as Error).message);
     } finally {
@@ -430,7 +412,7 @@ export function SignatureSheet({ visible, name, onClose, onDone }: { visible: bo
   };
   const use = () => {
     if (tab === 'upload') {
-      if (!image) return setProblem('Choose a picture of your signature first.');
+      if (!image) return setProblem('Take a photo of your signature, or choose a picture of it, first.');
       return onDone({ kind: 'image', image });
     }
     if (!strokes.length) return setProblem('Draw your signature in the box first.');
@@ -457,8 +439,8 @@ export function SignatureSheet({ visible, name, onClose, onDone }: { visible: bo
           <View style={styles.tabs} accessibilityRole="tablist">
             {(['draw', 'upload'] as const).map((t) => (
               <Pressable key={t} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} onPress={() => (setTab(t), setProblem(''))} style={[styles.tab, tab === t && styles.tabOn]}>
-                {t === 'draw' ? <PenLine size={16} color={tab === t ? colors.onPrimary : colors.muted} /> : <Upload size={16} color={tab === t ? colors.onPrimary : colors.muted} />}
-                <Text style={[styles.tabText, tab === t && { color: colors.onPrimary }]}>{t === 'draw' ? 'Draw' : 'Upload'}</Text>
+                {t === 'draw' ? <PenLine size={16} color={tab === t ? colors.onPrimary : colors.muted} /> : <Camera size={16} color={tab === t ? colors.onPrimary : colors.muted} />}
+                <Text style={[styles.tabText, tab === t && { color: colors.onPrimary }]}>{t === 'draw' ? 'Draw' : 'Photo'}</Text>
               </Pressable>
             ))}
           </View>
@@ -489,21 +471,42 @@ export function SignatureSheet({ visible, name, onClose, onDone }: { visible: bo
           </>
         ) : (
           <View style={styles.uploadBox}>
-            {image ? (
-              <View style={styles.paper}>
-                <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} resizeMode="contain" accessibilityLabel="Your signature picture" />
+            {busy ? (
+              <View style={{ alignItems: 'center', gap: 10 }}>
+                <ActivityIndicator color={colors.primaryText} />
+                <Text style={styles.uploadText}>Finding your signature…</Text>
               </View>
+            ) : image ? (
+              <>
+                <View style={styles.paper}>
+                  <Image source={{ uri: image }} style={{ width: '100%', height: '100%' }} resizeMode="contain" accessibilityLabel="Your signature picture" />
+                </View>
+                {photo?.cutout ? (
+                  <View style={{ alignItems: 'center', gap: 4 }}>
+                    <Text style={styles.uploadText}>{useWhole ? 'The whole photo is used.' : 'Your signature, cut out from the photo.'}</Text>
+                    <Pressable accessibilityRole="button" onPress={() => setUseWhole((v) => !v)} hitSlop={6}>
+                      <Text style={styles.link}>{useWhole ? 'Use the cut-out signature' : 'Use the whole photo instead'}</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </>
             ) : (
               <View style={{ alignItems: 'center', gap: 8, paddingHorizontal: 10 }}>
                 <SignIcon size={38} color={colors.muted} />
-                <Text style={styles.uploadTitle}>Upload a picture of your signature</Text>
-                <Text style={styles.uploadText}>Sign on plain white paper, take a clear photo, then choose it here. PNG or JPG.</Text>
+                <Text style={styles.uploadTitle}>Take a photo of your signature</Text>
+                <Text style={styles.uploadText}>Sign with a dark pen on plain white paper, then take a clear photo of it. KeyGo cuts out just the signature.</Text>
               </View>
             )}
-            <Pressable accessibilityRole="button" onPress={() => void upload()} disabled={busy} style={({ pressed }) => [styles.softBtn, (busy || pressed) && { opacity: 0.75 }]}>
-              <Upload size={17} color={colors.primaryText} />
-              <Text style={styles.softBtnText}>{busy ? 'Preparing…' : image ? 'Choose another picture' : 'Choose picture'}</Text>
-            </Pressable>
+            <View style={styles.photoBtns}>
+              <Pressable accessibilityRole="button" onPress={() => void upload(true)} disabled={busy} style={({ pressed }) => [styles.signBtn, styles.photoBtn, (busy || pressed) && { opacity: 0.75 }]}>
+                <Camera size={17} color={colors.onPrimary} />
+                <Text style={styles.signBtnText}>{image ? 'Take again' : 'Take photo'}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => void upload(false)} disabled={busy} style={({ pressed }) => [styles.softBtn, styles.photoBtn, (busy || pressed) && { opacity: 0.75 }]}>
+                <Upload size={17} color={colors.primaryText} />
+                <Text style={styles.softBtnText}>{image ? 'Choose another' : 'Choose picture'}</Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
@@ -679,6 +682,8 @@ const makeStyles = (colors: ThemeColors) =>
     signBtn: { flexDirection: 'row', gap: 8, height: 48, borderRadius: 24, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
     signBtnText: { color: colors.onPrimary, fontSize: 15, fontWeight: '800' },
     softBtn: { flexDirection: 'row', gap: 8, height: 44, paddingHorizontal: 18, borderRadius: 22, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
+    photoBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center' },
+    photoBtn: { paddingHorizontal: 18, minWidth: 150 },
     softBtnText: { color: colors.primaryText, fontSize: 14, fontWeight: '800' },
     link: { color: colors.primaryText, fontSize: 13.5, fontWeight: '700' },
     terms: { maxHeight: 260, borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 12, backgroundColor: colors.bg },
