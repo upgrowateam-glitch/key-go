@@ -1,8 +1,60 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { facePosition, type FacePosition } from '../../services/identity';
 import { useModalLayer } from '../kit';
+
+/** Seconds the face must stay in the right place before the photo is taken by itself. */
+const HOLD_SECONDS = 3;
+/** Width of the small frame sent to the server to find the face. */
+const FRAME_WIDTH = 480;
+
+type Verdict = { text: string; good: boolean };
+
+/**
+ * Is the face where it should be? Compares the face the server found with the oval on the screen (both measured
+ * where they are shown, so it works at any window size). The preview is mirrored for selfies, so left and right
+ * are said as the customer sees them, like in a mirror.
+ */
+function judge(pos: FacePosition, v: HTMLVideoElement, oval: HTMLElement | null, mirrored: boolean): Verdict {
+  const vr = v.getBoundingClientRect();
+  const or = oval?.getBoundingClientRect();
+  if (!or || !vr.width || !pos.width) return { text: '', good: false };
+  const faces = pos.faces.filter((f) => f.score >= 0.7);
+  if (!faces.length) return { text: 'No face found – look at the camera', good: false };
+  const face = faces[0];
+  // a small face far behind (a poster, someone walking past) is fine; a second person next to the customer is not
+  if (faces.length > 1 && faces[1].w * faces[1].h > 0.3 * face.w * face.h) return { text: 'Only one person in the photo', good: false };
+  if (pos.brightness < 55) return { text: 'Too dark – add more light', good: false };
+  const k = vr.width / pos.width;
+  const fcx = face.x + face.w / 2;
+  const cx = vr.left + k * (mirrored ? pos.width - fcx : fcx);
+  const cy = vr.top + k * (face.y + face.h / 2);
+  const size = (face.w * k) / or.width;
+  if (size < 0.42) return { text: 'Move closer to the camera', good: false };
+  if (size > 0.92) return { text: 'Move back a little', good: false };
+  const dx = (cx - (or.left + or.width / 2)) / or.width;
+  // the oval holds the whole head with the hair; the face itself sits a little below its middle
+  const dy = (cy - (or.top + or.height / 2)) / or.height;
+  if (dx < -0.14) return { text: 'Move a little to the right', good: false };
+  if (dx > 0.14) return { text: 'Move a little to the left', good: false };
+  if (dy < -0.12) return { text: 'Move down a little', good: false };
+  if (dy > 0.22) return { text: 'Move up a little', good: false };
+  const [re, le, nose, rm, lm] = face.points;
+  if (re && le && nose && rm && lm) {
+    const eyes = Math.hypot(le[0] - re[0], le[1] - re[1]) || 1;
+    const roll = (Math.atan2(le[1] - re[1], le[0] - re[0]) * 180) / Math.PI;
+    if (Math.abs(roll) > 10) return { text: 'Keep your head straight', good: false };
+    const midX = (re[0] + le[0]) / 2;
+    const midY = (re[1] + le[1]) / 2;
+    const mouthY = (rm[1] + lm[1]) / 2;
+    const turn = (nose[0] - midX) / eyes;
+    const nod = (nose[1] - midY) / (mouthY - midY || 1);
+    if (Math.abs(turn) > 0.22 || nod < 0.25 || nod > 0.85) return { text: 'Look straight at the camera', good: false };
+  }
+  return { text: 'Hold still…', good: true };
+}
 
 /**
  * Takes a photo with the computer's camera (or a phone's, in a browser): live preview, then Capture. Used for the
@@ -27,6 +79,12 @@ export function WebcamCapture({
   const dialogRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  const oval = useRef<HTMLDivElement>(null);
+  // auto-capture: only for the face oval
+  const [auto, setAuto] = useState(guide === 'face');
+  const [autoOff, setAutoOff] = useState('');
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
+  const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -77,6 +135,73 @@ export function WebcamCapture({
     );
   };
 
+  const captureRef = useRef(capture);
+  useLayoutEffect(() => {
+    captureRef.current = capture;
+  });
+
+  // Auto-capture: a few times a second a small frame goes to KeyGo's server, which says where the face is (nothing is
+  // stored). When the face sits right in the oval for HOLD_SECONDS, the photo is taken. Capture still works by hand.
+  const autoOn = guide === 'face' && auto && !autoOff && ready && !error;
+  useEffect(() => {
+    if (!autoOn) return;
+    let stop = false;
+    let timer: number | undefined;
+    let goodSince = 0;
+    let fails = 0;
+    const canvas = document.createElement('canvas');
+    const next = () => {
+      if (!stop) timer = window.setTimeout(tick, 200);
+    };
+    const tick = async () => {
+      const v = video.current;
+      if (stop || !v?.videoWidth) return next();
+      canvas.width = FRAME_WIDTH;
+      canvas.height = Math.round((v.videoHeight * FRAME_WIDTH) / v.videoWidth);
+      canvas.getContext('2d')?.drawImage(v, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.75));
+      if (stop || !blob) return next();
+      let pos: FacePosition;
+      try {
+        pos = await facePosition(blob);
+        fails = 0;
+      } catch {
+        if (++fails >= 3) {
+          setCount(null);
+          setAutoOff('Auto-capture stopped: the KeyGo server did not answer. Press Capture.');
+          return;
+        }
+        return next();
+      }
+      if (stop) return;
+      if (!pos.available) {
+        setAutoOff('Auto-capture is not set up on this server. Press Capture.');
+        return;
+      }
+      const v2 = video.current;
+      const now = v2 ? judge(pos, v2, oval.current, facing === 'user') : { text: '', good: false };
+      setVerdict(now);
+      goodSince = now.good ? goodSince || performance.now() : 0;
+      const left = goodSince ? HOLD_SECONDS - (performance.now() - goodSince) / 1000 : null;
+      if (left !== null && left <= 0) {
+        stop = true;
+        setCount(null);
+        captureRef.current();
+        return;
+      }
+      setCount(left === null ? null : Math.ceil(left));
+      next();
+    };
+    next();
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [autoOn, facing]);
+
+  const showAuto = guide === 'face' && auto && !autoOff && ready && !error;
+  const good = showAuto && !!verdict?.good;
+
   useModalLayer(true, {
     onEnter: () => {
       if (ready && !error) capture();
@@ -124,23 +249,68 @@ export function WebcamCapture({
             />
             {guide ? (
               <div
+                ref={oval}
                 aria-hidden
                 style={{
                   position: 'absolute',
-                  border: '3px dashed rgba(255,186,0,0.9)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: good ? '4px solid #22C55E' : '3px dashed rgba(255,186,0,0.9)',
+                  transition: 'border-color 0.2s',
                   borderRadius: guide === 'face' ? '50%' : 14,
                   width: guide === 'face' ? 'min(46vh, 60vw)' : 'min(80vw, 88vh)',
                   aspectRatio: guide === 'face' ? '3 / 4' : '1.586',
                   maxHeight: '80%',
                   pointerEvents: 'none',
-                }}
-              />
+                }}>
+                {good && count ? <div style={{ fontSize: 96, fontWeight: 800, color: '#FFFFFF', textShadow: '0 2px 12px rgba(0,0,0,0.6)' }}>{count}</div> : null}
+              </div>
+            ) : null}
+            {showAuto && verdict?.text ? (
+              <div
+                role="status"
+                aria-live="polite"
+                style={{
+                  position: 'absolute',
+                  bottom: 16,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  background: good ? '#15803D' : 'rgba(0,0,0,0.72)',
+                  color: '#FFFFFF',
+                  borderRadius: 999,
+                  padding: '8px 16px',
+                  fontSize: 15,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                }}>
+                {verdict.text}
+              </div>
             ) : null}
           </>
         )}
       </div>
-      <div style={{ padding: '10px 16px 18px', textAlign: 'center', fontSize: 13, opacity: 0.8 }}>
-        {guide === 'card' ? 'Hold the card flat inside the frame, in good light, without glare.' : guide === 'face' ? 'Face the camera, no cap or sunglasses, in good light.' : 'Line up and press Capture.'}
+      <div style={{ padding: '10px 16px 18px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, flexWrap: 'wrap', fontSize: 13 }}>
+        <span style={{ opacity: 0.8 }}>
+          {guide === 'card'
+            ? 'Hold the card flat inside the frame, in good light, without glare.'
+            : guide === 'face'
+              ? autoOff || (auto ? 'Face the camera, no cap or sunglasses, in good light. The photo is taken by itself when the face fits the oval.' : 'Face the camera, no cap or sunglasses, in good light.')
+              : 'Line up and press Capture.'}
+        </span>
+        {guide === 'face' && !autoOff && !error ? (
+          <button
+            type="button"
+            onClick={() => {
+              setAuto((a) => !a);
+              setVerdict(null);
+              setCount(null);
+            }}
+            aria-pressed={auto}
+            style={{ ...btn(), padding: '6px 12px', minHeight: 32, fontSize: 13 }}>
+            Auto-capture: {auto ? 'On' : 'Off'}
+          </button>
+        ) : null}
       </div>
     </div>,
     document.body

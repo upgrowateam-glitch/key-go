@@ -115,6 +115,24 @@ export const deleteIdentity = (docId: string) => api(`/admin/identity/documents/
 export const faceCheck = (customerId: string, result: 'match' | 'no_match', note?: string) =>
   api<{ faceVerification: string }>(`/admin/identity/customer/${enc(customerId)}/face-check`, { method: 'POST', body: { result, note } });
 
+export interface FacePosition {
+  available: boolean;
+  width: number;
+  height: number;
+  faces: { x: number; y: number; w: number; h: number; score: number; points: [number, number][] }[];
+  brightness: number;
+}
+
+/** Where the face is in one small camera frame (counter camera auto-capture). The server keeps nothing. */
+export async function facePosition(frame: Blob): Promise<FacePosition> {
+  const form = new FormData();
+  form.append('file', frame, 'frame.jpg');
+  const token = readToken();
+  const res = await fetch(`${API_URL}/admin/identity/face-position`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: form });
+  if (!res.ok) throw await errorFrom(res);
+  return res.json();
+}
+
 /** Runs the automatic checks again and returns the new results. */
 export const rerunChecks = (customerId: string) => api<DocumentChecks>(`/admin/identity/customer/${enc(customerId)}/checks`, { method: 'POST' });
 

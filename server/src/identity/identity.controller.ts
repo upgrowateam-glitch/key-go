@@ -21,10 +21,14 @@ import { AREA_LABELS, can, type Access, type Area } from '../auth/permissions';
 import { portalBase } from '../common/portal-url';
 import { actorOf, AuditService } from './audit.service';
 import { DocumentChecksService } from './checks/document-checks.service';
+import { findFaces } from './checks/faces';
 import { BookingsService } from '../domain/bookings.service';
 import { isOwnerType, type OwnerType } from './identity-kinds';
 import { IdentityLinksService } from './identity-links.service';
 import { IdentityService, MAX_IDENTITY_BYTES } from './identity.service';
+
+/** One small camera frame for the auto-capture (320 px wide JPEG is about 20 KB). */
+const MAX_FRAME_BYTES = 400 * 1024;
 
 function ensure(me: AuthPayload, area: Area, access: Exclude<Access, 'none'>) {
   if (!can(me.role, area, access)) throw new ForbiddenException(`Your ${me.role} account cannot ${access === 'edit' ? 'change' : 'open'} ${AREA_LABELS[area]}.`);
@@ -114,6 +118,22 @@ export class IdentityController {
     await this.identity.ownerName('customer', id);
     await this.checks.runNow(id);
     return this.checks.results(id);
+  }
+
+  @Post('face-position')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Where the face is in one small camera frame (counter camera auto-capture); nothing is stored' })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_FRAME_BYTES } }))
+  async facePosition(@UploadedFile() file: Express.Multer.File | undefined, @CurrentUser() me: AuthPayload) {
+    if (!can(me.role, 'customers', 'edit') && !can(me.role, 'people', 'edit')) throw new ForbiddenException(`Your ${me.role} account cannot take customer photos.`);
+    if (!file?.buffer?.length) throw new BadRequestException('No camera frame was sent.');
+    if (!/^image\/(jpeg|png|webp)$/.test(file.mimetype)) throw new BadRequestException('The camera frame must be a JPG, PNG or WebP picture.');
+    try {
+      return await findFaces(file.buffer);
+    } catch {
+      throw new BadRequestException('The camera frame could not be read.');
+    }
   }
 
   @Get('customer/:id/aadhaar-photo')

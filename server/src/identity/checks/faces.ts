@@ -294,6 +294,37 @@ export async function readFace(image: Buffer | Rgb, opts: { small?: boolean } = 
   return { vector: await describe(img, faces[0]), faces: faces.length };
 }
 
+export interface FacePosition {
+  /** false when the face models are not on this server (the camera then works by hand only) */
+  available: boolean;
+  width: number;
+  height: number;
+  /** biggest first; box and points in the picture's pixels */
+  faces: { x: number; y: number; w: number; h: number; score: number; points: [number, number][] }[];
+  /** average brightness 0–255 */
+  brightness: number;
+}
+
+/**
+ * Where the faces are in one small camera frame, for the counter camera's auto-capture. Nothing is kept: the frame
+ * is read, the boxes are returned and the pixels are dropped.
+ */
+export async function findFaces(image: Buffer): Promise<FacePosition> {
+  if (!(await models())) return { available: false, width: 0, height: 0, faces: [], brightness: 0 };
+  const img = await toRgb(image, 640);
+  let sum = 0;
+  for (let i = 0; i < img.data.length; i += 3) sum += 0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2];
+  const faces = (await detect(img)).map((f) => ({
+    x: Math.round(f.x),
+    y: Math.round(f.y),
+    w: Math.round(f.w),
+    h: Math.round(f.h),
+    score: Math.round(f.score * 100) / 100,
+    points: f.points.map(([px, py]) => [Math.round(px), Math.round(py)] as [number, number]),
+  }));
+  return { available: true, width: img.width, height: img.height, faces, brightness: Math.round(sum / (img.width * img.height || 1)) };
+}
+
 export function similarityOf(a: Float32Array, b: Float32Array) {
   let s = 0;
   for (let i = 0; i < a.length; i++) s += a[i] * b[i];
