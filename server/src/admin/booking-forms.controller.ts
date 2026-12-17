@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import type { Request } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -7,6 +8,12 @@ import { Can, CurrentUser, type AuthPayload } from '../auth/auth.decorators';
 import { customerSiteBase, portalBase } from '../common/portal-url';
 import { BookingFormsService } from '../domain/booking-forms.service';
 import type { Json } from '../domain/mappers';
+
+/** Where the customer signed from: their address and browser (kept with the signature, as for rental agreements). */
+const signerOf = (req: Request) => ({
+  ip: String(req.headers['x-forwarded-for'] ?? req.ip ?? '').split(',')[0].trim() || undefined,
+  device: String(req.headers['user-agent'] ?? '').slice(0, 200) || undefined,
+});
 
 /** Booking form links staff send to customers, and the requests that come back (Bookings → Booking Forms). */
 @ApiTags('admin')
@@ -61,6 +68,13 @@ export class BookingFormsController {
     return this.forms.carsForRequest(id);
   }
 
+  @Get(':id/signature')
+  @Can('bookings', 'view')
+  @ApiOperation({ summary: 'The customer’s e-signature on a request (drawn or uploaded) with its signing record' })
+  signature(@Param('id') id: string) {
+    return this.forms.signatureOf(id);
+  }
+
   @Post(':id/accept')
   @Can('bookings', 'edit')
   @ApiOperation({ summary: 'Accept a request: add the customer if new and make a quotation for the chosen car' })
@@ -99,8 +113,8 @@ export class PublicBookingFormsController {
 
   @Post()
   @ApiOperation({ summary: 'Send the answers (once); the customer then adds their documents' })
-  submit(@Param('token') token: string, @Body() body: Json) {
-    return this.forms.submit(token, body ?? {});
+  submit(@Param('token') token: string, @Body() body: Json, @Req() req: Request) {
+    return this.forms.submit(token, body ?? {}, signerOf(req));
   }
 
   @Post('documents-link')
@@ -138,8 +152,8 @@ export class PublicBookingFormsController {
   }
 
   @Post('finish')
-  @ApiOperation({ summary: 'Send the request to KeyGo once the required documents are added' })
-  finish(@Param('token') token: string) {
-    return this.forms.finish(token);
+  @ApiOperation({ summary: 'Send the request to KeyGo once the required documents are added and the customer has signed' })
+  finish(@Param('token') token: string, @Body() body: Json, @Req() req: Request) {
+    return this.forms.finish(token, body ?? {}, signerOf(req));
   }
 }

@@ -12,6 +12,7 @@ import { CountryCodeButton, usePhoneValue } from '../kit';
 import { AnswerBox, Bot, ChatBackdrop, Chips, InDock, Me, Typing } from './chatParts';
 import { DocsCard, docsReady, FinishDocs, openUploadPage, useDocSlots, type DocSlot } from './DocsChecklist';
 import { RequestSent } from './RequestSent';
+import { SignCard, type FormSignature, type FormTerms } from './SignatureSheet';
 import { LocationAsk } from './LocationAsk';
 import { FLEET_PHOTOS } from '../../data/fleetPhotos';
 
@@ -37,6 +38,8 @@ export interface FormInfo {
   name?: string;
   phone?: string;
   documents?: DocSlot[];
+  /** KeyGo's rental terms: what the customer agrees to when they sign. */
+  terms?: FormTerms;
 }
 
 interface Car {
@@ -170,6 +173,9 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
   const [sendError, setSendError] = useState('');
+  // the e-signature, the last step after the documents
+  const [signature, setSignature] = useState<FormSignature | null>(null);
+  const [signing, setSigning] = useState(false);
   const scroll = useRef<ScrollView>(null);
   const insets = useSafeAreaInsets();
   const input = useRef<TextInput>(null);
@@ -185,6 +191,8 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   // the documents checklist at the end (refreshed when the customer comes back from the upload page)
   const docSlots = useDocSlots(token, null, current === 'review');
   const canSend = docsReady(docSlots.slots);
+  // once the documents arrive, "complete your documents" is no longer shown
+  const sendProblem = canSend && sendError.startsWith('Please complete your documents') ? '' : sendError;
   const typing = shown !== current;
   const first = (a.name ?? '').split(/\s+/)[0];
   const days = dayCount(a);
@@ -346,10 +354,16 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   };
 
   const submit = async () => {
-    setSending(true);
     setSendError('');
+    // the documents first, then the signature
+    if (!canSend) return setSendError('Please complete your documents upload first.');
+    if (!signature) {
+      setSendError('Please sign first: tap Sign here.');
+      return setSigning(true);
+    }
+    setSending(true);
     try {
-      await api(`/public/booking-forms/${encodeURIComponent(token)}`, { method: 'POST', auth: false, body: formBody() });
+      await api(`/public/booking-forms/${encodeURIComponent(token)}`, { method: 'POST', auth: false, body: { ...formBody(), signature } });
       setSent(true);
     } catch (e) {
       setSendError((e as Error).message);
@@ -661,7 +675,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const inChat = current === 'car';
   const showUntil = STEPS.indexOf(current as Step);
 
-  if (docs && !sent) return <FinishDocs token={token} name={info.name ?? ''} initial={docs} onSent={() => setSent(true)} />;
+  if (docs && !sent) return <FinishDocs token={token} name={info.name ?? ''} initial={docs} terms={info.terms} onSent={() => setSent(true)} />;
 
   if (sent) {
     return (
@@ -735,10 +749,29 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
                     </View>
                   ) : null}
                 </View>
-                <Bot>Last step: upload your documents on KeyGo&apos;s secure page, then come back here and tap Send request.</Bot>
+                <Bot>Next: upload your documents on KeyGo&apos;s secure page, then come back here to sign and send your request.</Bot>
                 <View style={styles.indent}>
                   <DocsCard slots={docSlots.slots} busy={docsBusy} problem={docsProblem} url={docsUrl} onUpload={() => void uploadDocs()} />
                 </View>
+                {canSend ? (
+                  <>
+                    <Bot>{signature ? 'Thank you for signing. Tap Send request below.' : 'Last step: sign to confirm your request. Tap Sign here and draw your signature, or upload a picture of it.'}</Bot>
+                    <View style={styles.indent}>
+                      <SignCard
+                        name={a.name ?? ''}
+                        terms={info.terms}
+                        value={signature}
+                        onChange={(s) => {
+                          setSignature(s);
+                          setSendError('');
+                          setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 80);
+                        }}
+                        open={signing}
+                        onOpenChange={setSigning}
+                      />
+                    </View>
+                  </>
+                ) : null}
               </>
             )}
           </View>
@@ -753,10 +786,11 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
             </View>
           ) : current === 'review' ? (
             <>
-              {sendError ? <Text style={styles.problem}>{sendError}</Text> : null}
-              {!canSend ? <Text style={styles.dockHint}>Upload your documents first, then tap Send request.</Text> : null}
-              <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={sending || !canSend} style={({ pressed }) => [styles.submit, !canSend && styles.submitOff, (sending || pressed) && { opacity: 0.75 }]}>
-                {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={[styles.submitText, !canSend && { color: colors.muted }]}>Send request</Text>}
+              {sendProblem ? <Text style={styles.problem}>{sendProblem}</Text> : null}
+              {!sendProblem && !canSend ? <Text style={styles.dockHint}>Upload your documents, then sign and tap Send request.</Text> : null}
+              {!sendProblem && canSend && !signature ? <Text style={styles.dockHint}>Sign above, then tap Send request.</Text> : null}
+              <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={sending} style={({ pressed }) => [styles.submit, !(canSend && signature) && styles.submitOff, (sending || pressed) && { opacity: 0.75 }]}>
+                {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={[styles.submitText, !(canSend && signature) && { color: colors.muted }]}>Send request</Text>}
               </Pressable>
             </>
           ) : (

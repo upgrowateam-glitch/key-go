@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet
 import { CheckCircle2, Circle, ExternalLink, Paperclip, ShieldCheck } from 'lucide-react-native';
 import { api } from '../../lib/api';
 import { boxShadow, useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
+import { SignCard, type FormSignature, type FormTerms } from './SignatureSheet';
 
 /** One document the form asks for, and whether the customer has uploaded it (from the server). */
 export interface DocSlot {
@@ -106,7 +107,7 @@ export function DocsCard({ slots, busy, problem, url, onUpload }: { slots: DocSl
       <View style={styles.safe}>
         <ShieldCheck size={14} color={colors.success} />
         <Text style={styles.safeText}>
-          {ready ? 'All set. Tap Send request below.' : 'The upload page opens in a new tab. Upload your documents there, then come back to this tab: the list updates by itself.'}
+          {ready ? 'All documents uploaded. Now sign below, then tap Send request.' :'The upload page opens in a new tab. Upload your documents there, then come back to this tab: the list updates by itself.'}
         </Text>
       </View>
     </View>
@@ -117,7 +118,7 @@ export function DocsCard({ slots, busy, problem, url, onUpload }: { slots: DocSl
  * Opened again after tapping Upload documents, before sending: the answers are saved, so only the documents and
  * Send request are left.
  */
-export function FinishDocs({ token, name, initial, onSent }: { token: string; name: string; initial: DocSlot[]; onSent: () => void }) {
+export function FinishDocs({ token, name, initial, terms, onSent }: { token: string; name: string; initial: DocSlot[]; terms?: FormTerms; onSent: () => void }) {
   const colors = useThemeColors();
   const styles = useThemedStyles(makeStyles);
   const { slots } = useDocSlots(token, initial, true);
@@ -126,7 +127,11 @@ export function FinishDocs({ token, name, initial, onSent }: { token: string; na
   const [url, setUrl] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
+  const [signature, setSignature] = useState<FormSignature | null>(null);
+  const [signing, setSigning] = useState(false);
   const ready = docsReady(slots);
+  // once the documents arrive, "complete your documents" is no longer shown
+  const sendProblem = ready && sendError.startsWith('Please complete your documents') ? '' : sendError;
 
   const upload = async () => {
     setBusy(true);
@@ -141,10 +146,15 @@ export function FinishDocs({ token, name, initial, onSent }: { token: string; na
     }
   };
   const send = async () => {
-    setSending(true);
     setSendError('');
+    if (!ready) return setSendError('Please complete your documents upload first.');
+    if (!signature) {
+      setSendError('Please sign first: tap Sign here.');
+      return setSigning(true);
+    }
+    setSending(true);
     try {
-      await api(`/public/booking-forms/${encodeURIComponent(token)}/finish`, { method: 'POST', auth: false });
+      await api(`/public/booking-forms/${encodeURIComponent(token)}/finish`, { method: 'POST', auth: false, body: { signature } });
       onSent();
     } catch (e) {
       setSendError((e as Error).message);
@@ -155,11 +165,12 @@ export function FinishDocs({ token, name, initial, onSent }: { token: string; na
   return (
     <ScrollView contentContainerStyle={styles.finish}>
       <Text style={styles.finishTitle}>Almost done{name ? `, ${name.split(/\s+/)[0]}` : ''}!</Text>
-      <Text style={styles.finishText}>Your answers are saved. Upload your documents, then tap Send request.</Text>
+      <Text style={styles.finishText}>Your answers are saved. Upload your documents, sign, then tap Send request.</Text>
       <DocsCard slots={slots} busy={busy} problem={problem} url={url} onUpload={() => void upload()} />
-      {sendError ? <Text style={styles.problem}>{sendError}</Text> : null}
-      <Pressable accessibilityRole="button" onPress={() => void send()} disabled={!ready || sending} style={[styles.send, (!ready || sending) && styles.sendOff]}>
-        {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={[styles.sendText, !ready && { color: colors.muted }]}>Send request</Text>}
+      {ready ? <SignCard name={name} terms={terms} value={signature} onChange={(s) => (setSignature(s), setSendError(''))} open={signing} onOpenChange={setSigning} /> : null}
+      {sendProblem ? <Text style={styles.problem}>{sendProblem}</Text> : null}
+      <Pressable accessibilityRole="button" onPress={() => void send()} disabled={sending} style={[styles.send, (!ready || !signature || sending) && styles.sendOff]}>
+        {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={[styles.sendText, (!ready || !signature) && { color: colors.muted }]}>Send request</Text>}
       </Pressable>
     </ScrollView>
   );

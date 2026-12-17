@@ -1,5 +1,6 @@
 import { useRouter } from '@/shims/expo-router';
-import { Ban, CalendarCheck, Car, CheckCircle2, Copy, Download, FileText, Link2, MapPin, MessageCircle, Plus, QrCode, RefreshCw, Share2, X } from 'lucide-react-native';
+import { Ban, CalendarCheck, Car, CheckCircle2, Copy, Download, FileText, Link2, MapPin, MessageCircle, PenLine, Plus, QrCode, RefreshCw, Share2, X } from 'lucide-react-native';
+import Svg, { Path } from 'react-native-svg';
 import QRCode from 'qrcode';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,7 +10,7 @@ import { API_URL } from '../../lib/api';
 import { formatDate, formatINR } from '../../lib/format';
 import { joinPhone, splitPhone } from '../../lib/phone';
 import { qrCardPng, shareOrDownload } from './qrCard';
-import { acceptForm, sendFormOnWhatsApp, cancelForm, carsForForm, createForm, declineForm, listForms, type BookingForm, type FormStatus, type FreeCar } from '../../services/bookingForms';
+import { acceptForm, sendFormOnWhatsApp, cancelForm, carsForForm, createForm, declineForm, formSignature, listForms, type BookingForm, type FormSignatureFull, type FormStatus, type FreeCar } from '../../services/bookingForms';
 import { useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 
 const FILTERS = ['Waiting for you', 'Sent links', 'Done', 'All'] as const;
@@ -267,6 +268,8 @@ function FormCard({ form: f, onShare, onCancel, onAccept, onDecline }: { form: B
           ))}
         </View>
       ) : null}
+
+      {f.signature ? <SignatureBlock form={f} /> : null}
 
       {f.status === 'Accepted' ? (
         <Text style={styles.note}>
@@ -574,6 +577,62 @@ function DeclineSheet({ form, onClose, onDone }: { form: BookingForm; onClose: (
   );
 }
 
+/** "Android phone · Chrome", from the browser description saved with the signature. */
+function deviceName(ua?: string) {
+  if (!ua) return '';
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Windows/.test(ua) ? 'Windows computer' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux computer' : '';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '';
+  return [os, browser].filter(Boolean).join(' · ');
+}
+
+/** The customer's e-signature on the request (drawn or an uploaded picture), with who signed, when and on what device. */
+function SignatureBlock({ form }: { form: BookingForm }) {
+  const styles = useThemedStyles(makeStyles);
+  const colors = useThemeColors();
+  const [sig, setSig] = useState<FormSignatureFull | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    formSignature(form.id).then(
+      (s) => live && setSig(s),
+      (e: Error) => live && setError(e.message)
+    );
+    return () => {
+      live = false;
+    };
+  }, [form.id]);
+  const meta = form.signature!;
+  const device = deviceName(sig?.device ?? meta.device);
+  return (
+    <View style={styles.sigWrap}>
+      <View style={styles.sigHead}>
+        <PenLine size={15} color={colors.primaryText} />
+        <Text style={styles.sigTitle}>E-signature</Text>
+        <Text style={styles.sigKind}>{meta.kind === 'image' ? 'Uploaded picture' : 'Drawn by the customer'}</Text>
+      </View>
+      <View style={[styles.sigBox, meta.kind === 'image' && { backgroundColor: '#FFFFFF' }]}>
+        {sig?.kind === 'drawn' && sig.path && sig.width && sig.height ? (
+          <Svg width="100%" height="100%" viewBox={`0 0 ${sig.width} ${sig.height}`} accessibilityLabel={`Signature of ${meta.signedBy ?? 'the customer'}`}>
+            <Path d={sig.path} stroke={colors.txt} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
+          </Svg>
+        ) : sig?.kind === 'image' && sig.image ? (
+          <Image source={{ uri: sig.image }} style={{ width: '100%', height: '100%' }} resizeMode="contain" accessibilityLabel={`Signature of ${meta.signedBy ?? 'the customer'}`} />
+        ) : error ? (
+          <Text style={styles.sigMeta}>{error}</Text>
+        ) : (
+          <ActivityIndicator color={colors.primaryText} />
+        )}
+      </View>
+      <Text style={styles.sigMeta}>
+        Signed by {meta.signedBy || 'the customer'}
+        {meta.signedAt ? ` on ${when(meta.signedAt)}` : ''}
+        {device ? ` · ${device}` : ''}
+        {sig?.termsVersion ? ` · agreed to rental terms v${sig.termsVersion}` : ''}
+      </Text>
+    </View>
+  );
+}
+
 /** How far the customer is with their documents (they upload them on KeyGo's upload page after sending the form). */
 function docsLine(d: NonNullable<BookingForm['docs']>, colors: ThemeColors) {
   const tone = (c: string, bg: string) => ({ color: c, bg, border: c });
@@ -595,6 +654,12 @@ const makeStyles = (colors: ThemeColors) =>
     cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 4 },
     name: { color: colors.txt, fontSize: 16, fontWeight: '700' },
     sub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+    sigWrap: { marginTop: 10, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 8 },
+    sigHead: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+    sigTitle: { color: colors.txt, fontSize: 13.5, fontWeight: '800' },
+    sigKind: { color: colors.muted, fontSize: 12.5 },
+    sigBox: { height: 110, maxWidth: 420, width: '100%', borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.bg, padding: 8, alignItems: 'center', justifyContent: 'center' },
+    sigMeta: { color: colors.muted, fontSize: 12.5, lineHeight: 18 },
     answers: { marginTop: 10, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 8, gap: 4 },
     answerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     answerKey: { color: colors.muted, fontSize: 13, width: 112 },

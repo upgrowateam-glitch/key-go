@@ -62,6 +62,24 @@ export interface BookingForm {
   docs?: { needed: number; uploaded: number; verified: number; rejected: number };
   customerAdded?: boolean;
   assignedVehicleName?: string;
+  /** The customer's e-signature (the list carries who and when; the picture comes from formSignature). */
+  signature?: { kind: 'drawn' | 'image'; signedBy?: string; signedAt?: string; device?: string; ip?: string };
+}
+
+/** The signature itself: drawn lines (SVG path in a width × height box) or an uploaded picture, with its signing record. */
+export interface FormSignatureFull {
+  kind: 'drawn' | 'image';
+  path?: string;
+  width?: number;
+  height?: number;
+  image?: string;
+  signedBy?: string;
+  signedAt?: string;
+  statement?: string;
+  termsVersion?: number;
+  device?: string;
+  ip?: string;
+  hash?: string;
 }
 
 export interface FreeCar {
@@ -92,4 +110,5 @@ export const cancelForm = (id: string) => api<BookingForm>(`/admin/booking-forms
 export const carsForForm = (id: string) => api<FreeCar[]>(`/admin/booking-forms/${encodeURIComponent(id)}/cars`);
 export const acceptForm = (id: string, vehicleId: string) =>
   api<{ form: BookingForm; bookingId: string; customerId: string; customerAdded: boolean }>(`/admin/booking-forms/${encodeURIComponent(id)}/accept`, { method: 'POST', body: { vehicleId } });
+export const formSignature = (id: string) => api<FormSignatureFull>(`/admin/booking-forms/${encodeURIComponent(id)}/signature`);
 export const declineForm = (id: string, reason: string) => api<BookingForm>(`/admin/booking-forms/${encodeURIComponent(id)}/decline`, { method: 'POST', body: { reason } });

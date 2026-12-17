@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, GoneException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { addDays, dateTime, daysBetween, isIsoDate, parseClock, todayIst } from '../common/dates';
@@ -16,6 +16,7 @@ import { kindLabel } from '../identity/identity-kinds';
 import { aadhaarValid, readAadhaar, readLicence, readText } from '../identity/ocr';
 import { encrypt } from '../common/crypto';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
+import { DEFAULT_TERMS, SETTING_TERMS } from './defaults';
 
 /** Collection of booking form links and the requests customers send through them. */
 const FORMS = 'bookingForms';
@@ -69,6 +70,45 @@ export interface FormAnswers {
   aadhaarLast4?: string;
   /** Document photos sent with the answers. */
   documents?: string[];
+}
+
+/** Who signed the form and from where (the address and browser, as with rental agreements). */
+export interface FormSigner {
+  ip?: string;
+  device?: string;
+}
+
+const MAX_SIGNATURE_IMAGE = 400_000;
+const SIGN_FIRST = 'Please sign before sending your request. If you do not see the Sign button, reload this page.';
+
+/**
+ * The customer's e-signature from the form: drawn on the pad (SVG path in a box of width × height) or an uploaded
+ * picture of their signature (a small PNG, JPEG or WebP data URL). Anything else is refused.
+ */
+function checkSignature(v: unknown): Json {
+  if (!v || typeof v !== 'object') throw new BadRequestException(SIGN_FIRST);
+  const s = v as Json;
+  if (s.kind === 'drawn') {
+    const path = typeof s.path === 'string' ? s.path.trim() : '';
+    const width = Number(s.width);
+    const height = Number(s.height);
+    if (path.length < 10 || path.length > 150_000 || !/^[MLQl0-9.\s-]+$/.test(path)) throw new BadRequestException('Please draw your signature again.');
+    if (!(width >= 20 && width <= 5000 && height >= 10 && height <= 5000)) throw new BadRequestException('Please draw your signature again.');
+    return { kind: 'drawn', path, width: Math.round(width), height: Math.round(height) };
+  }
+  if (s.kind === 'image') {
+    const image = typeof s.image === 'string' ? s.image : '';
+    const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);
+    if (!m || image.length > MAX_SIGNATURE_IMAGE) throw new BadRequestException('Please upload a smaller picture of your signature (PNG or JPG).');
+    const head = Buffer.from(m[2].slice(0, 24), 'base64');
+    const ok =
+      (m[1] === 'png' && head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) ||
+      (m[1] === 'jpeg' && head[0] === 0xff && head[1] === 0xd8) ||
+      (m[1] === 'webp' && head.subarray(8, 12).toString('latin1') === 'WEBP');
+    if (!ok) throw new BadRequestException('That file is not a picture. Please upload a PNG or JPG of your signature.');
+    return { kind: 'image', image };
+  }
+  throw new BadRequestException(SIGN_FIRST);
 }
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -168,7 +208,10 @@ export class BookingFormsService {
     // how far each customer is with their documents (uploaded on KeyGo's upload page after sending the form)
     const ids = [...new Set(all.map((f) => f.customerId).filter((x): x is string => typeof x === 'string'))];
     const docs = ids.length ? await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: { in: ids } }, select: { ownerId: true, kind: true, status: true } }) : [];
-    return all.map(({ pendingDocs: _p, portal: _s, ...rest }) => {
+    return all.map(({ pendingDocs: _p, portal: _s, signature: sig, ...form }) => {
+      // the list carries only who signed and when; the picture itself is loaded on its own (GET :id/signature)
+      const s = sig && typeof sig === 'object' ? (sig as Json) : null;
+      const rest: Json = s ? { ...form, signature: { kind: s.kind, signedBy: s.signedBy, signedAt: s.signedAt, device: s.device, ip: s.ip } } : form;
       if (typeof rest.customerId !== 'string') return rest;
       const needed = ['selfie', 'id_front', ...((rest.answers as Json | undefined)?.hasLicence === 'Yes' ? ['dl_front'] : [])];
       const mine = docs.filter((d) => d.ownerId === rest.customerId && needed.includes(d.kind));
@@ -301,10 +344,11 @@ export class BookingFormsService {
     if (f.status === 'Submitted' || f.status === 'Accepted') {
       return { status: 'Sent', expiresAt: f.expiresAt, name: text((f.answers as Json | undefined)?.name, 80).split(/\s+/)[0], phone: (f.answers as Json | undefined)?.phone };
     }
-    const [company, branches, policies] = await Promise.all([
+    const [company, branches, policies, terms] = await Promise.all([
       this.store.setting<Json>('settings.company', {}),
       this.store.setting<unknown>('settings.branches', []),
       this.bookings.bookingPolicies(),
+      this.terms(),
     ]);
     const active = (Array.isArray(branches) ? branches : [])
       .filter((b): b is Json => !!b && typeof b === 'object' && (b as Json).active !== false && !!text((b as Json).name, 80))
@@ -321,6 +365,8 @@ export class BookingFormsService {
       branches: active,
       minDriverAge: Number((policies as Json).minDriverAge) || 18,
       today: todayIst(),
+      // what the customer agrees to when they sign (Rental Agreements → Terms)
+      terms,
       ...(f.status === 'Documents' ? { name: (f.answers as Json)?.name, documents: await this.docSlots(f) } : {}),
     };
   }
@@ -360,12 +406,13 @@ export class BookingFormsService {
     return { documents: f.status === 'Documents' ? await this.docSlots(f) : [] };
   }
 
-  async submit(token: string, body: Json) {
+  async submit(token: string, body: Json, signer: FormSigner = {}) {
     const f = await this.openForm(token, ['Open', 'Documents']);
     const a = await this.checkAnswers(body);
-    if (f.status !== 'Documents' || typeof f.customerId !== 'string') throw new BadRequestException('Tap Upload documents and add your documents first.');
+    if (f.status !== 'Documents' || typeof f.customerId !== 'string') throw new BadRequestException('Please complete your documents upload first.');
     const missing = (await this.docSlots({ ...f, answers: a as unknown as Json })).filter((d) => d.required && !d.added);
-    if (missing.length) throw new BadRequestException(`Please upload: ${missing.map((d) => d.label).join(', ')}.`);
+    if (missing.length) throw new BadRequestException(`Please complete your documents upload first: ${missing.map((d) => d.label).join(', ')}.`);
+    const signature = await this.signed(body.signature, a.name, signer);
     if (a.vehicleId) {
       const free = await this.freeCars(a.pickupDate, a.pickupTime, a.returnDate, a.returnTime);
       const car = free.find((c) => c.id === a.vehicleId);
@@ -402,6 +449,7 @@ export class BookingFormsService {
       customerId: customer.id,
       customerAdded: f.customerAdded ?? customer.added,
       pendingDocs: {},
+      signature,
     });
     await this.store.notify({
       type: 'booking',
@@ -450,12 +498,13 @@ export class BookingFormsService {
   }
 
   /** Sends the request to KeyGo once the required documents are added. */
-  async finish(token: string) {
+  async finish(token: string, body: Json = {}, signer: FormSigner = {}) {
     const f = await this.openForm(token, ['Documents']);
     const a = f.answers as FormAnswers;
     const missing = (await this.docSlots(f)).filter((d) => d.required && !d.added);
-    if (missing.length) throw new BadRequestException(`Please add: ${missing.map((d) => d.label).join(', ')}.`);
-    const saved = await this.store.patch(FORMS, f.id as string, { status: 'Submitted', submittedAt: new Date().toISOString() });
+    if (missing.length) throw new BadRequestException(`Please complete your documents upload first: ${missing.map((d) => d.label).join(', ')}.`);
+    const signature = await this.signed(body.signature, a.name, signer);
+    const saved = await this.store.patch(FORMS, f.id as string, { status: 'Submitted', submittedAt: new Date().toISOString(), signature });
     await this.store.notify({
       type: 'booking',
       title: 'New booking form request',
@@ -486,6 +535,40 @@ export class BookingFormsService {
   }
 
   // ---------------------------------------------------------------- helpers
+
+  /** The terms in force (Rental Agreements → Terms): what the customer agrees to when they sign the form. */
+  private async terms() {
+    const doc = await this.store.setting<Json>(SETTING_TERMS, DEFAULT_TERMS as unknown as Json);
+    const clauses = (Array.isArray(doc?.clauses) ? (doc.clauses as Json[]) : (DEFAULT_TERMS.clauses as unknown as Json[]))
+      .filter((c) => c.active !== false)
+      .map((c) => ({ title: text(c.title, 200), body: text(c.body, 4000) }))
+      .filter((c) => c.body);
+    return { version: Number(doc?.version) || 1, clauses };
+  }
+
+  /** The checked signature with its signing record: who, when, from which address and browser, the terms version and a fingerprint. */
+  private async signed(v: unknown, name: string, signer: FormSigner): Promise<Json> {
+    const sig = checkSignature(v);
+    const terms = await this.terms();
+    const data = String(sig.kind === 'drawn' ? sig.path : sig.image);
+    return {
+      ...sig,
+      signedBy: text(name, 80),
+      signedAt: new Date().toISOString(),
+      statement: 'I confirm my details are correct and I agree to the rental terms.',
+      termsVersion: terms.version,
+      ...(signer.ip ? { ip: signer.ip.slice(0, 60) } : {}),
+      ...(signer.device ? { device: signer.device.slice(0, 200) } : {}),
+      hash: createHash('sha256').update(data).digest('hex'),
+    };
+  }
+
+  /** The customer's signature on a request, for staff (Bookings → Booking Forms). */
+  async signatureOf(id: string) {
+    const f = await this.mustGet(id);
+    if (!f.signature || typeof f.signature !== 'object') throw new NotFoundException('This request was not signed.');
+    return f.signature as Json;
+  }
 
   private withStatus(f: Json): Json {
     const expired = f.status === 'Open' && Date.parse(String(f.expiresAt)) < Date.now();
