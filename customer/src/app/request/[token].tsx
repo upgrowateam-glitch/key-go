@@ -165,9 +165,9 @@ function FormPage({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
         ) : !info ? (
           <ActivityIndicator color={colors.primaryText} style={{ marginTop: 60 }} />
         ) : info.status === 'Sent' ? (
-          // opened again after sending: the button to upload documents
+          // opened again after sending (the upload button only while a required document is missing)
           <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-            <RequestSent token={token!} name={info.name} phone={info.phone ? joinPhone(splitPhone(info.phone).country, splitPhone(info.phone).national) || info.phone : undefined} />
+            <RequestSent token={token!} docsMissing={info.docsMissing === true} name={info.name} phone={info.phone ? joinPhone(splitPhone(info.phone).country, splitPhone(info.phone).national) || info.phone : undefined} />
           </ScrollView>
         ) : (
           <RequestChat token={token!} info={info} />

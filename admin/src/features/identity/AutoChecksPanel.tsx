@@ -154,7 +154,7 @@ export function AutoChecksPanel({ customerId, state, onChanged }: { customerId: 
     </Text>
   );
 
-  const block = (icon: React.ReactNode, title: string, look: Look | undefined, body: React.ReactNode) => (
+  const block = (icon: React.ReactNode, title: string, look: Look | undefined, body: React.ReactNode, action?: React.ReactNode) => (
     <View
       style={{
         gap: 6,
@@ -172,6 +172,7 @@ export function AutoChecksPanel({ customerId, state, onChanged }: { customerId: 
         {icon}
         <Text style={{ color: colors.txt, fontSize: 14, fontWeight: '800' }}>{title}</Text>
         {look ? <Badge label={look.label} tone={look.tone} /> : <Badge label="Nothing to check yet" tone="neutral" />}
+        {action ? <View style={{ marginLeft: 'auto' }}>{action}</View> : null}
       </View>
       {body}
       {look?.help ? <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>{look.help}</Text> : null}
@@ -276,6 +277,14 @@ export function AutoChecksPanel({ customerId, state, onChanged }: { customerId: 
             })}
             <Text style={{ color: colors.muted, fontSize: 11.5 }}>Above 40% is usually the same person. Old or tiny ID photos score lower. Use the face check below to decide.</Text>
           </View>
+        ) : null,
+        running || busy ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 }}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={{ color: colors.muted, fontSize: 12 }}>Matching faces…</Text>
+          </View>
+        ) : canReview ? (
+          <Button label="Match faces again" size="sm" variant="outline" icon={(c) => <ScanFace size={13} color={c} />} onPress={again} />
         ) : null
       )}
     </Card>

@@ -37,6 +37,8 @@ export interface FormInfo {
   /** Set when the answers were already sent: the first name (and the phone when status is 'Sent'). */
   name?: string;
   phone?: string;
+  /** Status 'Sent' only: a required document is still missing (older requests), so the page shows the upload button. */
+  docsMissing?: boolean;
   documents?: DocSlot[];
   /** KeyGo's rental terms: what the customer agrees to when they sign. */
   terms?: FormTerms;

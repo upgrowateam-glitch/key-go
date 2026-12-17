@@ -345,9 +345,10 @@ export class BookingFormsService {
 
   async describe(token: string) {
     const f = await this.openForm(token, ['Open', 'Documents', 'Submitted', 'Accepted']);
-    // already sent: the page shows "Request sent" with the button to upload documents
+    // already sent: the page shows "Request sent" (and the upload button only while a required document is missing)
     if (f.status === 'Submitted' || f.status === 'Accepted') {
-      return { status: 'Sent', expiresAt: f.expiresAt, name: text((f.answers as Json | undefined)?.name, 80).split(/\s+/)[0], phone: (f.answers as Json | undefined)?.phone };
+      const docsMissing = typeof f.customerId !== 'string' || (await this.docSlots(f)).some((d) => d.required && !d.added);
+      return { status: 'Sent', expiresAt: f.expiresAt, name: text((f.answers as Json | undefined)?.name, 80).split(/\s+/)[0], phone: (f.answers as Json | undefined)?.phone, docsMissing };
     }
     const [company, branches, policies, terms] = await Promise.all([
       this.store.setting<Json>('settings.company', {}),
