@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CheckCircle2, Circle, ExternalLink, Paperclip, ShieldCheck } from 'lucide-react-native';
+import { CircleAlert, CheckCircle2, Circle, ExternalLink, Paperclip, ShieldCheck } from 'lucide-react-native';
 import { api } from '../../lib/api';
 import { boxShadow, useThemeColors, useThemedStyles, type ThemeColors } from '../../theme';
 import { SignCard, type FormSignature, type FormTerms } from './SignatureSheet';
@@ -14,9 +14,24 @@ export interface DocSlot {
   /** Already checked by KeyGo: nothing to send. */
   checked: boolean;
   photoOnly: boolean;
+  /** The Aadhaar was uploaded but KeyGo could not read its QR code: the QR side must be uploaded again. */
+  qrNotRead?: boolean;
 }
 
-export const docsReady = (slots: DocSlot[] | null) => !!slots?.length && slots.every((s) => !s.required || s.added);
+/** Every required document is uploaded. */
+export const docsUploaded = (slots: DocSlot[] | null) => !!slots?.length && slots.every((s) => !s.required || s.added);
+/** The Aadhaar QR code could not be read. */
+export const aadhaarQrBad = (slots: DocSlot[] | null) => !!slots?.some((s) => s.qrNotRead);
+/** Uploaded, and the Aadhaar QR code was read: the customer can sign and send. */
+export const docsReady = (slots: DocSlot[] | null) => docsUploaded(slots) && !aadhaarQrBad(slots);
+
+export const DOCS_FIRST = 'Please complete your documents upload first.';
+export const QR_AGAIN = "We can't read your Aadhaar QR code. Please re-upload a clear photo of the Aadhaar side with the big QR code (or your e-Aadhaar PDF).";
+
+/** What stops Send request on the documents side, or '' when the documents are fine. */
+export const docsProblem = (slots: DocSlot[] | null) => (!docsUploaded(slots) ? DOCS_FIRST : aadhaarQrBad(slots) ? QR_AGAIN : '');
+/** A documents message that is no longer true (the documents arrived, or the QR was read): it is not shown. */
+export const staleDocsMessage = (slots: DocSlot[] | null, message: string) => (message.startsWith('Please complete your documents') && docsUploaded(slots)) || (message.startsWith("We can't read your Aadhaar") && !aadhaarQrBad(slots));
 
 /**
  * Opens KeyGo's upload page (/verify) in a new tab, so the chat stays open in this one. The tab is opened straight
@@ -74,26 +89,36 @@ export function DocsCard({ slots, busy, problem, url, onUpload }: { slots: DocSl
   const styles = useThemedStyles(makeStyles);
   const needed = slots?.filter((s) => s.required) ?? [];
   const ready = docsReady(slots);
+  const qrBad = docsUploaded(slots) && aadhaarQrBad(slots);
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Your documents</Text>
       {needed.length ? (
         <View style={{ gap: 7 }}>
-          {needed.map((s) => (
-            <View key={s.kind} style={styles.row} accessibilityLabel={`${s.label}: ${s.added ? 'uploaded' : 'not uploaded yet'}`}>
-              {s.added ? <CheckCircle2 size={18} color={colors.success} /> : <Circle size={18} color={colors.muted} />}
-              <Text style={[styles.rowText, s.added && { color: colors.txt }]}>{s.label}</Text>
-              <Text style={[styles.state, { color: s.checked ? colors.success : s.added ? colors.primaryText : colors.muted }]}>{s.checked ? 'Checked' : s.added ? 'Uploaded' : 'Needed'}</Text>
-            </View>
-          ))}
+          {needed.map((s) => {
+            const bad = s.added && s.qrNotRead;
+            return (
+              <View key={s.kind} style={styles.row} accessibilityLabel={`${s.label}: ${bad ? 'QR code not read, upload again' : s.added ? 'uploaded' : 'not uploaded yet'}`}>
+                {bad ? <CircleAlert size={18} color={colors.danger} /> : s.added ? <CheckCircle2 size={18} color={colors.success} /> : <Circle size={18} color={colors.muted} />}
+                <Text style={[styles.rowText, s.added && { color: colors.txt }]}>{s.label}</Text>
+                <Text style={[styles.state, { color: bad ? colors.danger : s.checked ? colors.success : s.added ? colors.primaryText : colors.muted }]}>{bad ? 'QR not read' : s.checked ? 'Checked' : s.added ? 'Uploaded' : 'Needed'}</Text>
+              </View>
+            );
+          })}
         </View>
       ) : (
         <Text style={styles.text}>Your Aadhaar or ID card, driving licence (if you drive) and a selfie.</Text>
       )}
+      {qrBad ? (
+        <View style={styles.qrBox}>
+          <CircleAlert size={17} color={colors.danger} />
+          <Text style={styles.qrText}>{QR_AGAIN} Hold the phone close and crop close around the QR code.</Text>
+        </View>
+      ) : null}
       {problem ? <Text style={styles.problem}>{problem}</Text> : null}
       <Pressable accessibilityRole="button" onPress={onUpload} disabled={busy} style={({ pressed }) => [ready ? styles.buttonSoft : styles.button, (busy || pressed) && { opacity: 0.8 }]}>
         {busy ? <ActivityIndicator color={ready ? colors.primaryText : colors.onPrimary} /> : <Paperclip size={17} color={ready ? colors.primaryText : colors.onPrimary} />}
-        <Text style={ready ? styles.buttonSoftText : styles.buttonText}>{busy ? 'Opening…' : ready ? 'Upload more documents' : 'Upload documents'}</Text>
+        <Text style={ready ? styles.buttonSoftText : styles.buttonText}>{busy ? 'Opening…' : qrBad ? 'Re-upload Aadhaar QR side' : ready ? 'Upload more documents' : 'Upload documents'}</Text>
       </Pressable>
       {url && Platform.OS === 'web'
         ? // the new tab was blocked: a plain link the customer can tap
@@ -107,7 +132,7 @@ export function DocsCard({ slots, busy, problem, url, onUpload }: { slots: DocSl
       <View style={styles.safe}>
         <ShieldCheck size={14} color={colors.success} />
         <Text style={styles.safeText}>
-          {ready ? 'All documents uploaded. Now sign below, then tap Send request.' :'The upload page opens in a new tab. Upload your documents there, then come back to this tab: the list updates by itself.'}
+          {ready ? 'All documents uploaded. Now sign below, then tap Send request.' : 'The upload page opens in a new tab. Upload your documents there, then come back to this tab: the list updates by itself.'}
         </Text>
       </View>
     </View>
@@ -131,7 +156,7 @@ export function FinishDocs({ token, name, initial, terms, onSent }: { token: str
   const [signing, setSigning] = useState(false);
   const ready = docsReady(slots);
   // once the documents arrive, "complete your documents" is no longer shown
-  const sendProblem = ready && sendError.startsWith('Please complete your documents') ? '' : sendError;
+  const sendProblem = staleDocsMessage(slots, sendError) ? '' : sendError;
 
   const upload = async () => {
     setBusy(true);
@@ -147,7 +172,8 @@ export function FinishDocs({ token, name, initial, terms, onSent }: { token: str
   };
   const send = async () => {
     setSendError('');
-    if (!ready) return setSendError('Please complete your documents upload first.');
+    const docsStop = docsProblem(slots);
+    if (docsStop) return setSendError(docsStop);
     if (!signature) {
       setSendError('Please sign first: tap Sign here.');
       return setSigning(true);
@@ -193,6 +219,8 @@ const makeStyles = (colors: ThemeColors) =>
     rowText: { flex: 1, color: colors.muted, fontSize: 14, fontWeight: '600' },
     state: { fontSize: 12.5, fontWeight: '800' },
     problem: { color: colors.danger, fontSize: 13 },
+    qrBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', borderWidth: 1, borderColor: colors.danger, borderRadius: 12, padding: 10 },
+    qrText: { flex: 1, color: colors.danger, fontSize: 13, lineHeight: 18, fontWeight: '600' },
     button: { flexDirection: 'row', gap: 8, height: 48, borderRadius: 24, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
     buttonText: { color: colors.onPrimary, fontSize: 15, fontWeight: '800' },
     buttonSoft: { flexDirection: 'row', gap: 8, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },

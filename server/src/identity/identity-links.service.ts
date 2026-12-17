@@ -106,6 +106,8 @@ export class IdentityLinksService {
     const saved = await this.identity.upload(l.ownerType, l.ownerId, kind, file, l.actor, l.via);
     // an ID card side: tell the customer at once whether KeyGo could read the Aadhaar QR code
     const check = l.ownerType === 'customer' && (kind === 'id_front' || kind === 'id_back') ? await this.checks.quickQr(l.ownerId, file).catch(() => undefined) : undefined;
+    // kept, so a booking form is not sent until an Aadhaar QR could be read
+    if (check?.qr) await this.checks.rememberQuickQr(l.ownerId, kind, check.qr).catch(() => undefined);
     return { kind: saved.kind, label: saved.label, status: saved.status, ...(check ? { check } : {}) };
   }
 }

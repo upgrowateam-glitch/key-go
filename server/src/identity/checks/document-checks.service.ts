@@ -37,6 +37,12 @@ type QrFind = { status: 'found'; qr: AadhaarQr; doc: Doc } | { status: 'old_qr' 
 /** What kind of text a QR held, without its content (for the log). */
 const shapeOf = (t: string) => `${t.length} characters, ${/^\d+$/.test(t.trim()) ? 'digits only' : /^https?:/i.test(t) ? 'a web address' : t.trim().startsWith('<') ? 'XML' : 'text'}`;
 
+/** The instant QR result of each uploaded Aadhaar side, kept per customer and side with the file it was read from. */
+const QUICK_QR = 'aadhaarQuickQr';
+/** Results that mean KeyGo could read the Aadhaar QR (staff check the unconfirmed and older ones). */
+const QR_READ = ['found', 'found_unsigned', 'old_qr'];
+export type QuickQrResult = 'found' | 'found_unsigned' | 'old_qr' | 'other_qr' | 'locked' | 'not_found';
+
 const isoDay = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
 async function withTime<T>(job: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -158,6 +164,33 @@ export class DocumentChecksService implements OnModuleInit {
     });
     const qr = await withTime(job, 15_000, 'not_found' as const);
     return { qr };
+  }
+
+  /** Keeps the instant QR result of an Aadhaar side just uploaded (tied to that file, so a new upload replaces it). */
+  async rememberQuickQr(customerId: string, kind: string, result: QuickQrResult) {
+    const doc = await this.prisma.identityDocument.findUnique({ where: { ownerType_ownerId_kind: { ownerType: 'customer', ownerId: customerId, kind } }, select: { fileId: true } });
+    if (!doc) return;
+    const id = `${customerId}:${kind}`;
+    const data = { id, customerId, kind, fileId: doc.fileId, result, at: new Date().toISOString() };
+    await this.prisma.appRecord.upsert({ where: { collection_id: { collection: QUICK_QR, id } }, create: { collection: QUICK_QR, id, data }, update: { data } });
+  }
+
+  /**
+   * Could KeyGo read the customer's Aadhaar QR on the sides they uploaded? 'read' when one side's QR was read (or KeyGo
+   * already verified the card), 'not_read' when the uploaded sides were tried and none could be read, 'unknown' when
+   * nothing was tried (no Aadhaar yet, or uploaded before this check existed).
+   */
+  async aadhaarQrState(customerId: string): Promise<'read' | 'not_read' | 'unknown'> {
+    const docs = await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: customerId, kind: { in: ['id_front', 'id_back'] } }, select: { kind: true, fileId: true, status: true } });
+    if (!docs.length) return 'unknown';
+    if (docs.some((d) => d.status === 'VERIFIED')) return 'read';
+    const rows = await this.prisma.appRecord.findMany({ where: { collection: QUICK_QR, id: { in: docs.map((d) => `${customerId}:${d.kind}`) } } });
+    // only results read from the file that is there now
+    const results = docs
+      .map((d) => rows.map((r) => r.data as { kind?: string; fileId?: string; result?: string }).find((r) => r.kind === d.kind && r.fileId === d.fileId)?.result)
+      .filter((r): r is string => !!r);
+    if (results.some((r) => QR_READ.includes(r))) return 'read';
+    return results.length ? 'not_read' : 'unknown';
   }
 
   // ---------------------------------------------------------------- the checks

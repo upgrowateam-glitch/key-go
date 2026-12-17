@@ -10,7 +10,7 @@ import { addDaysYmd, textToYmd, todayYmd, ymdToText } from '../ui/DateCalendar';
 import { DateField } from '../ui/DateField';
 import { CountryCodeButton, usePhoneValue } from '../kit';
 import { AnswerBox, Bot, ChatBackdrop, Chips, InDock, Me, Typing } from './chatParts';
-import { DocsCard, docsReady, FinishDocs, openUploadPage, useDocSlots, type DocSlot } from './DocsChecklist';
+import { aadhaarQrBad, DocsCard, docsProblem as docsStopReason, docsReady, FinishDocs, openUploadPage, staleDocsMessage, useDocSlots, type DocSlot } from './DocsChecklist';
 import { RequestSent } from './RequestSent';
 import { SignCard, type FormSignature, type FormTerms } from './SignatureSheet';
 import { LocationAsk } from './LocationAsk';
@@ -192,7 +192,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const docSlots = useDocSlots(token, null, current === 'review');
   const canSend = docsReady(docSlots.slots);
   // once the documents arrive, "complete your documents" is no longer shown
-  const sendProblem = canSend && sendError.startsWith('Please complete your documents') ? '' : sendError;
+  const sendProblem = staleDocsMessage(docSlots.slots, sendError) ? '' : sendError;
   const typing = shown !== current;
   const first = (a.name ?? '').split(/\s+/)[0];
   const days = dayCount(a);
@@ -356,7 +356,8 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
   const submit = async () => {
     setSendError('');
     // the documents first, then the signature
-    if (!canSend) return setSendError('Please complete your documents upload first.');
+    const docsStop = docsStopReason(docSlots.slots);
+    if (docsStop) return setSendError(docsStop);
     if (!signature) {
       setSendError('Please sign first: tap Sign here.');
       return setSigning(true);
@@ -787,7 +788,7 @@ export function RequestChat({ token, info }: { token: string; info: FormInfo }) 
           ) : current === 'review' ? (
             <>
               {sendProblem ? <Text style={styles.problem}>{sendProblem}</Text> : null}
-              {!sendProblem && !canSend ? <Text style={styles.dockHint}>Upload your documents, then sign and tap Send request.</Text> : null}
+              {!sendProblem && !canSend ? <Text style={styles.dockHint}>{aadhaarQrBad(docSlots.slots) ? 'Re-upload the Aadhaar QR side, then sign and tap Send request.' : 'Upload your documents, then sign and tap Send request.'}</Text> : null}
               {!sendProblem && canSend && !signature ? <Text style={styles.dockHint}>Sign above, then tap Send request.</Text> : null}
               <Pressable accessibilityRole="button" onPress={() => void submit()} disabled={sending} style={({ pressed }) => [styles.submit, !(canSend && signature) && styles.submitOff, (sending || pressed) && { opacity: 0.75 }]}>
                 {sending ? <ActivityIndicator color={colors.onHighlight} /> : <Text style={[styles.submitText, !(canSend && signature) && { color: colors.muted }]}>Send request</Text>}

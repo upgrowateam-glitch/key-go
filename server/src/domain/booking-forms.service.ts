@@ -17,6 +17,10 @@ import { aadhaarValid, readAadhaar, readLicence, readText } from '../identity/oc
 import { encrypt } from '../common/crypto';
 import { WhatsAppService } from '../whatsapp/whatsapp.service';
 import { DEFAULT_TERMS, SETTING_TERMS } from './defaults';
+import { DocumentChecksService } from '../identity/checks/document-checks.service';
+
+/** Shown when the uploaded Aadhaar sides were tried and no QR code could be read. */
+const QR_NOT_READ = "We can't read your Aadhaar QR code. Please re-upload a clear photo of the Aadhaar side with the big QR code (or your e-Aadhaar PDF), then tap Send request.";
 
 /** Collection of booking form links and the requests customers send through them. */
 const FORMS = 'bookingForms';
@@ -137,6 +141,7 @@ export class BookingFormsService {
     private readonly identity: IdentityService,
     private readonly whatsapp: WhatsAppService,
     private readonly links: IdentityLinksService,
+    private readonly checks: DocumentChecksService,
   ) {}
 
   /** The WhatsApp message with the link (also used by the admin app when it opens WhatsApp itself). */
@@ -412,6 +417,7 @@ export class BookingFormsService {
     if (f.status !== 'Documents' || typeof f.customerId !== 'string') throw new BadRequestException('Please complete your documents upload first.');
     const missing = (await this.docSlots({ ...f, answers: a as unknown as Json })).filter((d) => d.required && !d.added);
     if (missing.length) throw new BadRequestException(`Please complete your documents upload first: ${missing.map((d) => d.label).join(', ')}.`);
+    if ((await this.aadhaarQr({ ...f, answers: a as unknown as Json })) === 'not_read') throw new BadRequestException(QR_NOT_READ);
     const signature = await this.signed(body.signature, a.name, signer);
     if (a.vehicleId) {
       const free = await this.freeCars(a.pickupDate, a.pickupTime, a.returnDate, a.returnTime);
@@ -503,6 +509,7 @@ export class BookingFormsService {
     const a = f.answers as FormAnswers;
     const missing = (await this.docSlots(f)).filter((d) => d.required && !d.added);
     if (missing.length) throw new BadRequestException(`Please complete your documents upload first: ${missing.map((d) => d.label).join(', ')}.`);
+    if ((await this.aadhaarQr(f)) === 'not_read') throw new BadRequestException(QR_NOT_READ);
     const signature = await this.signed(body.signature, a.name, signer);
     const saved = await this.store.patch(FORMS, f.id as string, { status: 'Submitted', submittedAt: new Date().toISOString(), signature });
     await this.store.notify({
@@ -521,6 +528,7 @@ export class BookingFormsService {
   private async docSlots(f: Json) {
     const a = f.answers as FormAnswers;
     const docs = await this.prisma.identityDocument.findMany({ where: { ownerType: 'customer', ownerId: String(f.customerId) }, select: { kind: true, status: true } });
+    const qrNotRead = (await this.aadhaarQr(f)) === 'not_read';
     return this.formDocs(a).map((kind) => {
       const d = docs.find((x) => x.kind === kind);
       return {
@@ -530,8 +538,16 @@ export class BookingFormsService {
         added: !!d && d.status !== 'REJECTED',
         checked: d?.status === 'VERIFIED',
         photoOnly: kind === 'selfie',
+        // the Aadhaar was uploaded but its QR code could not be read: the customer must upload the QR side again
+        ...(qrNotRead && kind.startsWith('id_') ? { qrNotRead: true } : {}),
       };
     });
+  }
+
+  /** Could KeyGo read the Aadhaar QR on what the customer uploaded? (Not asked of customers from abroad.) */
+  private async aadhaarQr(f: Json) {
+    if (typeof f.customerId !== 'string' || (f.answers as FormAnswers | undefined)?.category === 'Abroad') return 'unknown' as const;
+    return this.checks.aadhaarQrState(f.customerId).catch(() => 'unknown' as const);
   }
 
   // ---------------------------------------------------------------- helpers
