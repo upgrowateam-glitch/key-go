@@ -118,6 +118,17 @@ export function AutoChecksPanel({ customerId, state, onChanged }: { customerId: 
     return () => clearInterval(t);
   }, [running]);
 
+  // when the checks finish, reload the customer: empty profile fields may have been filled in from the documents
+  const changed = useRef(onChanged);
+  useEffect(() => {
+    changed.current = onChanged;
+  });
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) changed.current();
+    wasRunning.current = running;
+  }, [running]);
+
   if (!checks) return null;
   const { aadhaar, licence, face } = checks;
 

@@ -216,4 +216,5 @@ export const ACTION_LABELS: Record<string, string> = {
   'licence.details_changed': 'Licence details changed',
   'aadhaar.updated': 'Aadhaar number updated',
   'aadhaar.viewed': 'Full Aadhaar number viewed',
+  'profile.filled_from_documents': 'Profile filled in from the documents',
 };

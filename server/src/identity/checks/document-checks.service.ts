@@ -5,7 +5,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { Actor } from '../audit.service';
 import { AuditService } from '../audit.service';
 import { IdentityService } from '../identity.service';
-import { readLicence, readText } from '../ocr';
+import { encrypt } from '../../common/crypto';
+import { readAadhaar, readLicence, readText } from '../ocr';
 import { compareDob, compareNames, looksLikeSecureQr, mobileMatches, readSecureQr, type AadhaarQr } from './aadhaar-qr';
 import { faceMatchAvailable, readFace, similarityOf, toRgb, verdictOf, type FaceVerdict } from './faces';
 import { checkLicenceNumber, sarathiUrl } from './licence-check';
@@ -42,6 +43,35 @@ const QUICK_QR = 'aadhaarQuickQr';
 /** Results that mean KeyGo could read the Aadhaar QR (staff check the unconfirmed and older ones). */
 const QR_READ = ['found', 'found_unsigned', 'old_qr'];
 export type QuickQrResult = 'found' | 'found_unsigned' | 'old_qr' | 'other_qr' | 'locked' | 'not_found';
+
+/** Who fills empty profile fields from the documents (shown in the customer's history). */
+const AUTO_FILL: Actor = { name: 'KeyGo (read from the documents)', role: 'System' };
+
+/** What the licence check read, for filling the profile. */
+interface LicenceRead {
+  number?: string;
+  numberOk?: boolean;
+  state?: string;
+  expiry?: string;
+}
+
+const FIELD_NAMES: Record<string, string> = {
+  licenceNumber: 'Licence number',
+  licenceState: 'issuing state',
+  licenceExpiry: 'licence expiry',
+  aadhaarNumber: 'Aadhaar number',
+  aadhaarLast4: 'last 4 digits of the Aadhaar',
+  dateOfBirth: 'date of birth',
+};
+
+/** "Licence number and licence expiry from the licence photo; Aadhaar number from the Aadhaar photo. Check them with the cards." */
+function describeFill(filled: Record<string, string>) {
+  const bySource = new Map<string, string[]>();
+  for (const [field, source] of Object.entries(filled)) bySource.set(source, [...(bySource.get(source) ?? []), FIELD_NAMES[field] ?? field]);
+  const parts = [...bySource].map(([source, fields]) => `${fields.join(' and ')} from the ${source}`);
+  const text = parts.join('; ');
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}. Check them with the cards.`;
+}
 
 const isoDay = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
@@ -225,6 +255,7 @@ export class DocumentChecksService implements OnModuleInit {
 
     // 1. Aadhaar QR
     let qrPhoto: Buffer | null = null;
+    let qrRead: AadhaarQr | null = null;
     const ids = docs.filter((d) => d.kind === 'id_front' || d.kind === 'id_back');
     if (!ids.length) await this.save(customerId, 'aadhaar_qr', '', null);
     else {
@@ -235,6 +266,7 @@ export class DocumentChecksService implements OnModuleInit {
       if (found.status === 'found') {
         const { qr } = found;
         qrPhoto = qr.photo;
+        qrRead = qr;
         const status = qr.signatureValid === true ? 'genuine' : qr.signatureValid === false ? 'failed' : 'unverified';
         await this.save(customerId, 'aadhaar_qr', status, {
           documentId: found.doc.id,
@@ -259,10 +291,16 @@ export class DocumentChecksService implements OnModuleInit {
     }
 
     // 2. Driving licence
-    await this.checkLicence(person, docs).catch((e: unknown) => log.warn(`Licence check failed: ${(e as Error).message}`));
+    const licence = await this.checkLicence(person, docs).catch((e: unknown) => {
+      log.warn(`Licence check failed: ${(e as Error).message}`);
+      return null;
+    });
 
     // 3. Face
     await this.checkFaces(person, docs, qrPhoto).catch((e: unknown) => log.warn(`Face check failed: ${(e as Error).message}`));
+
+    // 4. Empty profile fields filled in from what was read
+    await this.fillProfile(customerId, docs, qrRead, licence).catch((e: unknown) => log.warn(`Profile could not be filled in: ${(e as Error).message}`));
 
     log.log(`Checked documents of customer ${customerId} in ${Date.now() - started} ms`);
   }
@@ -306,9 +344,12 @@ export class DocumentChecksService implements OnModuleInit {
     return other;
   }
 
-  private async checkLicence(person: Person, docs: Doc[]) {
+  private async checkLicence(person: Person, docs: Doc[]): Promise<LicenceRead | null> {
     const front = docs.find((d) => d.kind === 'dl_front');
-    if (!front && !person.dlNumber) return this.save(person.id, 'licence', '', null);
+    if (!front && !person.dlNumber) {
+      await this.save(person.id, 'licence', '', null);
+      return null;
+    }
     let read: { dlNumber?: string; dlExpiry?: string } = {};
     let pdf = false;
     if (front) {
@@ -355,6 +396,79 @@ export class DocumentChecksService implements OnModuleInit {
       dob: person.dob ?? undefined,
       stateCode: check?.number.slice(0, 2),
     });
+    return { number: read.dlNumber ? check?.number : undefined, numberOk: check?.ok, state: check?.state, expiry: photoExpiry };
+  }
+
+  /**
+   * Fills the customer's EMPTY profile fields from the documents: what staff or the customer typed is never changed.
+   * - licence number (from the photo, only when it has the right shape), issuing state, valid-till date,
+   * - Aadhaar number from the printed number on the card (12 digits with a correct check digit; when the QR was read,
+   *   its last 4 digits must match), saved encrypted like a typed one; else the last 4 digits from a UIDAI-signed QR,
+   * - date of birth from a UIDAI-signed QR.
+   * Staff still open the documents and press Verify. Each fill is written to the customer's history.
+   */
+  private async fillProfile(customerId: string, docs: Doc[], qr: AadhaarQr | null, lic: LicenceRead | null) {
+    const c = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { firstName: true, lastName: true, dob: true, aadhaarNoEnc: true, aadhaarLast4: true, dlNumber: true, dlState: true, dlExpiry: true },
+    });
+    if (!c) return;
+    const data: Prisma.CustomerUpdateInput = {};
+    const filled: Record<string, string> = {};
+    const genuine = qr?.signatureValid === true;
+
+    if (!c.dlNumber && lic?.number && lic.numberOk) {
+      data.dlNumber = lic.number;
+      filled.licenceNumber = 'licence photo';
+    }
+    if (!c.dlState && lic?.state && (c.dlNumber || data.dlNumber)) {
+      data.dlState = lic.state;
+      filled.licenceState = 'licence number';
+    }
+    if (!c.dlExpiry && lic?.expiry) {
+      data.dlExpiry = new Date(`${lic.expiry}T00:00:00.000Z`);
+      filled.licenceExpiry = 'licence photo';
+    }
+
+    if (!c.aadhaarNoEnc && !c.aadhaarLast4) {
+      let number: string | undefined;
+      for (const kind of ['id_front', 'id_back']) {
+        const doc = docs.find((d) => d.kind === kind);
+        if (!doc) continue;
+        const file = await this.identity.contentForCheck(doc.id);
+        if (!file?.mimeType.startsWith('image/')) continue;
+        const digits = readAadhaar(await readText(file.content)).aadhaarNo?.replace(/\D/g, '');
+        if (digits && (!qr?.last4 || digits.endsWith(qr.last4))) {
+          number = digits;
+          break;
+        }
+      }
+      if (number) {
+        data.aadhaarNoEnc = encrypt(number);
+        data.aadhaarLast4 = number.slice(-4);
+        filled.aadhaarNumber = 'Aadhaar photo';
+      } else if (genuine && /^\d{4}$/.test(qr.last4 ?? '')) {
+        data.aadhaarLast4 = qr.last4;
+        filled.aadhaarLast4 = 'Aadhaar QR (signed by UIDAI)';
+      }
+    }
+
+    if (!c.dob && genuine && /^\d{4}-\d{2}-\d{2}$/.test(qr.dob)) {
+      data.dob = new Date(`${qr.dob}T00:00:00.000Z`);
+      filled.dateOfBirth = 'Aadhaar QR (signed by UIDAI)';
+    }
+
+    if (!Object.keys(filled).length) return;
+    // only where still empty, in case someone typed a value while the documents were being read
+    const where: Prisma.CustomerWhereInput = { id: customerId };
+    if (data.dlNumber) where.dlNumber = null;
+    if (data.dlExpiry) where.dlExpiry = null;
+    if (data.aadhaarLast4) where.aadhaarLast4 = null;
+    if (data.dob) where.dob = null;
+    const done = await this.prisma.customer.updateMany({ where, data: data as Prisma.CustomerUpdateManyMutationInput });
+    if (!done.count) return;
+    log.log(`Filled in ${Object.keys(filled).join(', ')} of customer ${customerId} from the documents`);
+    await this.audit.log(AUTO_FILL, 'profile.filled_from_documents', { type: 'customer', id: customerId, name: `${c.firstName} ${c.lastName}`.trim() }, { filled, label: describeFill(filled) });
   }
 
   private async checkFaces(person: Person, docs: Doc[], qrPhoto: Buffer | null) {
